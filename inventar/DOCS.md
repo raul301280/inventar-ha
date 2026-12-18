@@ -33,6 +33,23 @@ Assistant (folderul aplicației).
 | Entitate AI Task | De exemplu `ai_task.google_ai_task`. |
 | Lista lui Jarvis | Lista în care caută scriptul „Unde găsesc ceva”. Fiecare obiect e copiat acolo ca „obiect → loc”. Gol = oprit. |
 | Acces de pe telefon | Pornește adresa privată pentru telefon, prin Tailscale. |
+| Liste de cumpărături | Unde caută „Ai deja”. Gol = listele cu „shopping”, „cumpărături” sau „Einkauf” în nume (de exemplu lista Alexa). |
+| Calendare | Ce calendare aduc în față cutiile de sezon. Gol = toate, fără calendarele unui cont personal. |
+
+## Ce apare singur pe prima pagină
+
+- **De sezon, acum:** cutiile de Crăciun din noiembrie, de Paște cu trei săptămâni
+  înainte, de camping când ai concediu în calendar, de petrecere înainte de o zi
+  de naștere. După sezon îți amintește ce a rămas acasă.
+- **Ai deja:** ce e pe lista de cumpărături, dar există deja în inventar (doar în
+  aplicație, nu pe boxe).
+- **Garanții care expiră** în următoarele 60 de zile.
+- **Listă de drum:** ce trebuie dus sau adus între casă, Keller și hală. O bifezi
+  pe loc, și fără semnal.
+
+La fiecare obiect poți fotografia bonul: AI-ul citește magazinul, data și prețul,
+iar garanția se pune singură la 2 ani. Din „Locuri și cutii” scoți lista pentru
+asigurare, cu valori.
 
 ## Jarvis
 

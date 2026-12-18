@@ -17,3 +17,9 @@ configuration:
   acces_telefon:
     name: Phone access
     description: "Gives the phone its own private HTTPS address through Tailscale, so the app can be installed on the phone and works without signal. The app shows the steps."
+  liste_cumparaturi:
+    name: Shopping lists
+    description: "To-do lists to check for things you already have, comma separated. Empty = every list with shopping, cumpărături or Einkauf in its name."
+  calendare:
+    name: Calendars
+    description: "Calendars that bring seasonal boxes forward (Easter, birthdays, holidays), comma separated. Empty = all, except calendars of a personal account (named like an e-mail address)."

@@ -1,5 +1,6 @@
 """Inventar – home storage inventory. FastAPI backend + static PWA."""
 import asyncio
+import datetime as dt
 import io
 import json
 import os
@@ -18,7 +19,9 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 
 from . import ai as ai_mod
+from . import already as already_mod
 from . import phone
+from . import seasons as seasons_mod
 from .db import DB
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -43,11 +46,14 @@ ai = ai_mod.AI(
     gemini_model=OPT.get("gemini_model", "gemini-2.5-flash"),
 )
 JARVIS_TODO = OPT.get("jarvis_todo", "todo.unde_sunt_lucrurile")
+SHOP_LISTS = OPT.get("liste_cumparaturi", "")  # comma separated todo entities; empty = find them by name
+CALENDARS = OPT.get("calendare", "")          # comma separated; empty = all except personal account calendars
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop())]
+    tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
+             asyncio.create_task(calendar_loop())]
     changed()
     yield
     for t in tasks:
@@ -131,12 +137,14 @@ def snapshot():
         l["path"] = db.path_of(l["id"], by_id)
         site = db.site_of(l["id"], by_id)
         l["site_id"] = site["id"] if site else None
+        l["season"] = seasons_mod.box_season(l) if l["kind"] == "box" else ""
     items = db.items()
     for it in items:
         it["path"] = db.path_of(it["location_id"], by_id) if it["location_id"] else ""
         site = db.site_of(it["location_id"], by_id)
         it["site_id"] = site["id"] if site else None
-    return {"locations": locs, "items": items, "ai": ai.available, "t": time.time()}
+    return {"locations": locs, "items": items, "ai": ai.available, "t": time.time(),
+            "seasons": seasons_mod.state(dt.date.today(), _cal_events)}
 
 
 def tags_str(t):
@@ -152,6 +160,71 @@ async def ask(prompt, images):
         raise HTTPException(502, str(e))
     except httpx.HTTPError as e:
         raise HTTPException(502, f"AI: {e}")
+
+
+# ---------------- Home Assistant: calendars (seasons) and shopping lists ----------------
+
+_cal_events: list = []
+
+
+async def ha_get(path):
+    async with httpx.AsyncClient(timeout=20, headers={"Authorization": f"Bearer {ai_mod.HA_TOKEN}"}) as c:
+        r = await c.get(f"{ai_mod.HA_URL}{path}")
+        r.raise_for_status()
+        return r.json()
+
+
+async def ha_service(domain, service, data):
+    async with httpx.AsyncClient(timeout=30, headers={"Authorization": f"Bearer {ai_mod.HA_TOKEN}"}) as c:
+        r = await c.post(f"{ai_mod.HA_URL}/api/services/{domain}/{service}?return_response", json=data)
+        r.raise_for_status()
+        return r.json().get("service_response", {})
+
+
+async def ha_entities(domain, option, keep):
+    """Entities from the option, or else every entity of the domain that `keep` accepts."""
+    if option:
+        return [e.strip() for e in option.split(",") if e.strip()]
+    return [s["entity_id"] for s in await ha_get("/api/states")
+            if s["entity_id"].startswith(domain + ".") and keep(s["entity_id"], s.get("attributes", {}).get("friendly_name") or "")]
+
+
+async def calendar_loop():
+    """Every hour: the next weeks of the user's calendars, to bring seasonal boxes forward."""
+    if not ai_mod.HA_TOKEN:
+        return
+    while True:
+        try:
+            # calendars of a personal account (named like an e-mail address) stay private by default
+            cals = await ha_entities("calendar", CALENDARS, lambda eid, name: "@" not in name)
+            if cals:
+                resp = await ha_service("calendar", "get_events",
+                                        {"entity_id": cals, "duration": {"days": seasons_mod.LEAD_DAYS + 1}})
+                _cal_events[:] = [{"summary": e.get("summary", ""), "start": e.get("start"), "calendar": cal}
+                                  for cal, v in resp.items() for e in v.get("events", [])]
+        except Exception as e:  # never kill the loop
+            print("calendar error:", e, flush=True)
+        await asyncio.sleep(3600)
+
+
+_already = {"t": 0.0, "data": None}
+
+
+@app.get("/api/already")
+async def api_already():
+    """Shopping-list entries the inventory already has (cached two minutes)."""
+    if not ai_mod.HA_TOKEN:
+        return {"lists": [], "hits": []}
+    if _already["data"] is not None and time.time() - _already["t"] < 120:
+        return _already["data"]
+    lists = await ha_entities("todo", SHOP_LISTS, already_mod.is_shopping)
+    entries = []
+    if lists:
+        resp = await ha_service("todo", "get_items", {"entity_id": lists, "status": "needs_action"})
+        entries = [{"text": i.get("summary", ""), "list": ent} for ent, v in resp.items() for i in v.get("items", [])]
+    data = {"lists": lists, "hits": already_mod.match(entries, snapshot()["items"])}
+    _already.update(t=time.time(), data=data)
+    return data
 
 
 # ---------------- Jarvis (Home Assistant todo list) sync ----------------
@@ -295,6 +368,47 @@ def api_restore_item(iid: int):
     db.restore_item(iid)
     changed()
     return db.item(iid)
+
+
+def _plus_years(d: dt.date, years: int) -> dt.date:
+    try:
+        return d.replace(year=d.year + years)
+    except ValueError:  # 29 February
+        return d.replace(year=d.year + years, day=28)
+
+
+@app.post("/api/items/{iid}/receipt")
+async def api_receipt(iid: int, request: Request, photo: UploadFile = File(...)):
+    """Photo of the receipt; the AI reads shop, date and price and fills what is still empty.
+    The warranty runs two years from the purchase unless the receipt says otherwise."""
+    it = db.item(iid)
+    if not it:
+        raise HTTPException(404, "Obiectul nu există")
+    raw = await photo.read()
+    big, _ = save_photo(raw)
+    upd = {"id": iid, "receipt": big}
+    read = {}
+    if ai.available:
+        try:
+            read = await ai.ask(ai_mod.RECEIPT.format(item=it["name"]), [ai_jpeg(raw, 1600)])
+        except Exception as e:  # the photo is kept either way
+            read = {"error": str(e)[:200]}
+    if read.get("date") and not it.get("bought"):
+        try:
+            upd["bought"] = dt.date.fromisoformat(str(read["date"])[:10]).isoformat()
+        except ValueError:
+            pass
+    if isinstance(read.get("price"), (int, float)) and not it.get("price"):
+        upd["price"] = float(read["price"])
+    if read.get("shop") and not it.get("shop"):
+        upd["shop"] = str(read["shop"])[:60]
+    bought = upd.get("bought") or it.get("bought")
+    if bought and not it.get("warranty_until"):
+        years = read.get("warranty_years") if isinstance(read.get("warranty_years"), int) else 2
+        upd["warranty_until"] = _plus_years(dt.date.fromisoformat(bought), max(1, min(years, 10))).isoformat()
+    db.save_item(upd, by=who(request))
+    changed()
+    return {"item": db.item(iid), "read": read}
 
 
 @app.post("/api/items/bulk")
@@ -515,6 +629,40 @@ def labels(ids: str = "", new: int = 0, prefix: str = ""):
 <form><input type=hidden name=new value=30><select name=prefix><option value=C>Casă (C)</option><option value=K>Keller (K)</option><option value=H>Hală (H)</option></select>
 <button>30 etichete noi, goale</button></form></div>
 <div class=g>{''.join(cells) or 'Nicio cutie cu cod.'}</div>"""
+
+
+@app.get("/insurance", response_class=HTMLResponse)
+def insurance():
+    """Printable list for the household insurance: everything with its value, per place."""
+    snap = snapshot()
+    sites = {l["id"]: l for l in snap["locations"] if l["kind"] == "site"}
+    groups: dict = {}
+    for it in snap["items"]:
+        groups.setdefault(it["site_id"], []).append(it)
+    def money(v):
+        return f"{v:,.2f} €".replace(",", " ").replace(".", ",") if v else "–"
+    total, parts = 0.0, []
+    esc = lambda t: (str(t or "")).replace("&", "&amp;").replace("<", "&lt;")
+    for sid, its in groups.items():
+        rows, sub = [], 0.0
+        for it in sorted(its, key=lambda i: -(i.get("price") or 0)):
+            v = (it.get("price") or 0) * (it.get("qty") or 1)
+            sub += v
+            img = f'<img src="photos/{esc(it["thumb"])}">' if it.get("thumb") else ""
+            rows.append(f"<tr><td>{img}</td><td><b>{esc(it['name'])}</b><br><small>{esc(it['path'])}</small></td>"
+                        f"<td>{it.get('qty') or 1}</td><td>{esc('.'.join(reversed((it.get('bought') or '').split('-'))))}<br><small>{esc(it.get('shop'))}</small></td>"
+                        f"<td>{'bon ✓' if it.get('receipt') else ''}</td><td class=r>{money(v)}</td></tr>")
+        total += sub
+        name = sites.get(sid, {}).get("name", "Fără loc")
+        parts.append(f"<h2>{esc(name)} <small>({len(its)} obiecte, {money(sub)})</small></h2><table>{''.join(rows)}</table>")
+    today = dt.date.today().strftime("%d.%m.%Y")
+    return f"""<!doctype html><meta charset=utf-8><title>Listă pentru asigurare</title>
+<style>body{{font-family:Inter,system-ui,sans-serif;margin:12mm;color:#14181C}}table{{width:100%;border-collapse:collapse}}
+td{{border-bottom:1px solid #ddd;padding:4px 6px;vertical-align:top;font-size:11pt}}img{{width:44px;height:44px;object-fit:cover;border-radius:6px}}
+.r{{text-align:right;white-space:nowrap}}small{{color:#5B636B}}h2{{margin-top:8mm}}@media print{{button{{display:none}}}}</style>
+<button onclick=print()>Tipărește</button>
+<h1>Listă pentru asigurare</h1><p>Inventar la {today}. Valoare totală cunoscută: <b>{money(total)}</b>.
+Obiectele fără preț apar cu „–”: adaugă prețul sau o poză la bon în aplicație.</p>{''.join(parts) or 'Nimic încă.'}"""
 
 
 # ---------------- files & PWA ----------------
