@@ -165,7 +165,42 @@ RULES = """Reguli pentru alegerea locului:
 - Ține cont de condiții: nu pune baterii, electronice, vopsele, lipiciuri, acte, fotografii, lumânări sau textile sensibile
   în locuri reci/neîncălzite/umede.
 - Lucrurile folosite des stau acasă (Casă), cele folosite rar în Keller, cele de sezon sau foarte rar folosite la hală.
+- Lucrurile mari (roți, mese, scaune, corturi mari, monitoare, PC-uri) nu intră în cutii: propune un raft, un dulap sau locația direct.
+- Roțile: loc răcoros, întunecat și uscat, departe de ulei, solvenți și motoare electrice; cu jante stivuite sau agățate,
+  fără jante în picioare. Fiecare set de roți separat.
+- Filamentul 3D absoarbe umezeala: loc uscat, în pungă sau cutie închisă cu silicagel; NU în Keller sau hală dacă sunt umede.
+- Monitoare, PC-uri, încărcătoare, acumulatori, controlere: uscat, fără îngheț și fără condens (nu în locuri neîncălzite).
+- Vopsele pe bază de apă, silicon, adezivi, spumă: să nu înghețe. Spray-urile: nu la căldură sau soare. Chimicalele departe de copii.
+- Corturile și sacii de dormit se depozitează doar uscați, aerisit. Undițele și lansetele întinse sau agățate, nu îndoite.
 - Etichetele (tags) sunt cuvinte de căutare: dă-le în română ȘI germană (plus engleză dacă e uzual), cu sinonime, fără propoziții."""
+
+
+def kinds_prompt(kinds):
+    """How to fill kind, extra, size and expires, from the kinds the app knows."""
+    lines = ["Tipul obiectului (kind) și detaliile lui (extra), citite de pe etichete, dacă se potrivește unul:"]
+    for key, k in kinds.items():
+        fields = []
+        for f in k["fields"]:
+            if f.get("type") == "car":
+                continue
+            if f.get("type") == "select":
+                fields.append(f"{f['k']} ({'/'.join(o[0] for o in f['options'])})")
+            elif f.get("type") == "check":
+                fields.append(f"{f['k']} (true/false)")
+            elif f.get("type") == "date":
+                fields.append(f"{f['k']} (YYYY-MM-DD)")
+            else:
+                fields.append(f"{f['k']} ({'număr' if f.get('type') == 'number' else f.get('placeholder') or 'text'})")
+        lines.append(f"- \"{key}\" = {k['label']}: {', '.join(fields)}")
+    lines.append(
+        "Pentru roți: dimensiunea de pe flanc (ex. 205/55 R16 91V) în \"size\", cele 4 cifre DOT (săptămâna+anul) în dot, "
+        "sezonul după simbolul de munte cu fulg sau M+S (iarna) ori lipsa lui (vara).\n"
+        "Pentru spray-uri, vopsele, lipiciuri, trusă de prim ajutor, baterii, mâncare: data de expirare de pe ambalaj "
+        "(„Haltbar bis”, „mindestens haltbar bis”, EXP, „expiră”) în \"expires\" ca YYYY-MM-DD (doar luna și anul → ultima zi a lunii); "
+        "simbolul cu borcan deschis (ex. 12M) în pao, la chimice.\n"
+        "\"size\" = mărimea, când contează: numărul la încălțăminte și patine, câte persoane la cort, diagonala la monitor, volumul la vopsea.\n"
+        "Câmpurile pe care nu le vezi le lași deoparte; nu inventa. Dacă nu se potrivește niciun tip: \"kind\": \"\".")
+    return "\n".join(lines)
 
 IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat UN obiect pe care vrea să-l depoziteze.
 1. Recunoaște obiectul. Nume scurt și clar în română (ex. "Bormașină Bosch cu acumulator 18V"), o descriere de o propoziție,
@@ -174,6 +209,8 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
    telecomandă, cablu specific), dă numele setului în "set" (ex. "Bormașină Bosch 18V"); altfel "".
 3. Alege cele mai potrivite 3 locuri din listă. {site_hint} Pentru fiecare un motiv scurt (max 15 cuvinte).
 4. Dacă nimic nu se potrivește bine, propune o cutie nouă: temă, mărime (S/M/L/XL) și unde (parent_id din listă sau id-ul unei locații).
+
+{kinds}
 
 {rules}
 
@@ -187,6 +224,7 @@ Locuri disponibile:
 
 Răspunde DOAR cu JSON:
 {{"name": "...", "description": "...", "tags": ["..."], "category": "...", "set": "",
+  "kind": "", "extra": {{}}, "size": "", "expires": "",
   "suggestions": [{{"location_id": 12, "reason": "..."}}],
   "new_box": {{"theme": "...", "size": "M", "parent_id": null, "reason": "..."}}}}"""
 
@@ -197,6 +235,8 @@ TRIAGE = """Ești asistentul de inventar al casei. Poza arată o GRĂMADĂ de lu
    Grupează inteligent: lucrurile din aceeași categorie merg în același loc; propune cât mai puține cutii noi.
 3. Nu inventa obiecte pe care nu le vezi clar.
 {site_hint}
+
+{kinds}
 
 {rules}
 
@@ -209,7 +249,8 @@ Locuri disponibile:
 {boxes}
 
 Răspunde DOAR cu JSON:
-{{"items": [{{"name": "...", "qty": 1, "tags": ["..."], "set": "", "location_id": 12, "new_box": null, "reason": "..."}}],
+{{"items": [{{"name": "...", "qty": 1, "tags": ["..."], "set": "", "kind": "", "extra": {{}}, "size": "", "expires": "",
+              "location_id": 12, "new_box": null, "reason": "..."}}],
   "new_boxes": [{{"key": "A", "theme": "...", "size": "M", "parent_id": null}}]}}"""
 
 RECONCILE = """Ești asistentul de inventar al casei. Pozele arată cutia/locul „{place}” (cutiile sunt transparente,

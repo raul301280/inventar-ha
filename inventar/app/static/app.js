@@ -31,6 +31,7 @@ const S = {
   q: '', photoHits: null, pending: null, scan: null, picker: null, triage: null, plan: null,
   recent: JSON.parse(localStorage.getItem('recent') || '[]'),
   seasons: null, already: null, dismissed: JSON.parse(localStorage.getItem('dismissed') || '[]'),
+  reminders: [], kinds: {}, conditions: [['', 'funcționează']], people: [], notify: null, carDraft: null,
 };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -39,7 +40,9 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + 
 const toast = (msg, ms = 2600) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); };
 const loc = id => S.locations.find(l => String(l.id) === String(id));
 const sites = () => S.locations.filter(l => l.kind === 'site');
-const KIND = { site: 'Locație', room: 'Cameră', cupboard: 'Dulap', shelf: 'Raft', box: 'Cutie' };
+const KIND = { site: 'Locație', room: 'Cameră', cupboard: 'Dulap', shelf: 'Raft', box: 'Cutie', car: 'Mașină' };
+const cars = () => S.locations.filter(l => l.kind === 'car');
+const carName = c => c ? c.name + (c.extra?.plate ? ` (${c.extra.plate})` : '') : '';
 
 function pathOf(id) {
   const parts = []; const seen = new Set(); let l = loc(id);
@@ -61,14 +64,18 @@ async function api(path, opts = {}) {
 async function loadSnapshot() {
   try {
     const s = await api('api/snapshot');
-    S.locations = s.locations; S.items = s.items; S.ai = s.ai; S.seasons = s.seasons; setOnline(true);
+    useSnapshot(s); setOnline(true);
     await idb.set('snapshot', s);
     await reapplyQueue();
   } catch (e) {
     if (!e.status) setOnline(false);
     const s = await idb.get('snapshot');
-    if (s) { S.locations = s.locations; S.items = s.items; S.ai = s.ai; S.seasons = s.seasons; await reapplyQueue(); }
+    if (s) { useSnapshot(s); await reapplyQueue(); }
   }
+}
+function useSnapshot(s) {
+  Object.assign(S, { locations: s.locations, items: s.items, ai: s.ai, seasons: s.seasons, reminders: s.reminders || [],
+    kinds: s.kinds || {}, conditions: s.conditions || S.conditions, people: s.people || [] });
 }
 function setOnline(v) { if (S.online !== v) { S.online = v; render(); } }
 
@@ -107,6 +114,7 @@ async function flush() {
       if ('parent_id' in d) d.parent_id = fix(d.parent_id);
       if ('trip_to' in d) d.trip_to = fix(d.trip_to);
       if ('suggested_location_id' in d) { d.suggested_location_id = fix(d.suggested_location_id); if (String(d.suggested_location_id).startsWith('tmp-')) delete d.suggested_location_id; }
+      if (d.extra && d.extra.car != null) d.extra = { ...d.extra, car: fix(d.extra.car) };
       if (op.t === 'item') {
         const fd = new FormData(); fd.append('data', JSON.stringify(d)); if (op.blob) fd.append('photo', op.blob, 'p.jpg');
         const r = await api('api/items', { method: 'POST', body: fd }); idmap['tmp-' + d.client_id] = r.id;
@@ -128,7 +136,7 @@ async function flush() {
         const rd = r.read || {};
         toast(rd.error ? 'Bonul e salvat, dar AI-ul nu l-a putut citi' : 'Bon citit: ' + [rd.shop, rd.price != null ? rd.price + ' €' : '', rd.date].filter(Boolean).join(' · '), 5000);
       } else if (op.t === 'bulk') {
-        d.items = d.items.map(x => ({ ...x, location_id: fix(x.location_id || d.location_id), suggested_location_id: fix(x.suggested_location_id) }));
+        d.items = d.items.map(x => ({ ...x, location_id: fix(x.location_id || d.location_id), suggested_location_id: fix(x.suggested_location_id), ...(x.extra?.car != null ? { extra: { ...x.extra, car: fix(x.extra.car) } } : {}) }));
         await api('api/items/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
       }
       await idb.set('idmap', idmap); await idb.qDel(op.k);
@@ -222,7 +230,8 @@ const aiPlan = blobs => api('api/ai/plan', { method: 'POST', body: form(blobs, {
 // ---------------- search ----------------
 function search(q, terms) {
   const words = terms ? null : norm(q).split(/\s+/).filter(Boolean);
-  const hay = it => norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme].join(' '));
+  const hay = it => norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme,
+    it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), Object.values(it.extra || {}).join(' ')].join(' '));
   const ok = h => terms ? terms.some(t => norm(t).split(/\s+/).every(w => h.includes(w))) : words.every(w => h.includes(w));
   const inSite = id => !S.site || String(siteOf(id)?.id) === String(S.site);
   const items = S.items.filter(it => inSite(it.location_id) && ok(hay(it)));
@@ -238,6 +247,7 @@ const I = {
   box: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/></svg>',
   shelf: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 3v18M20 3v18M4 8h16M4 14h16M4 20h16"/></svg>',
   phone: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>',
+  car: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 16v-4l2-5h14l2 5v4zM3 12h18M5 16v2.5M19 16v2.5"/><circle cx="7.5" cy="14" r="1"/><circle cx="16.5" cy="14" r="1"/></svg>',
 };
 const backBtn = (to = '#') => `<a class="back" href="${to}" aria-label="Înapoi">${I.back}</a>`;
 const spinner = msg => `<div class="row muted"><div class="spin" style="margin:0;flex-shrink:0"></div> ${esc(msg)}</div>`;
@@ -248,7 +258,11 @@ const itemName = id => S.items.find(i => String(i.id) === String(id))?.name || '
 
 const cap = t => t ? t[0].toUpperCase() + t.slice(1) : '';
 const fmtDate = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '';
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const fmtKm = n => n == null || n === '' ? '' : Number(n).toLocaleString('de-DE') + ' km';
+const MONTHS = ['', 'ianuarie', 'februarie', 'martie', 'aprilie', 'mai', 'iunie', 'iulie', 'august', 'septembrie', 'octombrie', 'noiembrie', 'decembrie'];
+const fmtMonth = ym => ym ? MONTHS[+ym.slice(5, 7)] + ' ' + ym.slice(0, 4) : '';
+function addMonths(iso, n) { const d = new Date(iso + 'T12:00:00'); const day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate())); return d.toISOString().slice(0, 10); }
 function whereSite(id) { const s = siteOf(id); return !s ? 'fără loc' : s.code === 'C' ? 'e acasă' : s.code === 'K' ? 'e în Keller' : s.code === 'H' ? 'e la hală' : 'e în ' + s.name; }
 function noteCard(l, note) {
   return `<a class="card" href="#loc/${esc(l.id)}" style="text-decoration:none"><div class="thumb">${I.box}</div>
@@ -260,8 +274,12 @@ function seasonBlock() {
   const se = S.seasons || {}; const boxes = S.locations.filter(l => l.kind === 'box' && l.season);
   let html = '';
   for (const [k, v] of Object.entries(se.now || {})) {
-    const bs = boxes.filter(b => b.season === k); if (!bs.length) continue;
-    html += `<div class="label" style="color:var(--acc2)">${esc(cap(v.label))} · ${esc(v.reason)}</div>${bs.map(b => noteCard(b, whereSite(b.id) + (b.trip_to ? ' · pe lista de drum' : ''))).join('')}`;
+    const bs = boxes.filter(b => b.season === k);
+    // things on their own (skates, a fishing rod), unless their box is already shown
+    const its = S.items.filter(i => i.season === k && loc(i.location_id)?.season !== k && loc(i.location_id)?.kind !== 'car');
+    if (!bs.length && !its.length) continue;
+    html += `<div class="label" style="color:var(--acc2)">${esc(cap(v.label))} · ${esc(v.reason)}</div>${bs.map(b => noteCard(b, whereSite(b.id) + (b.trip_to ? ' · pe lista de drum' : ''))).join('')}`
+      + its.slice(0, 6).map(it => itemCard(it)).join('') + (its.length > 6 ? `<div class="muted small">și încă ${its.length - 6}: caută „${esc(v.label)}”</div>` : '');
   }
   for (const [k, v] of Object.entries(se.ended || {})) {
     const bs = boxes.filter(b => b.season === k && siteOf(b.id)?.code === 'C'); if (!bs.length) continue;
@@ -276,10 +294,23 @@ function alreadyBlock() {
     <div class="col grow" style="gap:4px"><b>„${esc(h.text)}”</b>${h.items.map(i => `<a href="#item/${esc(i.id)}" class="small" style="color:var(--acc)">${esc(i.name)}${i.qty > 1 ? ' ×' + i.qty : ''} · ${esc(i.path || 'fără loc')}${i.out_note ? ' · scos: ' + esc(i.out_note) : ''}</a>`).join('')}</div>
     <button class="chip" data-act="dismiss-already" data-id="${esc(h.text)}">Ascunde</button></div>`).join('')}`;
 }
-function warrantyBlock() {
-  const t = todayIso(), soon = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
-  const its = S.items.filter(i => i.warranty_until && i.warranty_until >= t && i.warranty_until <= soon);
-  return its.length ? `<h2>Garanții care expiră</h2>${its.map(i => itemCard(i, 'garanție până pe ' + fmtDate(i.warranty_until))).join('')}` : '';
+// "De făcut": TÜV, oil, deadlines, things that expire, tires, frost. Computed on the server.
+const remCard = r => `<a class="card rem ${r.level}" href="${esc(r.link)}" style="text-decoration:none"><div class="col grow" style="gap:2px">
+  <b>${esc(r.title)}</b><span class="small">${esc(r.text)}</span></div></a>`;
+function remBlock() {
+  const rs = S.reminders || []; if (!rs.length) return '';
+  const now = rs.filter(r => r.level !== 'later'), later = rs.filter(r => r.level === 'later');
+  const n = S.notify;
+  const phoneLine = !n?.available ? '' : n.targets.length
+    ? `<a href="#notify" class="muted small" style="text-decoration:none">Cele urgente vin și pe telefon (${esc(n.phones.filter(p => n.targets.includes(p.service)).map(p => p.label).join(', ') || n.targets.join(', '))}) · schimbă</a>`
+    : `<a href="#notify" class="small" style="color:var(--acc);font-weight:600">Vrei mementourile și pe telefon? Alege telefonul</a>`;
+  return `<h2>De făcut</h2>${now.map(remCard).join('')}
+    ${later.length ? `<details class="later"><summary class="muted small">${now.length ? 'Mai încolo' : 'Nimic urgent. Mai încolo'}: ${later.length}</summary><div class="col" style="margin-top:8px">${later.map(remCard).join('')}</div></details>` : ''}${phoneLine}`;
+}
+async function loadNotify() {
+  if (!S.online) return;
+  try { S.notify = await api('api/notify'); } catch (e) { S.notify = { available: false, phones: [], targets: [], error: e.message }; }
+  if (!location.hash || location.hash === '#notify') render();
 }
 function tripEntries() {
   const its = S.items.filter(i => i.trip_to != null && i.trip_to !== '').map(i => ({ k: 'item', id: i.id, name: i.name, from: i.location_id, to: i.trip_to, thumb: thumbSrc(i) }));
@@ -291,18 +322,33 @@ async function loadAlready() {
   try { S.already = await api('api/already'); if (!location.hash) render(); } catch { }
 }
 
+function kindLine(it) {
+  const x = it.extra || {}; const p = [];
+  if (it.kind === 'roti') {
+    p.push({ vara: 'vară', iarna: 'iarnă', all: 'toate anotimpurile' }[x.season], it.size, x.dot && 'DOT ' + x.dot, x.tread && String(x.tread).replace('.', ',') + ' mm');
+    const c = loc(x.car); if (c) p.push(String(it.location_id) === String(c.id) ? 'pe mașină' : 'de la ' + c.name);
+  } else if (it.kind === 'filament') p.push([x.material, x.color].filter(Boolean).join(' '), x.left != null && x.left + '%', x.dry && 'la uscat');
+  else if (it.kind === 'electronic') p.push(x.specs, x.power, x.for_device && 'merge cu ' + x.for_device);
+  else if (it.kind === 'chimice') p.push(x.frost && 'ferit de îngheț');
+  else if (it.kind === 'sport' && x.activity && x.activity !== 'altul') p.push(x.activity);
+  if (it.kind !== 'roti') p.push(it.size);
+  p.push(it.owner);
+  if (it.expires) p.push((it.expires < todayIso() ? 'expirat ' : 'expiră ') + fmtDate(it.expires));
+  return p.filter(Boolean).join(' · ');
+}
 function itemCard(it, note) {
-  const t = thumbSrc(it); const l = loc(it.location_id);
+  const t = thumbSrc(it); const l = loc(it.location_id); const kl = kindLine(it);
   return `<a class="card" href="#item/${esc(it.id)}" style="text-decoration:none">
     ${t ? `<img class="thumb" src="${esc(t)}" alt="" loading="lazy">` : `<div class="thumb">${I.box}</div>`}
-    <div class="col grow" style="gap:3px"><div class="name">${esc(it.name)}${it.qty > 1 ? ` <span class="muted">×${it.qty}</span>` : ''}</div>
+    <div class="col grow" style="gap:3px"><div class="name">${esc(it.name)}${it.qty > 1 ? ` <span class="muted">×${it.qty}</span>` : ''}${it.cond ? ` <span class="cond">${esc(it.cond)}</span>` : ''}</div>
+    ${kl ? `<div class="small" style="color:var(--acc2)">${esc(kl)}</div>` : ''}
     <div class="muted small">${esc(l ? pathOf(l.parent_id) || '' : 'fără loc')}</div>
     <div>${l ? (l.kind === 'box' ? codeBadge(l) + ' ' : '') + `<span class="small">${esc(placeTitle(l))}</span>` : ''}${it.out_note ? ` <span class="out">scos · ${esc(it.out_note)}</span>` : ''}</div>${note ? `<div class="small" style="color:var(--warn)">${esc(note)}</div>` : ''}</div></a>`;
 }
 function locCard(l, act) {
   const n = S.items.filter(i => String(i.location_id) === String(l.id)).length;
   return `<${act ? 'button' : 'a'} class="card ${l.full ? 'dim' : ''} ${S.picker && String(S.picker.sel) === String(l.id) ? 'sel' : ''}" ${act ? `data-act="${act}" data-id="${esc(l.id)}"` : `href="#loc/${esc(l.id)}" style="text-decoration:none"`}>
-    <div class="thumb">${l.kind === 'box' ? I.box : I.shelf}</div>
+    <div class="thumb">${l.kind === 'box' ? I.box : l.kind === 'car' ? I.car : I.shelf}</div>
     <div class="col grow" style="gap:3px"><div class="row" style="gap:8px">${codeBadge(l)}<span class="name">${esc(placeTitle(l))}</span></div>
     <div class="muted small">${esc(pathOf(l.parent_id))} · ${KIND[l.kind]}${l.size ? ' ' + esc(l.size) : ''} · ${n} obiecte${l.full ? ' · plină' : ''}</div></div></${act ? 'button' : 'a'}>`;
 }
@@ -323,22 +369,61 @@ function vHome() {
     const recent = S.recent.map(loc).filter(l => l && (!S.site || String(siteOf(l.id)?.id) === String(S.site)));
     const latest = S.items.filter(it => !S.site || String(siteOf(it.location_id)?.id) === String(S.site)).slice(0, 8);
     const nTrip = tripEntries().length;
-    body = `${seasonBlock()}
+    body = `${remBlock()}${seasonBlock()}
       ${nTrip ? `<a class="card" href="#trip" style="text-decoration:none"><div class="thumb">${I.box}</div><div class="col grow" style="gap:2px"><b>Listă de drum: ${nTrip}</b><span class="muted small">De dus sau de adus între casă, Keller și hală. Merge și fără semnal.</span></div></a>` : ''}
-      ${alreadyBlock()}${warrantyBlock()}
+      ${alreadyBlock()}
       ${noBoxes ? `<div class="sugg"><div class="label" style="color:var(--acc)">Cum începi</div>
         <button class="card" data-act="plan"><b>1.</b><span class="grow">Plan de cutii: filmezi grămezile și rafturile, afli câte cutii și ce mărimi îți trebuie.</span></button>
         <a class="card" href="labels" target="_blank" style="text-decoration:none"><b>2.</b><span class="grow">Tipărești etichete goale (K-01, K-02…) și le lipești pe cutii.</span></a>
         <button class="card" data-go="triage"><b>3.</b><span class="grow">Grămadă: o poză la mai multe lucruri, iar AI-ul le împarte pe cutii.</span></button></div>` : ''}
       ${recent.length ? `<h2>Folosite recent</h2>${recent.map(l => locCard(l)).join('')}` : ''}
       <h2>Adăugate ultima dată</h2>${latest.map(it => itemCard(it)).join('') || '<div class="muted">Încă nimic.</div>'}
-      <div class="grid2"><a class="btn" href="#places">Locuri și cutii</a><button class="btn" data-act="plan">Plan de cutii</button></div>
+      <div class="grid2"><a class="btn" href="#places">Locuri și cutii</a><a class="btn" href="#cars">Mașini și roți</a>
+        <button class="btn" data-act="plan">Plan de cutii</button><a class="btn" href="#notify">Mementouri pe telefon</a></div>
       ${standalone() || onTailnet() ? '' : `<a class="card" href="#phone" style="text-decoration:none"><div class="thumb">${I.phone}</div><div class="col grow" style="gap:2px"><b>Pe telefon, și fără semnal</b><span class="muted small">Instalezi aplicația pe telefon, ca să meargă și în Keller sau la hală.</span></div></a>`}`;
   }
   return `<div class="top"><h1>Unde e?</h1>${statusPill()}</div>
     <div class="search">${I.search}<input id="q" type="search" placeholder="Caută: bormașină, Bohrmaschine…" value="${esc(S.q)}" aria-label="Caută" autocomplete="off"><button class="back" style="border:0;width:40px;height:40px" data-act="findphoto" aria-label="Caută după poză">${I.cam}</button></div>
     ${siteChips()}${body}`;
 }
+
+// ---------------- kinds of things: their own fields ----------------
+const kindSelect = (kind, scope) => `<label class="f">Tip<select data-kind="${scope}"><option value="">obiect obișnuit</option>${Object.entries(S.kinds).map(([k, v]) => `<option value="${k}" ${kind === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>`;
+function kindFields(kind, x, scope) {
+  const k = S.kinds[kind]; if (!k) return '';
+  return `<div class="kf">${k.fields.map(f => {
+    const v = (x || {})[f.k]; const a = `data-xk="${f.k}" data-scope="${scope}"`;
+    if (f.type === 'car') {
+      const cs = cars();
+      return cs.length ? `<label class="f">${esc(f.label)}<select ${a}><option value="">—</option>${cs.map(c => `<option value="${esc(c.id)}" ${String(v) === String(c.id) ? 'selected' : ''}>${esc(carName(c))}</option>`).join('')}</select></label>`
+        : `<div class="muted small" style="align-self:center">Adaugă mașina la „Mașini și roți”, ca să legi roțile de ea.</div>`;
+    }
+    if (f.type === 'select') return `<label class="f">${esc(f.label)}<select ${a}><option value=""></option>${f.options.map(([o, l]) => `<option value="${esc(o)}" ${v === o ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+    if (f.type === 'check') return `<label class="chk"><input type="checkbox" ${a} ${v ? 'checked' : ''}><span>${esc(f.label)}</span></label>`;
+    const type = f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text';
+    return `<label class="f">${esc(f.label)}<input ${a} type="${type}" ${f.step ? `step="${f.step}" inputmode="decimal"` : ''} value="${esc(v ?? '')}" placeholder="${esc(f.placeholder || '')}"></label>`;
+  }).join('')}</div>`;
+}
+function commonFields(o, scope) {
+  return `<div class="kf">
+    <label class="f">Stare<select data-cf="cond" data-scope="${scope}">${S.conditions.map(([v, l]) => `<option value="${esc(v)}" ${(o.cond || '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <label class="f">Al cui<input data-cf="owner" data-scope="${scope}" list="people" value="${esc(o.owner || '')}" placeholder="al casei"></label>
+    <label class="f">Mărime<input data-cf="size" data-scope="${scope}" value="${esc(o.size || '')}" placeholder="${esc(S.kinds[o.kind]?.size_hint || '38, 4 persoane, 27 inch')}"></label>
+    <label class="f">Expiră pe<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>
+  </div><datalist id="people">${S.people.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+}
+function readKind(scope) {
+  const x = {};
+  document.querySelectorAll(`[data-scope="${scope}"][data-xk]`).forEach(el => {
+    if (el.type === 'checkbox') { if (el.checked) x[el.dataset.xk] = true; }
+    else if (el.value !== '') x[el.dataset.xk] = el.type === 'number' ? +el.value : el.value;
+  });
+  return x;
+}
+function readCommon(scope) { const o = {}; document.querySelectorAll(`[data-scope="${scope}"][data-cf]`).forEach(el => { o[el.dataset.cf] = el.value.trim(); }); return o; }
+const detailsOpen = o => !!(o.kind || o.cond || o.owner || o.size || o.expires);
+const detailsBox = (o, scope) => `<details class="f" ${detailsOpen(o) ? 'open' : ''}><summary class="label" style="cursor:pointer">Tip, stare, mărime, expiră${o.kind && S.kinds[o.kind] ? ': ' + esc(S.kinds[o.kind].label) : ''}</summary>
+  <div class="col" style="margin-top:8px">${kindSelect(o.kind, scope)}${kindFields(o.kind, o.extra, scope)}${commonFields(o, scope)}</div></details>`;
 
 function vNew() {
   const p = S.pending; if (!p) { location.hash = ''; return ''; }
@@ -353,6 +438,7 @@ function vNew() {
     <label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="ex. Bormașină Bosch"></label>
     <div class="row"><label class="f grow">Descriere<input id="p-desc" value="${esc(p.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="p-qty" type="number" min="1" value="${p.qty || 1}"></label></div>
     <label class="f">Set (lucruri care merg împreună, opțional)<input id="p-set" value="${esc(p.set || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
+    ${p.loading ? '' : detailsBox(p, 'p')}
     ${chosen ? `<div class="sugg"><div class="label">Ai ales</div><div class="row">${codeBadge(chosen, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(chosen))}</b><span class="muted small">${esc(pathOf(chosen.parent_id))}</span></div></div></div>`
       : tl ? `<div class="sugg"><div class="label" style="color:var(--acc)">Îți propun</div><div class="row">${codeBadge(tl, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(tl))}</b><span class="muted small">${esc(pathOf(tl.parent_id))}</span></div></div><div class="small">${esc(top.reason || '')}</div></div>` : ''}
     ${!chosen && others.length ? `<div class="label">Sau</div>${others.map(l => locCard(l, 'p-target')).join('')}` : ''}
@@ -437,6 +523,7 @@ function vPick() {
 
 function vLoc(id) {
   const l = loc(id); if (!l) return `<div class="row">${backBtn()}<h2>Locul nu există</h2></div>`;
+  if (l.kind === 'car') return vCar(l);
   touchRecent(l.id);
   const items = S.items.filter(i => String(i.location_id) === String(l.id));
   const kids = S.locations.filter(x => String(x.parent_id) === String(l.id));
@@ -473,6 +560,7 @@ function vItem(id) {
     <div class="row"><label class="f grow">Descriere<input id="i-desc" value="${esc(it.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="1" value="${it.qty || 1}"></label></div>
     <label class="f">Cuvinte de căutare (română, germană…)<input id="i-tags" value="${esc(it.tags || '')}"></label>
     <label class="f">Set (lucruri care merg împreună)<input id="i-set" value="${esc(it.set_name || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
+    ${detailsBox(it, 'i')}
     <details class="f" ${it.price || it.bought || it.receipt || it._receipt ? 'open' : ''}><summary class="label" style="cursor:pointer">Bon, preț și garanție</summary>
       ${it.receipt ? `<a href="photos/${esc(it.receipt)}" target="_blank" class="small" style="color:var(--acc)">Vezi poza bonului</a>` : it._receipt ? '<div class="muted small">Bonul se trimite…</div>' : ''}
       <div class="row"><label class="f grow">Cumpărat pe<input id="i-bought" type="date" value="${esc(it.bought || '')}"></label><label class="f" style="width:110px">Preț (€)<input id="i-price" type="number" step="0.01" min="0" value="${it.price ?? ''}"></label></div>
@@ -493,11 +581,123 @@ function vItem(id) {
     ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div>${sibs.map(it => itemCard(it)).join('')}` : ''}`;
 }
 
+// ---------------- cars: TÜV, oil, km, tires ----------------
+function oilNext(x) {
+  if (!x.oil_date && x.oil_km == null) return '';
+  const km = x.oil_km != null ? fmtKm(+x.oil_km + (+x.oil_every_km || 15000)) : '';
+  const d = x.oil_date ? fmtDate(addMonths(x.oil_date, +x.oil_every_months || 12)) : '';
+  return [km && 'la ' + km, d && (km ? 'sau ' : '') + 'până pe ' + d].filter(Boolean).join(' ');
+}
+const tireSets = c => S.items.filter(i => i.kind === 'roti' && String(i.extra?.car) === String(c.id));
+function carLines(c, links) {
+  const x = c.extra || {}; const sets = tireSets(c);
+  const on = sets.filter(s => String(s.location_id) === String(c.id)), off = sets.filter(s => String(s.location_id) !== String(c.id));
+  const tire = s => links ? `<a href="#item/${esc(s.id)}" style="color:inherit">${esc(s.name)}</a>` : esc(s.name);  // no links inside a card link
+  return [
+    ['TÜV', x.tuv ? 'până la sfârșitul lui ' + fmtMonth(x.tuv) : '<span class="muted">necompletat</span>'],
+    ['Ulei', oilNext(x) ? 'următorul ' + oilNext(x) : '<span class="muted">necompletat</span>'],
+    ['Km', x.km ? fmtKm(x.km) + (x.km_date ? ` <span class="muted">(${fmtDate(x.km_date)})</span>` : '') : '<span class="muted">necompletat</span>'],
+    ...(x.deadlines || []).map(d => [esc(d.name), 'până pe ' + fmtDate(d.due)]),
+    ['Roți', sets.length ? [on.length ? 'pe mașină: ' + on.map(tire).join(', ') : '', ...off.map(s => tire(s) + ` <span class="muted">în ${esc(pathOf(s.location_id) || 'fără loc')}</span>`)].filter(Boolean).join('<br>') : '<span class="muted">niciun set adăugat</span>'],
+  ].map(([k, v]) => `<span class="muted small">${k}</span><span class="small">${v}</span>`).join('');
+}
+function vCars() {
+  const cs = cars();
+  return `<div class="row">${backBtn()}<h2 class="grow">Mașini și roți</h2>${statusPill()}</div>
+    ${cs.map(c => `<a class="card" href="#loc/${esc(c.id)}" style="text-decoration:none;align-items:flex-start"><div class="thumb">${I.car}</div>
+      <div class="col grow" style="gap:4px"><b>${esc(carName(c))}</b><div class="kv">${carLines(c)}</div></div></a>`).join('') || '<div class="muted">Nicio mașină încă. Adaugi mașina, apoi termenele (TÜV, ulei) și seturile de roți.</div>'}
+    <a class="btn pri" href="#car-edit/new">+ Mașină</a>`;
+}
+function vCar(c) {
+  const items = S.items.filter(i => String(i.location_id) === String(c.id) && i.kind !== 'roti');
+  const rs = (S.reminders || []).filter(r => r.link === '#loc/' + c.id);
+  return `<div class="row">${backBtn('#cars')}<div class="grow"></div>${statusPill()}</div>
+    <div class="row"><div class="thumb">${I.car}</div><div class="col" style="gap:2px"><h1 style="font-size:22px">${esc(c.name)}</h1>
+      <span class="muted small">${esc(c.extra?.plate || 'Mașină')}</span></div></div>
+    ${rs.map(r => remCard({ ...r, title: r.title.replace(' · ' + carName(c), '') })).join('')}
+    <div class="card kv" style="cursor:default">${carLines(c, true)}</div>
+    <div class="grid2">
+      <button class="btn pri" data-act="car-km" data-id="${esc(c.id)}">Km acum</button>
+      <button class="btn" data-act="car-oil" data-id="${esc(c.id)}">Schimb de ulei făcut</button>
+      <button class="btn" data-act="car-tuv" data-id="${esc(c.id)}">TÜV făcut</button>
+      <button class="btn" data-act="car-swap" data-id="${esc(c.id)}">Am schimbat roțile</button>
+      <button class="btn" data-act="car-tires" data-id="${esc(c.id)}">+ Set de roți</button>
+      <a class="btn" href="#car-edit/${esc(c.id)}">Editează, alte termene</a>
+    </div>
+    <h2>În mașină</h2>
+    ${items.map(it => itemCard(it)).join('') || '<div class="muted small">Nimic încă. Trusa, triunghiul, vesta, lanțurile: cu poză, și știi și când expiră trusa.</div>'}
+    <button class="btn" data-act="l-add" data-id="${esc(c.id)}">+ Adaugă în mașină, cu poză</button>`;
+}
+function vCarEdit(id) {
+  const c = id === 'new' ? null : loc(id);
+  if (!S.carDraft || S.carDraft.id !== id) S.carDraft = { id, name: c?.name || '', extra: JSON.parse(JSON.stringify(c?.extra || {})) };
+  const d = S.carDraft, x = d.extra;
+  const inp = (k, label, type = 'text', ph = '', extra = '') => `<label class="f">${label}<input data-car="${k}" type="${type}" value="${esc(x[k] ?? '')}" placeholder="${esc(ph)}" ${extra}></label>`;
+  return `<div class="row">${backBtn(c ? '#loc/' + c.id : '#cars')}<h2 class="grow">${c ? 'Editează mașina' : 'Mașină nouă'}</h2></div>
+    <label class="f">Nume<input id="car-name" value="${esc(d.name)}" placeholder="ex. Dacia Duster"></label>
+    <div class="kf">${inp('plate', 'Număr de înmatriculare', 'text', 'ERH-AB 123')}${inp('tuv', 'TÜV valabil până în', 'month')}</div>
+    <div class="label">Ultimul schimb de ulei</div>
+    <div class="kf">${inp('oil_date', 'Data', 'date')}${inp('oil_km', 'La km', 'number', '', 'inputmode="numeric"')}</div>
+    <div class="kf">${inp('oil_every_km', 'Din câți în câți km', 'number', '15000', 'inputmode="numeric"')}${inp('oil_every_months', 'Sau din câte în câte luni', 'number', '12', 'inputmode="numeric"')}</div>
+    <div class="kf">${inp('km', 'Km acum', 'number', '', 'inputmode="numeric"')}<div class="muted small" style="align-self:end;padding-bottom:12px">Cu km notați din când în când, aplicația estimează când vine schimbul de ulei.</div></div>
+    <div class="label">Alte termene (asigurare, rovinietă, ITP, revizie)</div>
+    ${(x.deadlines || []).map((dl, i) => `<div class="row"><input class="grow dl" data-dl="${i}" data-f="name" value="${esc(dl.name)}" placeholder="ex. Rovinietă" aria-label="Termen"><input class="dl" type="date" data-dl="${i}" data-f="due" value="${esc(dl.due)}" aria-label="Până pe"><button class="chip" data-act="car-dl-rm" data-i="${i}">Șterge</button></div>`).join('')}
+    <button class="chip" data-act="car-dl-add" style="align-self:flex-start">+ Termen</button>
+    <button class="btn pri" data-act="car-save">Salvează</button>
+    ${c ? `<button class="btn danger" data-act="car-del" data-id="${esc(c.id)}">Șterge mașina</button>` : ''}`;
+}
+function readCarForm() {
+  const d = S.carDraft; if (!d) return;
+  d.name = $('#car-name')?.value.trim() ?? d.name;
+  document.querySelectorAll('[data-car]').forEach(el => { const k = el.dataset.car; if (el.value === '') delete d.extra[k]; else d.extra[k] = el.type === 'number' ? +el.value : el.value.trim(); });
+  document.querySelectorAll('[data-dl]').forEach(el => { (d.extra.deadlines[+el.dataset.dl] ||= {})[el.dataset.f] = el.value; });
+}
+function parseMonth(v) {
+  v = (v || '').trim(); let m = v.match(/^(\d{4})-(\d{1,2})$/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}`;
+  m = v.match(/^(\d{1,2})\s*[./ -]\s*(\d{4})$/); return m && +m[1] >= 1 && +m[1] <= 12 ? `${m[2]}-${m[1].padStart(2, '0')}` : null;
+}
+async function carKm(c, km) {
+  const x = { ...(c.extra || {}) }; const t = todayIso();
+  x.km = km; x.km_date = t; x.km_log = [...(x.km_log || []).filter(p => p[0] !== t), [t, km]].slice(-24);
+  return x;
+}
+async function swapTires(c) {
+  const sets = tireSets(c);
+  const on = sets.filter(s => String(s.location_id) === String(c.id)), off = sets.filter(s => String(s.location_id) !== String(c.id));
+  if (!off.length) return toast(sets.length ? 'Nu e niciun set depozitat pentru mașina asta' : 'Adaugă întâi seturile de roți („+ Set de roți”)', 4000);
+  const m = new Date().getMonth() + 1; const want = m >= 8 || m <= 2 ? 'iarna' : 'vara';
+  const put = off.find(s => s.extra?.season === want) || off.find(s => s.extra?.season === 'all') || off[0];
+  const store = put.location_id;
+  for (const s of on) {
+    const t = prompt(`Ce profil au „${s.name}”, pe care le dai jos? (mm; gol dacă nu știi)`, s.extra?.tread ?? ''); if (t === null) return;
+    const extra = { ...(s.extra || {}) }; if (t.trim()) extra.tread = +t.replace(',', '.');
+    await enqueue({ t: 'patch', id: s.id, data: { location_id: store, extra } });
+  }
+  await enqueue({ t: 'patch', id: put.id, data: { location_id: c.id } });
+  toast(`Pe mașină: ${put.name}.${on.length ? ' ' + on.map(s => s.name).join(', ') + ' → ' + (pathOf(store) || 'fără loc') : ''}`, 5000);
+}
+
+// ---------------- reminders on the phone ----------------
+function vNotify() {
+  const n = S.notify; const head = `<div class="row">${backBtn()}<h2 class="grow">Mementouri pe telefon</h2>${statusPill()}</div>`;
+  if (!S.online) return head + '<div class="muted">Fără semnal acum. Setarea se face cu net.</div>';
+  if (!n) { loadNotify(); return head + spinner('Caut telefoanele din Home Assistant…'); }
+  if (!n.available) return head + `<div class="muted">${n.error ? 'Home Assistant nu răspunde: ' + esc(n.error) : 'Merge când aplicația rulează în Home Assistant.'}</div>`;
+  if (!n.phones.length) return head + '<div class="muted">Niciun telefon cu aplicația Home Assistant. Instalează aplicația Home Assistant pe telefon și conectează-te; apoi revino aici.</div>';
+  return head + `<div class="muted small">Prin aplicația Home Assistant de pe telefon, în fiecare zi la ${n.hour}:00 și doar când e ceva nou:
+      cu o lună înainte și în ziua termenului (TÜV, ulei, alte termene ale mașinii, lucruri care expiră), la începutul sezonului de roți și când ceva sensibil la îngheț stă în frig. Nimic pe boxe.</div>
+    <div class="list">${n.phones.map(p => `<label style="cursor:pointer"><input type="checkbox" data-act="nt-chk" value="${esc(p.service)}" ${n.targets.includes(p.service) ? 'checked' : ''}><span class="grow">${esc(p.label)}${p.person ? ` <span class="muted small">· ${esc(p.person)}</span>` : ''}</span></label>`).join('')}</div>
+    <div class="grid2"><button class="btn" data-act="nt-test">Trimite un test</button><button class="btn pri" data-act="nt-save">Salvează</button></div>
+    <div class="label">Acum în listă</div>${(S.reminders || []).map(remCard).join('') || '<div class="muted small">Nimic de făcut.</div>'}`;
+}
+
 function vPlaces() {
   const tree = (pid, depth) => S.locations.filter(l => String(l.parent_id) === String(pid) && l.kind !== 'site')
     .map(l => `<div style="margin-left:${depth * 14}px">${locCard(l)}</div>${tree(l.id, depth + 1)}`).join('');
   return `<div class="row">${backBtn()}<h2 class="grow">Locuri și cutii</h2><a class="btn" href="labels" target="_blank" style="height:44px">Etichete</a></div>
     ${sites().map(s => `<div class="row" style="margin-top:8px"><div class="col grow" style="gap:0"><h2>${esc(s.name)}</h2><span class="muted small">${esc(s.conditions || 'condiții normale')}</span></div><button class="chip" data-act="l-cond" data-id="${s.id}">Condiții</button><button class="chip" data-act="l-child" data-id="${s.id}">+ Adaugă</button></div>${tree(s.id, 0) || '<div class="muted small">Gol.</div>'}`).join('')}
+    <div class="row" style="margin-top:8px"><h2 class="grow">Mașini</h2><a class="chip" href="#car-edit/new" style="text-decoration:none">+ Mașină</a></div>
+    ${cars().map(c => locCard(c)).join('') || '<div class="muted small">Nicio mașină.</div>'}
     <button class="btn" data-act="newsite">+ Locație nouă (ex. garaj)</button>
     <a class="btn" href="insurance" target="_blank">Listă pentru asigurare (cu prețuri)</a>`;
 }
@@ -565,11 +765,14 @@ function render() {
   else if (h === '#places') html = vPlaces();
   else if (h === '#phone') html = vPhone();
   else if (h === '#trip') html = vTrip();
+  else if (h === '#cars') html = vCars();
+  else if (h.startsWith('#car-edit/')) html = vCarEdit(decodeURIComponent(h.slice(10)));
+  else if (h === '#notify') html = vNotify();
   else html = vHome();
   const focus = document.activeElement; const fid = focus?.id || null; const fact = focus?.dataset?.act; const fi = focus?.dataset?.i; const fb = focus?.dataset?.b;
   const pos = focus?.selectionStart;
   $('#view').innerHTML = html;
-  $('#bar').style.display = ['#new', '#pick', '#scanres', '#triage', '#plan'].includes(h) ? 'none' : '';
+  $('#bar').style.display = ['#new', '#pick', '#scanres', '#triage', '#plan'].includes(h) || h.startsWith('#car-edit/') ? 'none' : '';
   // keep the cursor where it was while typing
   let el = null;
   if (fid) el = document.getElementById(fid);
@@ -580,14 +783,19 @@ window.addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
 
 // ---------------- flows ----------------
 const online = () => S.online && S.ai;
-async function startAdd(target) {
-  const blob = await camera('photo', 'Fotografiază obiectul'); if (!blob) return;
+async function startAdd(target, preset) {
+  const blob = await camera('photo', preset?.kind === 'roti' ? 'Fotografiază o roată, cu flancul (dimensiunea și DOT) la vedere' : 'Fotografiază obiectul'); if (!blob) return;
   const thumbUrl = await blobToDataUrl(await shrink(blob, 480, 0.7));
-  S.pending = { blob, thumbUrl, name: '', qty: 1, target: target || null, loading: online(), suggestions: [] };
+  S.pending = { blob, thumbUrl, name: '', qty: 1, target: target || null, loading: online(), suggestions: [], kind: '', extra: {}, ...(preset || {}) };
   if (!online()) offlineSuggest();
   location.hash = '#new'; render();
   if (online()) {
-    try { const r = await aiIdentify(blob); Object.assign(S.pending, r); S.pending.ai_top = r.suggestions?.[0]?.location_id || null; }
+    try {
+      const r = await aiIdentify(blob);
+      if (preset?.extra && (!r.kind || r.kind === preset.kind)) r.extra = { ...(r.extra || {}), ...preset.extra };
+      if (preset?.kind && !r.kind) r.kind = preset.kind;
+      Object.assign(S.pending, r); S.pending.ai_top = r.suggestions?.[0]?.location_id || null;
+    }
     catch (e) { S.pending.error = e.status ? 'AI: ' + e.message : 'Fără semnal: alege tu locul, AI-ul nu e disponibil acum.'; if (!e.status) setOnline(false); offlineSuggest(); }
     S.pending.loading = false; if (location.hash === '#new') render();
   }
@@ -601,7 +809,8 @@ function offlineSuggest() {
 async function savePending() {
   const p = S.pending; const target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
   const name = $('#p-name').value.trim() || 'Obiect fără nume';
-  const data = { client_id: uid(), name, description: $('#p-desc').value.trim(), qty: +$('#p-qty').value || 1, tags: p.tags || '', set_name: $('#p-set').value.trim(), location_id: target };
+  const data = { client_id: uid(), name, description: $('#p-desc').value.trim(), qty: +$('#p-qty').value || 1, tags: p.tags || '', set_name: $('#p-set').value.trim(), location_id: target,
+    kind: p.kind || '', extra: p.extra || {}, cond: p.cond || '', owner: p.owner || '', size: p.size || '', expires: p.expires || '' };
   if (p.ai_top) data.suggested_location_id = p.ai_top;
   await enqueue({ t: 'item', data, blob: p.blob, thumbUrl: p.thumbUrl });
   touchRecent(target); S.pending = null; toast(`Salvat în ${loc(target)?.code || loc(target)?.name}`);
@@ -716,7 +925,8 @@ async function saveTriage() {
       x.location_id = made[x.new_box];
     }
   }
-  await enqueue({ t: 'bulk', data: { items: chosen.map(x => ({ client_id: uid(), name: x.name.trim(), qty: x.qty || 1, tags: x.tags || '', set_name: x.set || '', location_id: x.location_id, suggested_location_id: x.ai_location_id || undefined })) } });
+  await enqueue({ t: 'bulk', data: { items: chosen.map(x => ({ client_id: uid(), name: x.name.trim(), qty: x.qty || 1, tags: x.tags || '', set_name: x.set || '', location_id: x.location_id, suggested_location_id: x.ai_location_id || undefined,
+    kind: x.kind || '', extra: x.extra || {}, size: x.size || '', expires: x.expires || '' })) } });
   const boxes = new Set(chosen.map(x => String(x.location_id)));
   S.triage = null; toast(`Am pus ${chosen.length} lucruri în ${boxes.size} ${boxes.size === 1 ? 'loc' : 'locuri'}`);
   location.hash = boxes.size === 1 ? '#loc/' + [...boxes][0] : '#places';
@@ -762,6 +972,10 @@ document.addEventListener('input', e => {
   if (t.id === 'p-name' && S.pending) S.pending.name = t.value;
   if (t.id === 'p-desc' && S.pending) S.pending.description = t.value;
   if (t.id === 'p-set' && S.pending) S.pending.set = t.value;
+  if (t.dataset.scope === 'p' && S.pending) {
+    if (t.dataset.xk) { const x = S.pending.extra ||= {}; const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (t.value === '' ? '' : +t.value) : t.value; if (v === '' || v === false) delete x[t.dataset.xk]; else x[t.dataset.xk] = v; }
+    if (t.dataset.cf) S.pending[t.dataset.cf] = t.value;
+  }
   if (a === 't-name') S.triage.items[i].name = t.value;
   const arr = b === 'u' ? S.scan?.unassigned : S.scan?.boxes[b]?.new;
   if (a === 's-name' && arr) arr[i].name = t.value;
@@ -773,7 +987,17 @@ document.addEventListener('change', e => {
   if (a === 's-chk') { (b === 'u' ? S.scan.unassigned : S.scan.boxes[b].new)[i].on = t.checked; }
   if (a === 's-gone') { S.scan.boxes[b].gone[t.dataset.id] = t.checked; }
   if (a === 'trip-done' && t.checked) tripDone(t.dataset.k, t.dataset.id);
+  if (a === 'nt-chk' && S.notify) S.notify.targets = [...document.querySelectorAll('[data-act="nt-chk"]:checked')].map(x => x.value);
+  if (t.dataset.kind === 'p' && S.pending) { S.pending.kind = t.value; const car = S.pending.extra?.car; S.pending.extra = t.value === 'roti' && car ? { car } : {}; render(); }
+  if (t.dataset.kind === 'i') { const id = decodeURIComponent(location.hash.slice(6)); saveItemForm(id, t.value).then(() => render()); }
 });
+async function saveItemForm(id, kind) {
+  const price = $('#i-price').value.trim();
+  const k = kind ?? $('[data-kind="i"]')?.value ?? '';
+  await enqueue({ t: 'patch', id, data: { name: $('#i-name').value.trim(), description: $('#i-desc').value.trim(), qty: +$('#i-qty').value || 1, tags: $('#i-tags').value.trim(), set_name: $('#i-set').value.trim(),
+    bought: $('#i-bought').value, price: price === '' ? null : +price, shop: $('#i-shop').value.trim(), warranty_until: $('#i-warranty').value,
+    kind: k, extra: readKind('i'), ...readCommon('i') } });
+}
 async function tripDone(k, id) {
   if (k === 'item') { const it = S.items.find(x => String(x.id) === String(id)); if (!it) return; await enqueue({ t: 'patch', id, data: { location_id: it.trip_to, trip_to: null, out_note: '' } }); toast(`${it.name}: mutat în ${pathOf(it.location_id)}`); }
   else { const l = loc(id); if (!l) return; await enqueue({ t: 'loc', data: { id: l.id, parent_id: l.trip_to, trip_to: null } }); toast(`${l.code || l.name}: mutată în ${pathOf(l.parent_id)}`); }
@@ -831,9 +1055,7 @@ document.addEventListener('click', async e => {
     case 'newsite': { const name = prompt('Numele locației (ex. Garaj)'); if (name) { const code = (prompt('Litera pentru coduri (ex. G)', name[0].toUpperCase()) || name[0]).toUpperCase(); await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind: 'site', name, code } }); } break; }
     case 'i-savetext': {
       const price = $('#i-price').value.trim();
-      await enqueue({ t: 'patch', id, data: { name: $('#i-name').value.trim(), description: $('#i-desc').value.trim(), qty: +$('#i-qty').value || 1, tags: $('#i-tags').value.trim(), set_name: $('#i-set').value.trim(),
-        bought: $('#i-bought').value, price: price === '' ? null : +price, shop: $('#i-shop').value.trim(), warranty_until: $('#i-warranty').value } });
-      toast('Salvat'); break;
+      await saveItemForm(id); toast('Salvat'); break;
     }
     case 'i-receipt': { const ph = await camera('photo', 'Fotografiază bonul, să se vadă data și prețul'); if (ph) { await enqueue({ t: 'rcpt', id, blob: ph }); toast(S.online ? 'AI-ul citește bonul…' : 'Bonul se trimite când revine netul'); } break; }
     case 'i-trip': openPicker({ back: '#item/' + id, title: 'Unde trebuie dus?', allowSite: true, onOk: async lid => { await enqueue({ t: 'patch', id, data: { trip_to: lid } }); location.hash = '#item/' + id; } }); break;
@@ -848,6 +1070,44 @@ document.addEventListener('click', async e => {
     }
     case 'i-out': { const it = S.items.find(x => String(x.id) === String(id)); const note = it.out_note ? '' : prompt('La cine / unde e acum? (ex. la Paul, în mașină)', S.me ? 'la ' + S.me : 'la mine'); if (note === null) break; await enqueue({ t: 'patch', id, data: { out_note: note } }); break; }
     case 'i-del': if (confirm('Ștergi obiectul din inventar?')) { await enqueue({ t: 'del', id }); history.back(); } break;
+    case 'car-km': {
+      const c = loc(id); const v = prompt('Câți km are mașina acum?', c.extra?.km || ''); if (v === null) break;
+      const km = parseInt(v.replace(/\D/g, ''), 10); if (!km) { toast('Scrie doar numărul, ex. 115800'); break; }
+      await enqueue({ t: 'loc', data: { id: c.id, extra: await carKm(c, km) } }); toast('Notat: ' + fmtKm(km)); break;
+    }
+    case 'car-oil': {
+      const c = loc(id); const v = prompt('Schimb de ulei făcut azi. La câți km?', c.extra?.km || ''); if (v === null) break;
+      const km = parseInt(v.replace(/\D/g, ''), 10); const x = km ? await carKm(c, km) : { ...(c.extra || {}) };
+      x.oil_date = todayIso(); if (km) x.oil_km = km; else delete x.oil_km;
+      await enqueue({ t: 'loc', data: { id: c.id, extra: x } }); toast('Următorul schimb: ' + oilNext(x), 4000); break;
+    }
+    case 'car-tuv': {
+      const c = loc(id); const d = new Date(); d.setMonth(d.getMonth() + 24);
+      const v = prompt('TÜV făcut. Valabil până în (luna și anul de pe abțibild):', `${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`); if (v === null) break;
+      const ym = parseMonth(v); if (!ym) { toast('Scrie ca 12.2028'); break; }
+      await enqueue({ t: 'loc', data: { id: c.id, extra: { ...(c.extra || {}), tuv: ym } } }); toast('TÜV până la sfârșitul lui ' + fmtMonth(ym)); break;
+    }
+    case 'car-swap': swapTires(loc(id)); break;
+    case 'car-tires': startAdd(null, { kind: 'roti', extra: { car: loc(id).id } }); break;
+    case 'car-dl-add': readCarForm(); (S.carDraft.extra.deadlines ||= []).push({ name: '', due: '' }); render(); break;
+    case 'car-dl-rm': readCarForm(); S.carDraft.extra.deadlines.splice(+i, 1); render(); break;
+    case 'car-save': {
+      readCarForm(); const d = S.carDraft; if (!d.name) { toast('Scrie numele mașinii'); break; }
+      const old = d.id === 'new' ? null : loc(d.id); const x = { ...d.extra };
+      x.deadlines = (x.deadlines || []).filter(dl => dl.name?.trim() && dl.due);
+      if (x.km && String(x.km) !== String(old?.extra?.km ?? '')) Object.assign(x, await carKm({ extra: x }, +x.km));
+      const data = { kind: 'car', name: d.name, extra: x };
+      if (old) data.id = old.id; else data.tmp_id = 'tmp-' + uid();
+      await enqueue({ t: 'loc', data }); S.carDraft = null; location.hash = '#loc/' + (old ? old.id : data.tmp_id); break;
+    }
+    case 'car-del': {
+      if (!S.online) { toast('Ștergerea merge doar cu semnal'); break; }
+      if (!confirm('Ștergi mașina? Roțile și lucrurile din ea rămân în inventar, fără loc.')) break;
+      try { await api('api/locations/' + id, { method: 'DELETE' }); await loadSnapshot(); S.carDraft = null; location.hash = '#cars'; } catch (err) { toast(err.message); }
+      break;
+    }
+    case 'nt-save': try { await api('api/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets: S.notify.targets }) }); toast(S.notify.targets.length ? 'Salvat' : 'Salvat: nu mai trimit pe niciun telefon'); } catch (err) { toast(err.message); } break;
+    case 'nt-test': try { await api('api/notify/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets: S.notify.targets }) }); toast('Trimis. Uită-te pe telefon.'); } catch (err) { toast(err.message); } break;
   }
 });
 
@@ -860,4 +1120,5 @@ document.addEventListener('click', async e => {
   render();
   flush();
   loadAlready(); setInterval(loadAlready, 5 * 60000);
+  loadNotify();
 })();

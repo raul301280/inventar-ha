@@ -57,3 +57,15 @@ label.f input,label.f select,label.f textarea{font:inherit;font-size:16px;color:
 .list .chip{padding:6px 10px;font-size:13px}
 .list input[type=checkbox]{width:22px;height:22px;accent-color:var(--acc);flex-shrink:0}
 .chip.on{cursor:pointer}
+.rem{border-left:6px solid #9AA1A8}
+.rem.overdue{border-left-color:#B3261E;background:#FDF1EF}
+.rem.soon{border-left-color:#C77700;background:#FFF8EC}
+details.later>summary{cursor:pointer;padding:4px 0}
+.kf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.kf .chk,.kf>.muted{grid-column:1/-1}
+label.chk{display:flex;gap:10px;align-items:center;font-size:14px;cursor:pointer}
+label.chk input{width:22px;height:22px;accent-color:var(--acc);flex-shrink:0}
+select{font:inherit}
+.kv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 12px;align-items:baseline}
+.cond{font-size:12px;font-weight:700;color:#8A2A1F;background:#FBE9E6;border-radius:6px;padding:2px 6px;margin-left:4px;white-space:nowrap}
+input.dl{font:inherit;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:12px;background:#fff;min-width:0}
