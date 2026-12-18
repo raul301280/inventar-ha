@@ -1,6 +1,9 @@
 """Inventar – home storage inventory. FastAPI backend + static PWA."""
 import asyncio
+import base64
+import csv
 import datetime as dt
+import html as html_mod
 import io
 import json
 import os
@@ -109,6 +112,49 @@ def ha_user_id(request: Request) -> str:
     return request.headers.get("X-Remote-User-Id", "") if host == INGRESS_IP or OPEN else ""
 
 
+_profile_names: dict = {}
+
+
+def viewer(request: Request) -> str:
+    """Whose inventory this request sees. Through Home Assistant it is the logged-in user; on the phone
+    address (Tailscale) the app sends the profile chosen on that phone. '' = nobody in particular."""
+    uid = ha_user_id(request)
+    if uid:
+        name = who(request)
+        if _profile_names.get(uid) != name:
+            db.ensure_profile(uid, name)
+            _profile_names[uid] = name
+        return uid
+    # pages opened in a new tab (labels, insurance list, table) can't send a header: they carry ?p=
+    pid = request.headers.get("X-Inv-Profile", "") or request.query_params.get("p", "")
+    return pid if pid and any(p["id"] == pid for p in db.profiles()) else ""
+
+
+def scope(pid: str = ""):
+    """What one person sees: everyone's places (Comun), their own, and the places of people who share theirs.
+    pid '' = only what everybody sees (Jarvis, the label sheet of nobody in particular)."""
+    locs = db.locations()
+    by_id = {l["id"]: l for l in locs}
+    shared = {p["id"] for p in db.profiles() if p["share"]}
+
+    def owner(lid):
+        seen = set()
+        while lid and lid in by_id and lid not in seen:
+            seen.add(lid)
+            if by_id[lid].get("profile"):
+                return by_id[lid]["profile"]
+            lid = by_id[lid]["parent_id"]
+        return ""
+
+    ok = set()
+    for l in locs:
+        l["space"] = owner(l["id"])
+        if not l["space"] or l["space"] == pid or l["space"] in shared:
+            ok.add(l["id"])
+    items = [i for i in db.items() if not i["location_id"] or i["location_id"] in ok]
+    return [l for l in locs if l["id"] in ok], items, by_id
+
+
 def save_photo(raw: bytes) -> tuple[str, str]:
     """Store a normalised JPEG (max 1600px) and a small thumbnail. Returns (photo, thumb) names."""
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
@@ -130,36 +176,36 @@ def ai_jpeg(raw: bytes, size=1024) -> bytes:
     return out.getvalue()
 
 
-def ctx():
-    """Everything a prompt needs about places."""
-    locs = db.locations()
-    by_id = {l["id"]: l for l in locs}
+def ctx(pid: str = ""):
+    """Everything a prompt needs about the places this person sees."""
+    locs, items, by_id = scope(pid)
     path = lambda i: db.path_of(i, by_id) if i else ""
     cond = lambda i, _l=None: db.conditions_of(i, by_id)
     site = lambda i: db.site_of(i, by_id)
-    return locs, by_id, path, cond, site
+    return locs, items, by_id, path, cond, site
 
 
-def snapshot():
-    locs = db.locations()
-    by_id = {l["id"]: l for l in locs}
+def snapshot(pid: str = ""):
+    locs, items, by_id = scope(pid)
     for l in locs:
         l["path"] = db.path_of(l["id"], by_id)
         site = db.site_of(l["id"], by_id)
         l["site_id"] = site["id"] if site else None
         l["season"] = seasons_mod.box_season(l) if l["kind"] == "box" else ""
-    items = db.items()
+    more = db.photos()
     for it in items:
         it["path"] = db.path_of(it["location_id"], by_id) if it["location_id"] else ""
         site = db.site_of(it["location_id"], by_id)
         it["site_id"] = site["id"] if site else None
         it["season"] = seasons_mod.item_season(it)
+        it["photos"] = more.get(it["id"], [])
     path = lambda i: db.path_of(i, by_id) if i else ""
     cond = lambda i: db.conditions_of(i, by_id)
     return {"locations": locs, "items": items, "ai": ai.available, "t": time.time(),
             "seasons": seasons_mod.state(dt.date.today(), _cal_events),
             "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
-            "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people}
+            "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people,
+            "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid}
 
 
 def tags_str(t):
@@ -211,9 +257,13 @@ async def calendar_loop():
         return
     while True:
         try:
-            _people[:] = sorted({(s.get("attributes", {}).get("friendly_name") or s["entity_id"][7:])
-                                 for s in await ha_get("/api/states") if s["entity_id"].startswith("person.")
-                                 and (s.get("attributes", {}).get("user_id") or s.get("attributes", {}).get("device_trackers"))})
+            persons = [s for s in await ha_get("/api/states") if s["entity_id"].startswith("person.")]
+            _people[:] = sorted({(s.get("attributes", {}).get("friendly_name") or s["entity_id"][7:]) for s in persons
+                                 if s.get("attributes", {}).get("user_id") or s.get("attributes", {}).get("device_trackers")})
+            for s in persons:  # everyone who can log in to Home Assistant can have their own inventory
+                a = s.get("attributes", {})
+                if a.get("user_id"):
+                    db.ensure_profile(a["user_id"], a.get("friendly_name") or s["entity_id"][7:])
         except Exception as e:
             print("persons error:", e, flush=True)
         try:
@@ -233,21 +283,22 @@ _already = {"t": 0.0, "data": None}
 
 
 @app.get("/api/already")
-async def api_already():
-    """Shopping-list entries the inventory already has (cached two minutes)."""
+async def api_already(request: Request):
+    """Shopping-list entries the inventory already has (cached two minutes, per person)."""
     if not ai_mod.HA_TOKEN:
         return {"lists": [], "hits": []}
-    if _already["data"] is not None and time.time() - _already["t"] < 120:
+    pid = viewer(request)
+    if _already["data"] is not None and _already.get("pid") == pid and time.time() - _already["t"] < 120:
         return _already["data"]
     lists = await ha_entities("todo", SHOP_LISTS, already_mod.is_shopping)
     entries = []
     if lists:
         resp = await ha_service("todo", "get_items", {"entity_id": lists, "status": "needs_action"})
         entries = [{"text": i.get("summary", ""), "list": ent} for ent, v in resp.items() for i in v.get("items", [])]
-    usable = [{**i, "words": kinds_mod.words(i)} for i in snapshot()["items"]
+    usable = [{**i, "words": kinds_mod.words(i)} for i in snapshot(pid)["items"]
               if i.get("cond") not in kinds_mod.NOT_USABLE and not ((rem_mod.expiry(i) or dt.date.max) < dt.date.today())]
     data = {"lists": lists, "hits": already_mod.match(entries, usable)}
-    _already.update(t=time.time(), data=data)
+    _already.update(t=time.time(), data=data, pid=pid)
     return data
 
 
@@ -257,7 +308,8 @@ _sync_pending = asyncio.Event()
 
 
 async def jarvis_sync_loop():
-    """Mirror every item into the todo list Jarvis' script "Unde găsesc ceva" already searches."""
+    """Mirror the items into the todo list Jarvis' script "Unde găsesc ceva" already searches. Only what the whole
+    family sees goes there (the list is visible to everyone in Home Assistant): Comun and shared profiles."""
     token = ai_mod.HA_TOKEN
     if not token or not JARVIS_TODO:
         return
@@ -267,12 +319,14 @@ async def jarvis_sync_loop():
         await asyncio.sleep(3)  # debounce bursts of edits
         _sync_pending.clear()
         try:
-            snap = snapshot()
+            snap = snapshot("")
             want = {}
             for it in snap["items"]:
                 where = it["path"] or "fără loc"
                 if it["out_note"]:
                     where += f" (scos: {it['out_note']})"
+                if it.get("note"):
+                    where += f" (notă: {it['note'][:80]})"
                 # description = key + search words, so Jarvis also finds "Bohrmaschine"
                 words = " ".join(w for w in (it["tags"] or "", kinds_mod.words(it)) if w)
                 want[f"inventar:{it['id']}"] = (f"{it['name']} → {where}", f"inventar:{it['id']} | {words}")
@@ -312,13 +366,24 @@ def changed():
 # ---------------- data API ----------------
 
 @app.get("/api/snapshot")
-def api_snapshot():
-    return snapshot()
+def api_snapshot(request: Request):
+    return snapshot(viewer(request))
 
 
 @app.get("/api/me")
 def api_me(request: Request):
-    return {"name": who(request)}
+    return {"name": who(request), "profile": viewer(request), "ingress": bool(ha_user_id(request))}
+
+
+@app.post("/api/profiles/share")
+async def api_share(request: Request):
+    """Whether the family also sees my places."""
+    pid = viewer(request)
+    if not pid:
+        raise HTTPException(400, "Alege întâi cine ești")
+    db.set_share(pid, bool((await request.json()).get("share")))
+    changed()
+    return snapshot(pid)
 
 
 @app.get("/api/phone")
@@ -345,6 +410,10 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
     for k in ("cond", "owner", "size"):
         if k in d:
             d[k] = str(d[k] or "").strip()[:60]
+    if "note" in d:
+        d["note"] = str(d["note"] or "").strip()[:500]
+    if "ean" in d:
+        d["ean"] = re.sub(r"\D", "", str(d["ean"] or ""))[:14]
     return d
 
 
@@ -361,9 +430,14 @@ async def api_save_location(request: Request):
     old = db.location(data["id"]) if data.get("id") else None
     if "extra" in data:
         data["extra"] = kinds_mod.clean_car(data["extra"]) if (data.get("kind") or (old or {}).get("kind")) == "car" else {}
+    if "profile" in data and data["profile"] not in {p["id"] for p in db.profiles()}:
+        data["profile"] = ""  # Comun
+    for k in ("level", "pos"):
+        if k in data:
+            data[k] = int(data[k]) if str(data[k]).isdigit() and 0 < int(data[k]) < 100 else None
     lid = db.save_location(data)
     changed()
-    return {"id": lid, "snapshot": snapshot()}
+    return {"id": lid, "snapshot": snapshot(viewer(request))}
 
 
 @app.post("/api/locations/{lid}/photo")
@@ -374,10 +448,10 @@ async def api_location_photo(lid: int, photo: UploadFile = File(...)):
 
 
 @app.delete("/api/locations/{lid}")
-def api_delete_location(lid: int):
+def api_delete_location(lid: int, request: Request):
     db.delete_location(lid)
     changed()
-    return snapshot()
+    return snapshot(viewer(request))
 
 
 @app.post("/api/items")
@@ -389,8 +463,90 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
     iid = db.save_item(d, by=who(request))
     if sugg and d.get("location_id") and str(sugg) != str(d["location_id"]):
         db.add_correction(d.get("name", ""), d.get("tags", ""), sugg, d["location_id"])
+    if photo is None and d.get("ean"):
+        later(photo_from_barcode(iid, d["ean"]))
+    if photo is None and not d.get("tags") and not d.get("id"):
+        later(enrich(iid))  # added by voice or by hand: the AI adds search words in the background
     changed()
     return {"id": iid, "item": db.item(iid)}
+
+
+@app.post("/api/items/{iid}/photo")
+async def api_item_photo(iid: int, photo: UploadFile = File(...)):
+    """One more photo of an item (the first one becomes its main photo)."""
+    it = db.item(iid)
+    if not it:
+        raise HTTPException(404, "Obiectul nu există")
+    raw = await photo.read()
+    big, small = save_photo(raw)
+    db.add_photo(iid, big, small)
+    if not it.get("tags") or not it.get("description") or not it.get("kind"):
+        later(enrich(iid, ai_jpeg(raw)))
+    changed()
+    return {"item": db.item(iid), "photos": db.photos().get(iid, [])}
+
+
+@app.delete("/api/items/{iid}/photos/{pid}")
+def api_item_photo_delete(iid: int, pid: int):
+    """pid 0 = the main photo."""
+    for f in db.delete_photo(iid, pid):
+        (PHOTOS / Path(f).name).unlink(missing_ok=True)
+    changed()
+    return {"item": db.item(iid), "photos": db.photos().get(iid, [])}
+
+
+@app.post("/api/items/{iid}/photos/{pid}/main")
+def api_item_photo_main(iid: int, pid: int):
+    db.main_photo(iid, pid)
+    changed()
+    return {"item": db.item(iid), "photos": db.photos().get(iid, [])}
+
+
+_bg: set = set()
+
+
+def later(coro):
+    """Run in the background; keep a reference so the task is not collected before it ends."""
+    t = asyncio.create_task(coro)
+    _bg.add(t)
+    t.add_done_callback(_bg.discard)
+
+
+async def enrich(iid: int, image: bytes | None = None):
+    """Search words, description and kind for an item that has only a name (said or typed),
+    from the name or from its photo. Only fills what is still empty: the user's own words win."""
+    if not ai.available:
+        return
+    try:
+        it = db.item(iid)
+        if not it:
+            return
+        locs, items, by_id, path, cond, site = ctx()
+        more = f" (pus în {path(it['location_id'])})" if it.get("location_id") else ""
+        if it.get("note"):
+            more += f"; notă: {it['note']}"
+        photo = "Ai și o poză a obiectului: folosește-o pentru marcă, model, culoare și ce scrie pe el.\n" if image else ""
+        res = await ai.ask(ai_mod.ENRICH.format(name=it["name"], more=more, photo=photo, kinds=ai_mod.kinds_prompt(kinds_mod.KINDS)),
+                           [image] if image else [])
+        res = clean_ai_item(res if isinstance(res, dict) else {})
+        it = db.item(iid)  # the user may have changed it meanwhile
+        if not it:
+            return
+        upd = {"id": iid}
+        if not it.get("tags") and res.get("tags"):
+            upd["tags"] = tags_str(res["tags"])[:300]
+        if not it.get("description") and res.get("description"):
+            upd["description"] = str(res["description"])[:300]
+        if not it.get("kind") and res.get("kind"):
+            upd["kind"], upd["extra"] = res["kind"], {**res.get("extra", {}), **(it.get("extra") or {})}
+        for k in ("size", "expires"):
+            if not it.get(k) and res.get(k):
+                upd[k] = res[k]
+        if len(upd) > 1:
+            db.save_item(upd, by="AI")
+            changed()
+    except Exception as e:  # a missing search word is no reason to fail anything
+        print("enrich error:", iid, e, flush=True)
 
 
 @app.patch("/api/items/{iid}")
@@ -493,10 +649,10 @@ def _site_hint(site_id, by_id):
 
 
 @app.post("/api/ai/identify")
-async def api_identify(photo: UploadFile = File(...), site_id: int | None = Form(None)):
-    locs, by_id, path, cond, site = ctx()
+async def api_identify(request: Request, photo: UploadFile = File(...), site_id: int | None = Form(None)):
+    locs, items, by_id, path, cond, site = ctx(viewer(request))
     prompt = ai_mod.IDENTIFY.format(
-        boxes=ai_mod.boxes_context(locs, db.items(), path, cond),
+        boxes=ai_mod.boxes_context(locs, items, path, cond),
         sites=ai_mod.sites_context(locs, cond),
         site_hint=_site_hint(site_id, by_id),
         kinds=ai_mod.kinds_prompt(kinds_mod.KINDS),
@@ -512,6 +668,7 @@ async def api_identify(photo: UploadFile = File(...), site_id: int | None = Form
     res["suggestions"] = sugg
     res["tags"] = tags_str(res.get("tags"))
     clean_ai_item(res)
+    res["ean"] = re.sub(r"\D", "", str(res.get("ean") or ""))[:14]
     nb = res.get("new_box")
     if nb and nb.get("parent_id") not in by_id:
         nb["parent_id"] = site_id
@@ -519,11 +676,11 @@ async def api_identify(photo: UploadFile = File(...), site_id: int | None = Form
 
 
 @app.post("/api/ai/triage")
-async def api_triage(photos: list[UploadFile] = File(...), site_id: int | None = Form(None)):
+async def api_triage(request: Request, photos: list[UploadFile] = File(...), site_id: int | None = Form(None)):
     """One photo of a pile of things → every item with the place it should go."""
-    locs, by_id, path, cond, site = ctx()
+    locs, items, by_id, path, cond, site = ctx(viewer(request))
     prompt = ai_mod.TRIAGE.format(
-        boxes=ai_mod.boxes_context(locs, db.items(), path, cond),
+        boxes=ai_mod.boxes_context(locs, items, path, cond),
         sites=ai_mod.sites_context(locs, cond),
         site_hint=_site_hint(site_id, by_id),
         kinds=ai_mod.kinds_prompt(kinds_mod.KINDS),
@@ -552,11 +709,11 @@ async def api_triage(photos: list[UploadFile] = File(...), site_id: int | None =
 
 
 @app.post("/api/ai/scan")
-async def api_scan(photos: list[UploadFile] = File(...), location_id: int | None = Form(None), site_id: int | None = Form(None)):
+async def api_scan(request: Request, photos: list[UploadFile] = File(...), location_id: int | None = Form(None),
+                   site_id: int | None = Form(None)):
     """Photos of one box (location_id) → what is still there, what is new.
     Frames of a whole shelf (no location_id) → the same per box, by reading the codes on the labels."""
-    locs, by_id, path, cond, site = ctx()
-    items = db.items()
+    locs, items, by_id, path, cond, site = ctx(viewer(request))
     frames = [ai_jpeg(await p.read(), 1024) for p in photos[:12]]
     if location_id:
         known = [i for i in items if i["location_id"] == location_id and not i["out_note"]]
@@ -600,8 +757,8 @@ async def api_scan(photos: list[UploadFile] = File(...), location_id: int | None
 
 
 @app.post("/api/ai/search-photo")
-async def api_search_photo(photo: UploadFile = File(...)):
-    items = db.items()
+async def api_search_photo(request: Request, photo: UploadFile = File(...)):
+    items = scope(viewer(request))[1]
     listing = "\n".join(f"- id={i['id']}: {i['name']} ({i['set_name'] or i['tags'][:60]})" for i in items[:400])
     res = await ask(ai_mod.SEARCH_PHOTO.format(items=listing or "(nimic încă)"), [ai_jpeg(await photo.read(), 800)])
     ids = {i["id"] for i in items}
@@ -610,9 +767,9 @@ async def api_search_photo(photo: UploadFile = File(...)):
 
 
 @app.post("/api/ai/plan")
-async def api_plan(photos: list[UploadFile] = File(...)):
+async def api_plan(request: Request, photos: list[UploadFile] = File(...)):
     """Before buying boxes: what categories, how many boxes of which size, where each category goes."""
-    locs, by_id, path, cond, site = ctx()
+    locs, items, by_id, path, cond, site = ctx(viewer(request))
     existing = ""
     n_boxes = sum(1 for l in locs if l["kind"] == "box")
     if n_boxes:
@@ -677,18 +834,31 @@ async def send(targets, title, message, link="", tag="inventar"):
     return ok
 
 
-def notify_key(r):
-    return f"{r['key']}|{r['level']}|{r['due']}"
+def notify_key(r, pid=""):
+    return f"{pid + '|' if pid else ''}{r['key']}|{r['level']}|{r['due']}"
+
+
+def targets_key(pid):
+    return f"notify_targets:{pid}" if pid else "notify_targets"
 
 
 async def notify_run():
-    """Send what became urgent since the last run (each reminder once per level: a month before, and when it is due)."""
-    targets = db.setting("notify_targets") or []
-    if not targets or not ai_mod.HA_TOKEN:
+    """Everyone who chose phones gets what became urgent in the places they see, each reminder once per level
+    (a month before, and when it is due)."""
+    if not ai_mod.HA_TOKEN:
         return []
-    locs, by_id, path, cond, site = ctx()
-    due = [r for r in rem_mod.compute(locs, db.items(), dt.date.today(), path, cond)
-           if r["notify"] and not db.was_notified(notify_key(r))]
+    sent = []
+    for pid in ["", *(p["id"] for p in db.profiles())]:
+        targets = db.setting(targets_key(pid)) or []
+        if targets:
+            sent += await notify_person(pid, targets)
+    return sent
+
+
+async def notify_person(pid, targets):
+    locs, items, by_id, path, cond, site = ctx(pid)
+    due = [r for r in rem_mod.compute(locs, items, dt.date.today(), path, cond)
+           if r["notify"] and not db.was_notified(notify_key(r, pid))]
     things = [r for r in due if r["key"].startswith("exp:")]
     msgs = [(r["title"], r["text"], r["link"], [r]) for r in due if r not in things]  # cars, tires, frost: one each
     if len(things) > 2:
@@ -703,7 +873,7 @@ async def notify_run():
     for title, text, link, rs in msgs:
         if await send(targets, title, text, link, tag="inventar-" + (rs[0]["key"] if len(rs) == 1 else "expira")):
             for r in rs:
-                db.mark_notified(notify_key(r))
+                db.mark_notified(notify_key(r, pid))
             sent.append({"title": title, "text": text})
     return sent
 
@@ -733,14 +903,15 @@ async def api_notify_get(request: Request):
     try:
         ph = await phones()
     except Exception as e:
-        return {"available": False, "phones": [], "targets": db.setting("notify_targets") or [], "error": str(e)[:200]}
-    targets = db.setting("notify_targets")
+        return {"available": False, "phones": [], "targets": db.setting(targets_key(viewer(request))) or [], "error": str(e)[:200]}
+    pid = viewer(request)
+    targets = db.setting(targets_key(pid))
     if targets is None:
         uid = ha_user_id(request)
         mine = [p["service"] for p in ph if uid and p["user_id"] == uid]
         if mine:
             targets = mine[:1]
-            db.set_setting("notify_targets", targets)
+            db.set_setting(targets_key(pid), targets)
     return {"available": True, "phones": ph, "targets": targets or [], "hour": NOTIFY_HOUR}
 
 
@@ -748,14 +919,14 @@ async def api_notify_get(request: Request):
 async def api_notify_set(request: Request):
     d = await request.json()
     targets = [t for t in d.get("targets", []) if isinstance(t, str) and re.fullmatch(r"mobile_app_[a-z0-9_]+", t)]
-    db.set_setting("notify_targets", targets)
+    db.set_setting(targets_key(viewer(request)), targets)
     return {"targets": targets}
 
 
 @app.post("/api/notify/test")
 async def api_notify_test(request: Request):
     d = await request.json()
-    targets = [t for t in (d.get("targets") or db.setting("notify_targets") or [])
+    targets = [t for t in (d.get("targets") or db.setting(targets_key(viewer(request))) or [])
                if isinstance(t, str) and re.fullmatch(r"mobile_app_[a-z0-9_]+", t)]
     if not targets:
         raise HTTPException(400, "Alege întâi un telefon")
@@ -789,29 +960,105 @@ def api_code(code: str):
     raise HTTPException(404, "Cod necunoscut")
 
 
-def _label(code, title, sub, color):
-    svg = segno.make(f"INV:{code}", error="m").svg_inline(scale=4, border=1)
-    return (f'<div class="l" style="border-left:6mm solid {color}">{svg}<div><b>{code}</b>'
-            f'<span>{title}</span><small>{sub}</small></div></div>')
-
-
 SITE_COLORS = {"C": "#6B3FA0", "K": "#0F6E61", "H": "#24527A"}
+
+# A4 label sheets: name, columns, rows, label width and height, gaps between labels (mm). The labels are centred
+# on the sheet; a printer that shifts the page is corrected with dx/dy, gaps that differ with gx/gy.
+# All of these work in an inkjet printer; "cut" sheets get cutting lines.
+LABEL_FORMATS = {
+    "70x37": ("TopStick 8706, Herma 4453 · 70 × 37 mm · 24 pe foaie", 3, 8, 70, 37, 0, 0),
+    "105x74": ("Avery Zweckform 3427 și altele · 105 × 74 mm · 8 pe foaie", 2, 4, 105, 74, 0, 0),
+    "99x42": ("Avery Zweckform J4776, folie pentru afară · 99,1 × 42,3 mm · 12 pe foaie", 2, 6, 99.1, 42.3, 2.5, 0),
+    "70x36": ("Avery Zweckform 3475, 3490 · 70 × 36 mm · 24 pe foaie", 3, 8, 70, 36, 0, 0),
+    "63x38": ("Avery Zweckform J8160 · 63,5 × 38,1 mm · 21 pe foaie", 3, 7, 63.5, 38.1, 2.5, 0),
+    "105x48": ("105 × 48 mm · 12 pe foaie", 2, 6, 105, 48, 0, 0),
+    "cut": ("Foaie A4 întreagă (hârtie sau folie J4775), tai la 90 × 65 mm · 8 pe foaie", 2, 4, 90, 65, 6, 4),
+    "custom": ("Alt format (îl scrii tu)", 3, 8, 70, 37, 0, 0),
+}
+EDGE = 4.0  # an inkjet printer leaves about 3 mm of the sheet's border blank; the text and the QR stay inside 4 mm
+
+
+def _mm(v, default, lo=-30.0, hi=30.0):
+    try:
+        return max(lo, min(hi, float(str(v).replace(",", "."))))
+    except (TypeError, ValueError):
+        return default
+
+
+def _qr_svg(data):
+    """An inline QR that scales to the box it is put in, with sharp edges when printed."""
+    qr = segno.make(data, error="m")
+    n = qr.symbol_size(scale=1, border=1)[0]
+    svg = qr.svg_inline(scale=1, border=1, dark="#000")
+    return svg.replace(f'width="{n}" height="{n}"', f'viewBox="0 0 {n} {n}" shape-rendering="crispEdges"', 1)
+
+
+def _label(code, title, sub, color, w, h, pads):
+    """One label, sized to its sheet: the QR on the left, the code big, then the theme and the place.
+    pads = top, right, bottom, left (mm): bigger where the label touches the edge of the sheet."""
+    esc = html_mod.escape
+    pt, pr, pb, pl = pads
+    iw, ih = w - pl - pr, h - pt - pb
+    q = max(8.0, min(ih, iw * 0.48))
+    tw = iw - q - 2.5 - 3.0  # 3 mm: the colour accent beside the text
+    big = max(3.0, min(ih * 0.34, tw / (0.7 * max(len(code), 4))))
+    svg = _qr_svg(f"INV:{code}")
+    small = ih < 22
+    return (f'<div class="l" style="--c:{color};padding:{pt:.1f}mm {pr:.1f}mm {pb:.1f}mm {pl:.1f}mm">'
+            f'<div class="q" style="width:{q:.1f}mm;height:{q:.1f}mm">{svg}</div>'
+            f'<div class="t"><b style="font-size:{big:.1f}mm">{esc(code)}</b>'
+            + ("" if small or not (title or sub) else
+               f'<span style="font-size:{max(2.4, big * 0.4):.1f}mm">{esc(title)}</span>'
+               f'<small style="font-size:{max(2.1, big * 0.28):.1f}mm">{esc(sub)}</small>')
+            + '</div></div>')
 
 
 @app.get("/labels", response_class=HTMLResponse)
-def labels(ids: str = "", new: int = 0, prefix: str = ""):
-    """Printable A4 label sheet. ?ids=1,2 → those places; ?new=30&prefix=K → 30 fresh, unused codes."""
-    locs = db.locations()
-    by_id = {l["id"]: l for l in locs}
+def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt: str = "", start: int = 1,
+           dx: str = "", dy: str = "", gx: str = "", gy: str = "", test: int = 0, codes: str = ""):
+    """Printable label sheets. ?ids=1,2 → those places; ?new=24&prefix=K → fresh, unused codes;
+    ?codes=K-07,K-08 → exactly these new codes (the app chose them, the same as on the label printer).
+    fmt = the sheet, start = the first free label on a sheet already begun, test=1 → only the outlines."""
+    fmt = fmt if fmt in LABEL_FORMATS else (db.setting("labels_fmt") or "70x37")
+    if fmt not in LABEL_FORMATS:
+        fmt = "70x37"
+    name, cols, rows, w, h, gx0, gy0 = LABEL_FORMATS[fmt]
+    q = request.query_params
+    saved = db.setting(f"labels_adjust:{fmt}") or {}
+    adj = {k: _mm(v, saved.get(k, d)) for k, v, d in (("dx", dx, 0.0), ("dy", dy, 0.0), ("gx", gx, gx0), ("gy", gy, gy0))}
+    if fmt == "custom":
+        cols = int(_mm(q.get("cols"), saved.get("cols", cols), 1, 10))
+        rows = int(_mm(q.get("rows"), saved.get("rows", rows), 1, 20))
+        w = _mm(q.get("w"), saved.get("w", w), 15, 210)
+        h = _mm(q.get("h"), saved.get("h", h), 10, 297)
+        adj.update(cols=cols, rows=rows, w=w, h=h)
+        name = f"{w:g} × {h:g} mm · {cols * rows} pe foaie"
+    # a gap or a size that does not fit on A4 is shrunk so the sheet stays printable
+    adj["gx"] = max(0.0, min(adj["gx"], (210 - cols * w) / max(cols - 1, 1))) if cols > 1 else 0.0
+    adj["gy"] = max(0.0, min(adj["gy"], (297 - rows * h) / max(rows - 1, 1))) if rows > 1 else 0.0
+    if cols * w > 210 or rows * h > 297:
+        raise HTTPException(400, "Etichetele nu încap pe o foaie A4: verifică lățimea, înălțimea și numărul lor")
+    if dx or dy or gx or gy or q.get("fmt"):
+        db.set_setting("labels_fmt", fmt)
+        db.set_setting(f"labels_adjust:{fmt}", adj)
+    locs, _items, by_id = scope(viewer(request))
     cells = []
-    if new and prefix:
-        prefix = prefix.upper()[:3]
-        used = {(l["code"] or "").upper() for l in locs}
+    if codes:
+        sites_by_code = {(l["code"] or "").upper(): l["name"] for l in db.locations() if l["kind"] == "site"}
+        for c in codes.split(",")[:200]:
+            m = CODE_RE.match(c.strip())
+            if m:
+                p = m.group(1).upper()
+                cells.append((f"{p}-{int(m.group(2)):02d}", "", sites_by_code.get(p, ""), SITE_COLORS.get(p, "#14181C")))
+    elif new and prefix:
+        prefix = re.sub(r"[^A-Z]", "", prefix.upper())[:3] or "X"
+        used = {(l["code"] or "").upper() for l in db.locations()}
+        site_name = next((l["name"] for l in db.locations() if l["kind"] == "site" and (l["code"] or "").upper() == prefix), "")
         n, made = 1, 0
         while made < min(new, 200):
             code = f"{prefix}-{n:02d}"
             if code not in used:
-                cells.append(_label(code, "&nbsp;", "", SITE_COLORS.get(prefix, "#14181C")))
+                cells.append((code, "", site_name, SITE_COLORS.get(prefix, "#14181C")))
                 made += 1
             n += 1
     else:
@@ -820,23 +1067,87 @@ def labels(ids: str = "", new: int = 0, prefix: str = ""):
             if not l.get("code") or l["kind"] == "site" or (want and l["id"] not in want):
                 continue
             site = db.site_of(l["id"], by_id) or {}
-            cells.append(_label(l["code"], l["theme"] or l["name"], db.path_of(l["parent_id"], by_id),
-                                SITE_COLORS.get((site.get("code") or "").upper(), "#14181C")))
-    return f"""<!doctype html><meta charset=utf-8><title>Etichete</title>
-<style>body{{font-family:Inter,system-ui,sans-serif;margin:10mm}}.g{{display:grid;grid-template-columns:repeat(2,1fr);gap:5mm}}
-.l{{display:flex;gap:4mm;align-items:center;border:1px dashed #999;padding:3mm;break-inside:avoid}}
-.l svg{{width:30mm;height:30mm;flex-shrink:0}}b{{display:block;font-size:34pt;line-height:1}}span{{display:block;font-size:12pt;margin-top:2mm}}small{{color:#555}}
-.bar{{display:flex;gap:8px;margin-bottom:6mm;flex-wrap:wrap}}@media print{{.bar{{display:none}}}}</style>
-<div class=bar><button onclick=print()>Tipărește</button>
-<form><input type=hidden name=new value=30><select name=prefix><option value=C>Casă (C)</option><option value=K>Keller (K)</option><option value=H>Hală (H)</option></select>
-<button>30 etichete noi, goale</button></form></div>
-<div class=g>{''.join(cells) or 'Nicio cutie cu cod.'}</div>"""
+            cells.append((l["code"], l["theme"] or l["name"], db.path_of(l["parent_id"], by_id),
+                          SITE_COLORS.get((site.get("code") or "").upper(), "#14181C")))
+    per = cols * rows
+    start = max(1, min(int(start or 1), per))
+    left = (210 - cols * w - (cols - 1) * adj["gx"]) / 2 + adj["dx"]
+    top = (297 - rows * h - (rows - 1) * adj["gy"]) / 2 + adj["dy"]
+    slots = [None] * (start - 1) + cells if not test else list(range(per))
+    sheets = []
+    for p0 in range(0, max(len(slots), 1), per):
+        boxes = []
+        for i, c in enumerate(slots[p0:p0 + per]):
+            r, k = divmod(i, cols)
+            x, y = left + k * (w + adj["gx"]), top + r * (h + adj["gy"])
+            pos = f"left:{x:.2f}mm;top:{y:.2f}mm;width:{w}mm;height:{h}mm"
+            if test:
+                boxes.append(f'<div class="cell test" style="{pos}">{i + 1}</div>')
+            elif c is None:
+                boxes.append(f'<div class="cell used" style="{pos}"></div>')
+            else:
+                pad = max(2.0, min(4.0, h * 0.08))
+                pads = (max(pad, EDGE - y), max(pad, EDGE - (210 - x - w)), max(pad, EDGE - (297 - y - h)), max(pad, EDGE - x))
+                boxes.append(f'<div class="cell{" cut" if fmt == "cut" else ""}" style="{pos}">{_label(*c, w, h, pads)}</div>')
+        sheets.append(f'<div class="sheet">{"".join(boxes)}</div>')
+    opts = "".join(f'<option value="{k}"{" selected" if k == fmt else ""}>{html_mod.escape(v[0])}</option>'
+                   for k, v in LABEL_FORMATS.items())
+    keep = "".join(f'<input type=hidden name="{k}" value="{html_mod.escape(str(v))}">'
+                   for k, v in (("ids", ids), ("new", new or ""), ("prefix", prefix), ("codes", codes),
+                                ("p", request.query_params.get("p", ""))) if v)
+    count = len(cells)
+    custom = "" if fmt != "custom" else (
+        f'<label>Coloane<input type=number name=cols min=1 max=10 value={cols}></label>'
+        f'<label>Rânduri<input type=number name=rows min=1 max=20 value={rows}></label>'
+        f'<label>Lățime (mm)<input type=number step=.1 name=w value="{w:g}"></label>'
+        f'<label>Înălțime (mm)<input type=number step=.1 name=h value="{h:g}"></label>')
+    return f"""<!doctype html><html lang=ro><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Etichete</title>
+<style>
+@page{{size:A4;margin:0}}
+*{{box-sizing:border-box}}body{{margin:0;font-family:Inter,system-ui,sans-serif;color:#14181C;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.sheet{{width:210mm;height:297mm;position:relative;overflow:hidden;background:#fff;break-after:page}}
+.cell{{position:absolute;overflow:hidden}}.cell.test{{outline:.3mm solid #0F6E61;display:flex;align-items:center;justify-content:center;font-size:8mm;color:#0F6E61}}
+.cell.cut{{outline:.2mm dashed #999}}
+.l{{display:flex;align-items:center;gap:2.5mm;height:100%}}
+.q{{flex:none}}.q svg{{width:100%;height:100%;display:block}}
+.t{{display:flex;flex-direction:column;min-width:0;line-height:1.05;border-left:1.2mm solid var(--c);padding-left:1.8mm}}
+.t b{{font-weight:800;letter-spacing:-.02em;white-space:nowrap}}.t span{{margin-top:1mm;font-weight:600;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}}
+.t small{{color:#555;margin-top:.8mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.bar{{display:flex;flex-wrap:wrap;gap:10px;align-items:end;padding:12px;background:#F5F6F3;border-bottom:1px solid #DADDD6;position:sticky;top:0;z-index:2}}
+.bar label{{display:flex;flex-direction:column;font-size:12px;font-weight:600;color:#5B636B;gap:3px}}
+.bar input,.bar select,.bar button{{font:inherit;font-size:14px;padding:8px;border:1px solid #DADDD6;border-radius:10px;background:#fff}}
+.bar input[type=number]{{width:72px}}.bar button.p{{background:#0F6E61;color:#fff;border-color:#0F6E61;font-weight:700}}
+.hint{{font-size:12px;color:#5B636B;padding:0 12px 10px;background:#F5F6F3}}
+@media screen{{body{{background:#cfd3cc}}.sheet{{margin:16px auto;box-shadow:0 6px 30px #0003}}.cell.used{{background:repeating-linear-gradient(45deg,#eee 0 4px,#fff 4px 8px)}}}}
+@media screen and (max-width:860px){{.sheet{{zoom:.46}}}}
+@media print{{.bar,.hint{{display:none}}}}
+</style>
+<form class=bar>{keep}
+<label>Foaia<select name=fmt onchange="this.form.submit()">{opts}</select></label>
+{custom}<label>Încep de la eticheta nr.<input type=number name=start min=1 max={per} value={start}></label>
+<label>Mută stânga/dreapta (mm)<input type=number step=.5 name=dx value="{adj['dx']:g}"></label>
+<label>Mută sus/jos (mm)<input type=number step=.5 name=dy value="{adj['dy']:g}"></label>
+<label>Spațiu între coloane<input type=number step=.5 name=gx value="{adj['gx']:g}"></label>
+<label>Spațiu între rânduri<input type=number step=.5 name=gy value="{adj['gy']:g}"></label>
+<label><span>&nbsp;</span><button>Aplică</button></label>
+<label><span>&nbsp;</span><button type=submit name=test value=1>Foaie de probă</button></label>
+<label><span>&nbsp;</span><button type=button class=p onclick=print()>Tipărește</button></label>
+</form>
+<div class=hint>{count} etichete · {html_mod.escape(name)}. La tipărire alege scara 100% („Dimensiune reală”) și fără margini.
+Pe marginea foii textul și codul stau la 4 mm de margine, cât lasă albă o imprimantă cu cerneală.
+Foaia de probă o tipărești pe hârtie simplă și o ții peste foaia de etichete, în fața unei lumini: dacă nu se potrivesc, mută cu câțiva mm.
+Când ai început deja o foaie, alege numărul primei etichete libere.</div>
+{''.join(sheets) if (cells or test) else '<p style="padding:20px">Nicio cutie cu cod. Alege mai sus câte etichete goale vrei.</p>'}
+<form class=bar style="position:static"><input type=hidden name=fmt value="{fmt}">
+<label>Etichete goale, pentru cutii noi<input type=number name=new min=1 max=200 value="{per}"></label>
+<label>Pentru<select name=prefix><option value=C>Casă (C)</option><option value=K>Keller (K)</option><option value=H>Hală (H)</option></select></label>
+<label><span>&nbsp;</span><button>Fă etichetele</button></label></form></html>"""
 
 
 @app.get("/insurance", response_class=HTMLResponse)
-def insurance():
+def insurance(request: Request):
     """Printable list for the household insurance: everything with its value, per place."""
-    snap = snapshot()
+    snap = snapshot(viewer(request))
     sites = {l["id"]: l for l in snap["locations"] if l["kind"] == "site"}
     groups: dict = {}
     for it in snap["items"]:
@@ -867,7 +1178,171 @@ td{{border-bottom:1px solid #ddd;padding:4px 6px;vertical-align:top;font-size:11
 Obiectele fără preț apar cu „–”: adaugă prețul sau o poză la bon în aplicație.</p>{''.join(parts) or 'Nimic încă.'}"""
 
 
+# ---------------- products by their barcode ----------------
+
+UA = {"User-Agent": "Inventar-HomeAssistant-App/1.1 (home inventory)"}
+_OFF_FIELDS = "fields=product_name,product_name_ro,product_name_de,product_name_en,brands,image_front_small_url,image_small_url"
+BARCODE_SOURCES = [x for x in os.environ.get("BARCODE_SOURCES", "").split(",") if x] or [
+    f"Open Food Facts|https://world.openfoodfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}",
+    f"Open Products Facts|https://world.openproductsfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}",
+    f"Open Beauty Facts|https://world.openbeautyfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}",
+    "UPCitemdb|https://api.upcitemdb.com/prod/trial/lookup?upc={code}",
+]
+IMAGE_HOSTS = tuple(x for x in os.environ.get("BARCODE_IMAGE_HOSTS", "").split(",") if x) or (
+    ".openfoodfacts.org", ".openproductsfacts.org", ".openbeautyfacts.org")
+
+
+def _product(j):
+    """(name, brand, image) from an Open … Facts or UPCitemdb answer, or None."""
+    if isinstance(j.get("product"), dict) and j.get("status") in (1, "success_found", "product_found"):
+        p = j["product"]
+        name = p.get("product_name_ro") or p.get("product_name_de") or p.get("product_name") or p.get("product_name_en") or ""
+        return (name.strip(), (p.get("brands") or "").split(",")[0].strip(),
+                p.get("image_front_small_url") or p.get("image_small_url") or "") if name.strip() else None
+    if isinstance(j.get("items"), list) and j["items"]:
+        p = j["items"][0]
+        return ((p.get("title") or "").strip(), (p.get("brand") or "").strip(), "") if (p.get("title") or "").strip() else None
+    return None
+
+
+async def lookup_barcode(code):
+    """Public product databases, first answer wins; remembered, and a code nobody knows is asked again after a week."""
+    known = db.barcode(code)
+    if known and (known["name"] or time.time() - known["at"] < 7 * 86400):
+        return known if known["name"] else None
+    async with httpx.AsyncClient(timeout=6, headers=UA, follow_redirects=True) as c:
+        for src in BARCODE_SOURCES:
+            label, url = src.split("|", 1)
+            try:
+                r = await c.get(url.format(code=code))
+                if r.status_code == 200:
+                    got = _product(r.json())
+                    if got:
+                        db.save_barcode(code, *got, label)
+                        return db.barcode(code)
+            except (httpx.HTTPError, ValueError) as e:
+                print("barcode", label, e, flush=True)
+    db.save_barcode(code, "", "", "", "")
+    return None
+
+
+@app.get("/api/barcode/{code}")
+async def api_barcode(code: str, request: Request):
+    """A product's barcode: whether the inventory already has it, and what product it is."""
+    code = re.sub(r"\D", "", code)
+    if not 8 <= len(code) <= 14:
+        raise HTTPException(400, "Codul de bare are între 8 și 14 cifre")
+    locs, items, by_id = scope(viewer(request))
+    have = [{"id": i["id"], "name": i["name"], "location_id": i["location_id"],
+             "path": db.path_of(i["location_id"], by_id) if i["location_id"] else ""} for i in items if i.get("ean") == code]
+    prod = await lookup_barcode(code)
+    return {"code": code, "have": have,
+            "product": {"name": prod["name"], "brand": prod["brand"], "image": prod["image"], "source": prod["source"]} if prod else None}
+
+
+async def photo_from_barcode(iid, code):
+    """A new item from a scanned product gets the product's picture, when the database has one we trust."""
+    prod = db.barcode(code)
+    img = (prod or {}).get("image") or ""
+    try:
+        u = httpx.URL(img)
+    except Exception:
+        return
+    if not u.host.endswith(IMAGE_HOSTS) or (u.scheme != "https" and not os.environ.get("BARCODE_IMAGE_HOSTS")):
+        return
+    try:
+        async with httpx.AsyncClient(timeout=8, headers=UA) as c:
+            r = await c.get(img)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/") and len(r.content) < 5_000_000:
+            big, small = save_photo(r.content)
+            if db.add_photo(iid, big, small) is not None:
+                changed()
+    except Exception as e:
+        print("barcode photo", e, flush=True)
+
+
+@app.get("/export.csv")
+def export_csv(request: Request):
+    """Everything as a table (Excel, LibreOffice): a copy outside the app, or for the insurance."""
+    snap = snapshot(viewer(request))
+    by_id = {l["id"]: l for l in snap["locations"]}
+    out = io.StringIO()
+    w = csv.writer(out, delimiter=";")
+    w.writerow(["nume", "cantitate", "loc", "cod cutie", "etichete", "descriere", "tip", "stare", "al cui", "mărime",
+                "expiră", "de ținut minte", "cod de bare", "preț", "cumpărat", "magazin", "garanție până", "scos la", "poze"])
+    for it in sorted(snap["items"], key=lambda i: (i["path"], i["name"])):
+        box = by_id.get(it["location_id"]) or {}
+        w.writerow([it["name"], it["qty"], it["path"], box.get("code") or "", it["tags"], it["description"],
+                    (snap["kinds"].get(it.get("kind")) or {}).get("label", ""), it.get("cond") or "", it.get("owner") or "",
+                    it.get("size") or "", it.get("expires") or "", it.get("note") or "", it.get("ean") or "",
+                    str(it.get("price") or "").replace(".", ","), it.get("bought") or "", it.get("shop") or "",
+                    it.get("warranty_until") or "", it.get("out_note") or "", 1 + len(it.get("photos") or []) if it.get("photo") else 0])
+    name = f"inventar-{dt.date.today().isoformat()}.csv"
+    return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 # ---------------- files & PWA ----------------
+
+# ---------------- label printer through Home Assistant (NIIMBOT integration from HACS) ----------------
+# The app draws the label itself (the same picture as over Bluetooth); Home Assistant only sends it to the printer.
+
+_niimbot = {"t": 0.0, "ok": False}
+PNG_RE = re.compile(r"^data:image/png;base64,([A-Za-z0-9+/=]+)$")
+
+
+async def niimbot_in_ha() -> bool:
+    # a "yes" holds a minute; a "no" only 10 s, so a freshly installed integration is seen at once
+    if time.time() - _niimbot["t"] < (60 if _niimbot["ok"] else 10):
+        return _niimbot["ok"]
+    try:
+        ok = any(s.get("domain") == "niimbot" and "print" in (s.get("services") or {}) for s in await ha_get("/api/services"))
+    except Exception:
+        ok = False
+    _niimbot.update(t=time.time(), ok=ok)
+    return ok
+
+
+@app.get("/api/print")
+async def api_print_state():
+    return {"ha": await niimbot_in_ha()}
+
+
+@app.post("/api/print/ha")
+async def api_print_ha(request: Request):
+    d = await request.json()
+    m = PNG_RE.match(str(d.get("png") or ""))
+    if not m:
+        raise HTTPException(400, "Eticheta lipsește")
+    raw = base64.b64decode(m.group(1))
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            w, h = img.size
+            img.verify()
+    except Exception:
+        raise HTTPException(400, "Eticheta nu e o imagine")
+    if len(raw) > 2_000_000 or not (10 <= w <= 1600 and 10 <= h <= 1600):
+        raise HTTPException(400, "Eticheta are o mărime greșită")
+    if not await niimbot_in_ha():
+        raise HTTPException(409, "În Home Assistant nu e instalată integrarea Niimbot (din HACS).")
+    data = {"payload": [{"type": "dlimg", "x": 0, "y": 0, "url": m.group(0), "xsize": w, "ysize": h, "mode": "fill"}],
+            "width": w, "height": h}
+    density, copies = d.get("density"), d.get("copies")
+    if isinstance(density, int) and 1 <= density <= 5:
+        data["density"] = density
+    if isinstance(copies, int) and 1 < copies <= 50:
+        data["copies"] = copies
+    try:
+        await ha_service("niimbot", "print", data, response=False)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code in (400, 404) and "not found" in e.response.text.lower():
+            _niimbot.update(t=0.0, ok=False)   # removed meanwhile: look again next time
+            raise HTTPException(409, "În Home Assistant nu e instalată integrarea Niimbot (din HACS).")
+        raise HTTPException(502, f"Home Assistant nu a tipărit: {e.response.text[:200]}")
+    except Exception as e:
+        raise HTTPException(502, f"Imprimanta nu a răspuns: {e}")
+    return {"ok": True}
+
 
 @app.get("/photos/{name}")
 def photo(name: str):

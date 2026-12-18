@@ -25,6 +25,64 @@ Pozele se fac din aplicație, nu ajung în galeria telefonului. Pe server se
 păstrează o poză micșorată și o miniatură, în copia de siguranță a Home
 Assistant (folderul aplicației).
 
+Un obiect poate avea mai multe poze (altă parte, eticheta, accesoriile). Pe
+pagina obiectului alegi poza principală sau ștergi una. Fără semnal, poza
+așteaptă în telefon, micșorată, și pleacă singură când revine netul.
+
+## Vocea
+
+Pe prima pagină apeși microfonul și spui „adaugă maus în cutia H-03” sau „unde
+e bormașina?”. Pe pagina unei cutii spui doar ce pui în ea: „ciocan, șurubelniță
+și trei clești”. După ce adaugi, aplicația întreabă dacă vrei o poză, în ce stare
+e obiectul, ce piese sau accesorii are (se pun în aceeași cutie, în același set)
+și ce trebuie ținut minte data viitoare. În aplicația Home Assistant, unde
+browserul nu recunoaște vorbirea, folosești microfonul de pe tastatură.
+
+## Profiluri
+
+Fiecare om din casă care are cont în Home Assistant are profilul lui, iar tot ce
+e „Comun” vede toată familia. Un loc devine personal din formularul lui, la „Al
+cui”: îl vede doar cel căruia îi aparține, și familia dacă el alege asta în
+Setări. Din Home Assistant fiecare intră cu contul lui; pe adresa de telefon
+aplicația întreabă o dată „Al cui e telefonul acesta?”. Profilurile vin din
+Home Assistant: Setări › Persoane, cu „Permite conectarea”.
+
+## Etichete
+
+Fiecare cutie are o etichetă cu cod QR și codul scris mare (de exemplu K-07).
+Le tipărești în trei feluri:
+
+- **Imprimantă de etichete NIIMBOT B1 (sau B21), prin Bluetooth:** în Chrome,
+  pe telefon sau pe PC, pe o adresă cu https (adresa de telefon prin Tailscale
+  sau Home Assistant prin Nabu Casa). Prima dată alegi imprimanta din listă; apoi
+  se leagă singură. Merge și fără semnal. Etichete recomandate: 50 × 30 mm.
+- **NIIMBOT prin Home Assistant:** instalezi din HACS integrarea „Niimbot” și
+  adaugi imprimanta; Home Assistant tipărește prin Bluetooth-ul lui. Trebuie
+  semnal. Merge și din aplicația Home Assistant de pe telefon.
+- **Imprimanta de etichete a PC-ului** (Brother, Dymo și altele): se deschide
+  fereastra de tipărire cu pagina de mărimea etichetei; tipărești la 100 %.
+- **Foaie A4 la imprimanta obișnuită:** alegi formatul foii, poziția primei
+  etichete libere și tipărești la 100 %, fără „potrivire în pagină”. Conținutul
+  stă la cel puțin 4 mm de marginea foii.
+
+„Etichete noi, goale” scoate coduri nefolosite, care continuă de unde ai rămas.
+O etichetă nouă scanată prima dată deschide formularul cutiei, cu codul completat.
+
+## Codul de bare al unui produs
+
+Cu „Scanează” citești și codul de bare de pe un produs sau de pe cutia lui:
+aplicația spune ce produs e (din Open Food Facts, Open Products Facts, Open
+Beauty Facts sau UPCitemdb), dacă îl ai deja și unde. Îl adaugi cu o atingere,
+cu poza produsului. Codul rămâne la obiect, deci data viitoare îl găsește direct.
+
+## Aspect
+
+În Setări alegi „Modern 3D” sau „Clasic” și culorile: ca telefonul, luminos sau
+întunecat. „Vedere 3D” arată rafturile și cutiile pe nivelurile lor (nivelul și
+poziția le scrii în formularul cutiei): tragi cu degetul sau cu mouse-ul ca să
+rotești, căutarea aprinde cutia, o atingere o deschide. Pe PC listele stau pe
+două coloane.
+
 ## Setări
 
 | Setare | Ce face |
@@ -53,8 +111,8 @@ Assistant (folderul aplicației).
   pe loc, și fără semnal.
 
 La fiecare obiect poți fotografia bonul: AI-ul citește magazinul, data și prețul,
-iar garanția se pune singură la 2 ani. Din „Locuri și cutii” scoți lista pentru
-asigurare, cu valori.
+iar garanția se pune singură la 2 ani. Din Setări scoți lista pentru asigurare,
+cu valori, și „Tabel pentru Excel”, cu tot inventarul.
 
 ## Tipuri de obiecte
 

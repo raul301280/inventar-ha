@@ -57,6 +57,28 @@ CREATE TABLE IF NOT EXISTS corrections (      -- AI suggested one place, the use
 CREATE INDEX IF NOT EXISTS items_loc ON items(location_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS notified (key TEXT PRIMARY KEY, at REAL NOT NULL);  -- reminders already sent to a phone
+CREATE TABLE IF NOT EXISTS photos (           -- more photos of an item; items.photo stays the main one
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id  INTEGER NOT NULL,
+    file     TEXT NOT NULL,
+    thumb    TEXT NOT NULL,
+    created  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS photos_item ON photos(item_id);
+CREATE TABLE IF NOT EXISTS profiles (         -- people with their own inventory (a Home Assistant user)
+    id       TEXT PRIMARY KEY,                -- the Home Assistant user id
+    name     TEXT NOT NULL,
+    share    INTEGER NOT NULL DEFAULT 0,      -- 1: the family sees this person's places too
+    created  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS barcodes (         -- products looked up by their barcode (EAN/UPC), kept
+    code     TEXT PRIMARY KEY,
+    name     TEXT DEFAULT '',
+    brand    TEXT DEFAULT '',
+    image    TEXT DEFAULT '',
+    source   TEXT DEFAULT '',
+    at       REAL NOT NULL
+);
 """
 
 
@@ -85,6 +107,11 @@ class DB:
                 ("items", "owner", "TEXT DEFAULT ''"),      # whose it is
                 ("items", "size", "TEXT DEFAULT ''"),       # shoe size, "4 persoane", "27 inch"
                 ("items", "expires", "TEXT DEFAULT ''"),    # YYYY-MM-DD: sprays, paints, first-aid kit
+                ("items", "note", "TEXT DEFAULT ''"),       # to remember next time: "cablul e slăbit, nu-l împrumuta"
+                ("items", "ean", "TEXT DEFAULT ''"),        # the product's barcode
+                ("locations", "profile", "TEXT DEFAULT ''"),  # '' = everyone's (Comun), else whose (profiles.id)
+                ("locations", "level", "INTEGER"),          # on a shelf: 1 = the bottom shelf board
+                ("locations", "pos", "INTEGER"),            # on that board: 1 = leftmost
             ):
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
@@ -171,7 +198,7 @@ class DB:
     # ---------- writes ----------
     def save_location(self, data: dict):
         fields = ["parent_id", "kind", "name", "code", "theme", "size", "full", "seasonal", "photo", "nfc", "conditions", "trip_to",
-                  "extra"]
+                  "extra", "profile", "level", "pos"]
         vals = {k: data[k] for k in fields if k in data}
         if isinstance(vals.get("extra"), dict):
             vals["extra"] = json.dumps(vals["extra"], ensure_ascii=False)
@@ -209,7 +236,7 @@ class DB:
     def save_item(self, data: dict, by: str = ""):
         fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name",
                   "price", "bought", "warranty_until", "shop", "receipt", "trip_to",
-                  "kind", "extra", "cond", "owner", "size", "expires"]
+                  "kind", "extra", "cond", "owner", "size", "expires", "note", "ean"]
         vals = {k: data[k] for k in fields if k in data}
         if isinstance(vals.get("extra"), dict):
             vals["extra"] = json.dumps(vals["extra"], ensure_ascii=False)
@@ -254,6 +281,95 @@ class DB:
     def restore_item(self, iid):
         with self.conn() as c:
             c.execute("UPDATE items SET deleted=NULL, updated=? WHERE id=?", (time.time(), iid))
+
+    # ---------- more photos of an item ----------
+    def photos(self):
+        """item_id → its extra photos, oldest first."""
+        out = {}
+        with self.conn() as c:
+            for r in c.execute("SELECT * FROM photos ORDER BY id"):
+                out.setdefault(r["item_id"], []).append({"id": r["id"], "file": r["file"], "thumb": r["thumb"]})
+        return out
+
+    def add_photo(self, iid, file, thumb):
+        """The first photo of an item becomes its main photo, the next ones are added to it."""
+        now = time.time()
+        with self.conn() as c:
+            it = c.execute("SELECT photo FROM items WHERE id=?", (iid,)).fetchone()
+            if it is None:
+                return None
+            if not it["photo"]:
+                c.execute("UPDATE items SET photo=?, thumb=?, updated=? WHERE id=?", (file, thumb, now, iid))
+                return 0
+            c.execute("UPDATE items SET updated=? WHERE id=?", (now, iid))
+            return c.execute("INSERT INTO photos(item_id,file,thumb,created) VALUES(?,?,?,?)", (iid, file, thumb, now)).lastrowid
+
+    def delete_photo(self, iid, pid):
+        """pid 0 is the main photo: the next one takes its place. Returns the files no longer used."""
+        now = time.time()
+        with self.conn() as c:
+            it = c.execute("SELECT photo, thumb FROM items WHERE id=?", (iid,)).fetchone()
+            if it is None:
+                return []
+            if pid == 0:
+                nxt = c.execute("SELECT * FROM photos WHERE item_id=? ORDER BY id LIMIT 1", (iid,)).fetchone()
+                if nxt:
+                    c.execute("UPDATE items SET photo=?, thumb=?, updated=? WHERE id=?", (nxt["file"], nxt["thumb"], now, iid))
+                    c.execute("DELETE FROM photos WHERE id=?", (nxt["id"],))
+                else:
+                    c.execute("UPDATE items SET photo='', thumb='', updated=? WHERE id=?", (now, iid))
+                return [f for f in (it["photo"], it["thumb"]) if f]
+            r = c.execute("SELECT * FROM photos WHERE id=? AND item_id=?", (pid, iid)).fetchone()
+            if not r:
+                return []
+            c.execute("DELETE FROM photos WHERE id=?", (pid,))
+            c.execute("UPDATE items SET updated=? WHERE id=?", (now, iid))
+            return [r["file"], r["thumb"]]
+
+    def main_photo(self, iid, pid):
+        """Make an extra photo the main one (the old main one goes among the extras)."""
+        with self.conn() as c:
+            it = c.execute("SELECT photo, thumb FROM items WHERE id=?", (iid,)).fetchone()
+            r = c.execute("SELECT * FROM photos WHERE id=? AND item_id=?", (pid, iid)).fetchone()
+            if not it or not r:
+                return False
+            c.execute("UPDATE items SET photo=?, thumb=?, updated=? WHERE id=?", (r["file"], r["thumb"], time.time(), iid))
+            if it["photo"]:
+                c.execute("UPDATE photos SET file=?, thumb=? WHERE id=?", (it["photo"], it["thumb"], pid))
+            else:
+                c.execute("DELETE FROM photos WHERE id=?", (pid,))
+            return True
+
+    # ---------- profiles ----------
+    def profiles(self):
+        with self.conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM profiles ORDER BY created")]
+
+    def ensure_profile(self, pid, name):
+        """Known people keep their settings; a new name from Home Assistant replaces an old one."""
+        if not pid:
+            return
+        with self.conn() as c:
+            r = c.execute("SELECT name FROM profiles WHERE id=?", (pid,)).fetchone()
+            if r is None:
+                c.execute("INSERT INTO profiles(id,name,share,created) VALUES(?,?,0,?)", (pid, name or "?", time.time()))
+            elif name and r["name"] != name:
+                c.execute("UPDATE profiles SET name=? WHERE id=?", (name, pid))
+
+    def set_share(self, pid, share):
+        with self.conn() as c:
+            c.execute("UPDATE profiles SET share=? WHERE id=?", (1 if share else 0, pid))
+
+    # ---------- products by barcode ----------
+    def barcode(self, code):
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM barcodes WHERE code=?", (code,)).fetchone()
+            return dict(r) if r else None
+
+    def save_barcode(self, code, name, brand, image, source):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO barcodes(code,name,brand,image,source,at) VALUES(?,?,?,?,?,?)",
+                      (code, name, brand, image, source, time.time()))
 
     # ---------- settings & reminders already sent ----------
     def setting(self, key, default=None):
