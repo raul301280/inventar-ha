@@ -36,7 +36,8 @@ def close(a: str, b: str) -> bool:
 
 def match(entries: list[dict], items: list[dict], limit: int = 3) -> list[dict]:
     """entries: [{"text", "list"}] from the shopping lists; items: inventory items with "path"."""
-    prepared = [(it, tokens(f"{it['name']} {it.get('tags') or ''} {it.get('set_name') or ''}")) for it in items]
+    prepared = [(it, tokens(f"{it['name']} {it.get('tags') or ''} {it.get('set_name') or ''} {it.get('words') or ''}"))
+                for it in items]
     hits = []
     for e in entries:
         want = tokens(e["text"])

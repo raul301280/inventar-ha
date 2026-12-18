@@ -4,7 +4,9 @@ A season is "now" when today falls in its usual window (Christmas from late
 November, garden from March, ...) or when one of the user's Home Assistant
 calendars has a matching event in the next weeks (Easter, a birthday, a
 camping holiday). Boxes are matched to a season by their "seasonal" field or,
-when that is empty, by the words in their theme and name.
+when that is empty, by the words in their theme and name. Things that are not in
+a seasonal box (skates, a fishing rod on the wall) are matched by their name,
+search words and, for sport gear, what they are for.
 """
 import datetime as dt
 import re
@@ -30,8 +32,9 @@ SEASONS = [
      ["paste", "pastele", "pasti", "easter", "ostern", "inviere", "ostersonntag", "ostermontag"], None),
     ("halloween", "Halloween", ["halloween", "dovleac", "kurbis"], ["halloween"], ((10, 1), (11, 2))),
     ("iarna", "iarnă",
-     ["iarna", "zapada", "sanie", "sanii", "schlitten", "schnee", "winter", "lanturi", "schneeketten", "ski", "schi"],
-     ["schi", "ski", "skiurlaub"], ((11, 1), (3, 15))),
+     ["iarna", "zapada", "sanie", "sanii", "saniut", "schlitten", "schnee", "winter", "lanturi", "schneeketten", "ski", "schi",
+      "skischuh", "skibrille", "skihelm", "skistock", "skijacke", "patin", "schlittschuh", "eislauf"],
+     ["schi", "ski", "skiurlaub", "patinaj", "patinoar", "eislauf"], ((11, 1), (3, 15))),
     ("gradina", "grădină",
      ["gradina", "garten", "gratar", "grill", "furtun", "schlauch", "seminte", "samen"], [], ((3, 15), (10, 15))),
     ("vara", "vară",
@@ -40,6 +43,10 @@ SEASONS = [
     ("camping", "camping",
      ["camping", "cort", "zelt", "drumetie", "wandern", "rucsac", "concediu", "vacanta", "urlaub"],
      ["camping", "cort", "zelt", "concediu", "vacanta", "urlaub"], ((5, 1), (9, 30))),
+    ("pescuit", "pescuit",
+     ["pescuit", "pescar", "undita", "undite", "lanset", "mulinet", "momeal", "naluc", "vobler", "minciog", "juvelnic",
+      "angeln", "angelzeug", "angelrute", "angelrolle", "angelschnur", "angelkoffer", "angelausr", "fishing"],
+     ["pescuit", "angeln", "fishing"], ((4, 1), (10, 31))),
     ("scoala", "școală", ["scoala", "schule", "ghiozdan", "rechizite", "schulranzen"], ["scoala", "schule", "schulanfang"],
      ((8, 20), (9, 20))),
     ("petrecere", "petrecere",
@@ -49,13 +56,24 @@ SEASONS = [
 BY_KEY = {s[0]: s for s in SEASONS}
 
 
+ENDINGS = ("", "s", "e", "i", "a", "n", "ul", "le", "ri", "uri", "urile", "en", "er", "ern")
+ACTIVITY = {"pescuit": "pescuit", "patinaj": "iarna", "schi": "iarna", "camping": "camping", "apa": "vara"}
+
+
+def _hit(t: str, w: str) -> bool:
+    """A word or its usual endings; long words also as the start of a compound (Angelrute)."""
+    if len(w) >= 5:
+        return t.startswith(w)
+    return t == w or (t.startswith(w) and t[len(w):] in ENDINGS)  # "schi" but not "Schild"
+
+
 def _has(text: str, words) -> bool:
     toks = text.split()
     for w in words:
         if " " in w:
             if f" {w} " in f" {text} ":
                 return True
-        elif any(t.startswith(w) for t in toks):
+        elif any(_hit(t, w) for t in toks):
             return True
     return False
 
@@ -71,6 +89,20 @@ def box_season(loc: dict) -> str:
     text = norm(f"{loc.get('theme') or ''} {loc.get('name') or ''}")
     for key, _, box_words, _, _ in SEASONS:
         if _has(text, box_words):
+            return key
+    return ""
+
+
+def item_season(it: dict) -> str:
+    """The season of a single thing, or ''. Tires have their own reminder (changing them), so none here."""
+    if it.get("kind") == "roti":
+        return ""
+    act = (it.get("extra") or {}).get("activity")
+    if act in ACTIVITY:
+        return ACTIVITY[act]
+    text = norm(f"{it.get('name') or ''} {it.get('set_name') or ''} {it.get('tags') or ''}")
+    for key, _, box_words, _, _ in SEASONS:
+        if key != "petrecere" and _has(text, box_words):
             return key
     return ""
 

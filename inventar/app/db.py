@@ -1,4 +1,5 @@
 """SQLite storage for locations (sites, rooms, shelves, cupboards, boxes) and items."""
+import json
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -8,7 +9,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS locations (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     parent_id   INTEGER REFERENCES locations(id) ON DELETE SET NULL,
-    kind        TEXT NOT NULL DEFAULT 'box',   -- site | room | shelf | cupboard | box
+    kind        TEXT NOT NULL DEFAULT 'box',   -- site | room | shelf | cupboard | box | car
     name        TEXT NOT NULL,
     code        TEXT UNIQUE,                   -- e.g. K-03, printed on the QR label
     theme       TEXT DEFAULT '',               -- what belongs here: "unelte electrice"
@@ -54,6 +55,8 @@ CREATE TABLE IF NOT EXISTS corrections (      -- AI suggested one place, the use
     at           REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS items_loc ON items(location_id);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS notified (key TEXT PRIMARY KEY, at REAL NOT NULL);  -- reminders already sent to a phone
 """
 
 
@@ -75,6 +78,13 @@ class DB:
                 ("items", "receipt", "TEXT DEFAULT ''"),  # photo of the receipt
                 ("items", "trip_to", "INTEGER"),          # on the trip list: to be taken to this place
                 ("locations", "trip_to", "INTEGER"),
+                ("locations", "extra", "TEXT DEFAULT ''"),  # JSON; a car: plate, TÜV, oil change, km
+                ("items", "kind", "TEXT DEFAULT ''"),       # '' | roti | filament | electronic | chimice | sport
+                ("items", "extra", "TEXT DEFAULT ''"),      # JSON with the fields of that kind
+                ("items", "cond", "TEXT DEFAULT ''"),       # '' (works) | defect | de reparat | pentru piese | de vândut | de aruncat
+                ("items", "owner", "TEXT DEFAULT ''"),      # whose it is
+                ("items", "size", "TEXT DEFAULT ''"),       # shoe size, "4 persoane", "27 inch"
+                ("items", "expires", "TEXT DEFAULT ''"),    # YYYY-MM-DD: sprays, paints, first-aid kit
             ):
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
@@ -99,30 +109,42 @@ class DB:
             c.close()
 
     # ---------- reads ----------
+    @staticmethod
+    def _row(r):
+        d = dict(r)
+        if "extra" in d:
+            try:
+                d["extra"] = json.loads(d["extra"] or "{}")
+            except ValueError:
+                d["extra"] = {}
+            if not isinstance(d["extra"], dict):
+                d["extra"] = {}
+        return d
+
     def locations(self):
         with self.conn() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM locations ORDER BY kind, code, name")]
+            return [self._row(r) for r in c.execute("SELECT * FROM locations ORDER BY kind, code, name")]
 
     def items(self):
         with self.conn() as c:
-            return [dict(r) for r in c.execute("SELECT * FROM items WHERE deleted IS NULL ORDER BY updated DESC")]
+            return [self._row(r) for r in c.execute("SELECT * FROM items WHERE deleted IS NULL ORDER BY updated DESC")]
 
     def location(self, lid):
         with self.conn() as c:
             r = c.execute("SELECT * FROM locations WHERE id=?", (lid,)).fetchone()
-            return dict(r) if r else None
+            return self._row(r) if r else None
 
     def location_by_code(self, code):
         with self.conn() as c:
             r = c.execute(
                 "SELECT * FROM locations WHERE upper(code)=upper(?) OR nfc=?", (code, code)
             ).fetchone()
-            return dict(r) if r else None
+            return self._row(r) if r else None
 
     def item(self, iid):
         with self.conn() as c:
             r = c.execute("SELECT * FROM items WHERE id=?", (iid,)).fetchone()
-            return dict(r) if r else None
+            return self._row(r) if r else None
 
     def path_of(self, lid, locs=None):
         """Human path like 'Keller › Raft 2 › K-03 Unelte electrice'."""
@@ -148,8 +170,11 @@ class DB:
 
     # ---------- writes ----------
     def save_location(self, data: dict):
-        fields = ["parent_id", "kind", "name", "code", "theme", "size", "full", "seasonal", "photo", "nfc", "conditions", "trip_to"]
+        fields = ["parent_id", "kind", "name", "code", "theme", "size", "full", "seasonal", "photo", "nfc", "conditions", "trip_to",
+                  "extra"]
         vals = {k: data[k] for k in fields if k in data}
+        if isinstance(vals.get("extra"), dict):
+            vals["extra"] = json.dumps(vals["extra"], ensure_ascii=False)
         vals["updated"] = time.time()
         if vals.get("code") == "":
             vals["code"] = None
@@ -183,8 +208,11 @@ class DB:
 
     def save_item(self, data: dict, by: str = ""):
         fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name",
-                  "price", "bought", "warranty_until", "shop", "receipt", "trip_to"]
+                  "price", "bought", "warranty_until", "shop", "receipt", "trip_to",
+                  "kind", "extra", "cond", "owner", "size", "expires"]
         vals = {k: data[k] for k in fields if k in data}
+        if isinstance(vals.get("extra"), dict):
+            vals["extra"] = json.dumps(vals["extra"], ensure_ascii=False)
         now = time.time()
         vals["updated"] = now
         with self.conn() as c:
@@ -226,6 +254,29 @@ class DB:
     def restore_item(self, iid):
         with self.conn() as c:
             c.execute("UPDATE items SET deleted=NULL, updated=? WHERE id=?", (time.time(), iid))
+
+    # ---------- settings & reminders already sent ----------
+    def setting(self, key, default=None):
+        with self.conn() as c:
+            r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        if not r:
+            return default
+        try:
+            return json.loads(r["value"])
+        except ValueError:
+            return default
+
+    def set_setting(self, key, value):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, json.dumps(value, ensure_ascii=False)))
+
+    def was_notified(self, key):
+        with self.conn() as c:
+            return c.execute("SELECT 1 FROM notified WHERE key=?", (key,)).fetchone() is not None
+
+    def mark_notified(self, key):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO notified(key,at) VALUES(?,?)", (key, time.time()))
 
     # ---------- learning ----------
     def add_correction(self, item_name, tags, suggested_id, chosen_id):

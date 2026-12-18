@@ -38,18 +38,59 @@ Assistant (folderul aplicației).
 
 ## Ce apare singur pe prima pagină
 
+- **De făcut:** TÜV, schimbul de ulei, alte termene ale mașinilor, lucruri care
+  expiră sau au expirat, garanții care se termină, roțile de schimbat la început
+  de sezon, anvelope vechi sau uzate, filament pe terminate, lucruri care se
+  strică la îngheț și stau iarna într-un loc rece. Roșu = a trecut termenul,
+  portocaliu = în cel mult 30 de zile.
 - **De sezon, acum:** cutiile de Crăciun din noiembrie, de Paște cu trei săptămâni
   înainte, de camping când ai concediu în calendar, de petrecere înainte de o zi
-  de naștere. După sezon îți amintește ce a rămas acasă.
+  de naștere, de pescuit din aprilie. Apar și lucrurile care nu sunt într-o cutie
+  de sezon, de exemplu patinele iarna. După sezon îți amintește ce a rămas acasă.
 - **Ai deja:** ce e pe lista de cumpărături, dar există deja în inventar (doar în
   aplicație, nu pe boxe).
-- **Garanții care expiră** în următoarele 60 de zile.
 - **Listă de drum:** ce trebuie dus sau adus între casă, Keller și hală. O bifezi
   pe loc, și fără semnal.
 
 La fiecare obiect poți fotografia bonul: AI-ul citește magazinul, data și prețul,
 iar garanția se pune singură la 2 ani. Din „Locuri și cutii” scoți lista pentru
 asigurare, cu valori.
+
+## Tipuri de obiecte
+
+La fiecare obiect alegi tipul, iar AI-ul îl completează singur din poză, citind
+etichetele:
+
+- **Roți, anvelope:** mașina, sezonul, jantele, DOT-ul (săptămâna și anul
+  fabricației), profilul. Dimensiunea de pe flanc merge la „Mărime”.
+- **Filament 3D:** material, culoare, marcă, greutate, cât a rămas, când l-ai
+  deschis și dacă e ținut la uscat.
+- **Electronice, PC, încărcătoare:** specificații, cu ce merge, alimentarea
+  (de exemplu 19,5 V 3,33 A). Merge și pentru monitoare și controlere de simulator.
+- **Spray-uri, vopsele, chimicale:** când l-ai deschis, câte luni e bun după
+  deschidere și dacă se strică la îngheț.
+- **Sport, pescuit, camping:** pentru ce e (pescuit, patinaj, schi, camping…).
+
+Orice obiect are și **stare** (funcționează, de verificat, de reparat, defect,
+pentru piese, de vândut, de aruncat), **al cui e**, **mărime** și **expiră pe**.
+Toate se pot căuta, de exemplu „PETG”, „19V”, „defect” sau „36”.
+
+## Mașini și roți
+
+În „Mașini și roți” adaugi fiecare mașină: numărul, luna TÜV-ului, ultimul schimb
+de ulei (data și km), intervalul (implicit 15.000 km sau 12 luni) și alte termene
+(asigurare, rovinietă, ITP, revizie). Pe pagina mașinii ai butoane pentru „Km
+acum”, „Schimb de ulei făcut”, „TÜV făcut” și „Am schimbat roțile”: setul de pe
+mașină merge unde stătea celălalt, iar celălalt trece pe mașină. Cu km notați din
+când în când, aplicația estimează când vine schimbul de ulei.
+
+## Mementouri pe telefon
+
+Cele urgente vin ca notificare prin aplicația Home Assistant de pe telefon, în
+fiecare zi la 9:00 și doar când e ceva nou: cu o lună înainte de termen și în ziua
+în care a trecut. Prima dată când deschizi aplicația din Home Assistant, se alege
+telefonul tău; în „Mementouri pe telefon” alegi alte telefoane și trimiți un test.
+Notificările nu merg niciodată pe boxe.
 
 ## Jarvis
 

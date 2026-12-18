@@ -20,7 +20,9 @@ from PIL import Image, ImageOps
 
 from . import ai as ai_mod
 from . import already as already_mod
+from . import kinds as kinds_mod
 from . import phone
+from . import reminders as rem_mod
 from . import seasons as seasons_mod
 from .db import DB
 
@@ -48,12 +50,14 @@ ai = ai_mod.AI(
 JARVIS_TODO = OPT.get("jarvis_todo", "todo.unde_sunt_lucrurile")
 SHOP_LISTS = OPT.get("liste_cumparaturi", "")  # comma separated todo entities; empty = find them by name
 CALENDARS = OPT.get("calendare", "")          # comma separated; empty = all except personal account calendars
+SUPERVISOR_URL = os.environ.get("SUPERVISOR_URL", "http://supervisor")
+NOTIFY_HOUR = 9                                # daily reminders on the phone, local time
 
 
 @asynccontextmanager
 async def lifespan(_app):
     tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
-             asyncio.create_task(calendar_loop())]
+             asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop())]
     changed()
     yield
     for t in tasks:
@@ -97,6 +101,12 @@ def who(request: Request) -> str:
                 v = str(make_header(decode_header(v)))
             return v
     return ""
+
+
+def ha_user_id(request: Request) -> str:
+    """The Home Assistant user, when the request came through Home Assistant (ingress)."""
+    host = request.client.host if request.client else ""
+    return request.headers.get("X-Remote-User-Id", "") if host == INGRESS_IP or OPEN else ""
 
 
 def save_photo(raw: bytes) -> tuple[str, str]:
@@ -143,8 +153,13 @@ def snapshot():
         it["path"] = db.path_of(it["location_id"], by_id) if it["location_id"] else ""
         site = db.site_of(it["location_id"], by_id)
         it["site_id"] = site["id"] if site else None
+        it["season"] = seasons_mod.item_season(it)
+    path = lambda i: db.path_of(i, by_id) if i else ""
+    cond = lambda i: db.conditions_of(i, by_id)
     return {"locations": locs, "items": items, "ai": ai.available, "t": time.time(),
-            "seasons": seasons_mod.state(dt.date.today(), _cal_events)}
+            "seasons": seasons_mod.state(dt.date.today(), _cal_events),
+            "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
+            "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people}
 
 
 def tags_str(t):
@@ -165,6 +180,7 @@ async def ask(prompt, images):
 # ---------------- Home Assistant: calendars (seasons) and shopping lists ----------------
 
 _cal_events: list = []
+_people: list = []  # names of the household (Home Assistant persons), offered as owners
 
 
 async def ha_get(path):
@@ -174,11 +190,11 @@ async def ha_get(path):
         return r.json()
 
 
-async def ha_service(domain, service, data):
+async def ha_service(domain, service, data, response=True):
     async with httpx.AsyncClient(timeout=30, headers={"Authorization": f"Bearer {ai_mod.HA_TOKEN}"}) as c:
-        r = await c.post(f"{ai_mod.HA_URL}/api/services/{domain}/{service}?return_response", json=data)
+        r = await c.post(f"{ai_mod.HA_URL}/api/services/{domain}/{service}{'?return_response' if response else ''}", json=data)
         r.raise_for_status()
-        return r.json().get("service_response", {})
+        return r.json().get("service_response", {}) if response else r.json()
 
 
 async def ha_entities(domain, option, keep):
@@ -194,6 +210,12 @@ async def calendar_loop():
     if not ai_mod.HA_TOKEN:
         return
     while True:
+        try:
+            _people[:] = sorted({(s.get("attributes", {}).get("friendly_name") or s["entity_id"][7:])
+                                 for s in await ha_get("/api/states") if s["entity_id"].startswith("person.")
+                                 and (s.get("attributes", {}).get("user_id") or s.get("attributes", {}).get("device_trackers"))})
+        except Exception as e:
+            print("persons error:", e, flush=True)
         try:
             # calendars of a personal account (named like an e-mail address) stay private by default
             cals = await ha_entities("calendar", CALENDARS, lambda eid, name: "@" not in name)
@@ -222,7 +244,9 @@ async def api_already():
     if lists:
         resp = await ha_service("todo", "get_items", {"entity_id": lists, "status": "needs_action"})
         entries = [{"text": i.get("summary", ""), "list": ent} for ent, v in resp.items() for i in v.get("items", [])]
-    data = {"lists": lists, "hits": already_mod.match(entries, snapshot()["items"])}
+    usable = [{**i, "words": kinds_mod.words(i)} for i in snapshot()["items"]
+              if i.get("cond") not in kinds_mod.NOT_USABLE and not ((rem_mod.expiry(i) or dt.date.max) < dt.date.today())]
+    data = {"lists": lists, "hits": already_mod.match(entries, usable)}
     _already.update(t=time.time(), data=data)
     return data
 
@@ -250,7 +274,8 @@ async def jarvis_sync_loop():
                 if it["out_note"]:
                     where += f" (scos: {it['out_note']})"
                 # description = key + search words, so Jarvis also finds "Bohrmaschine"
-                want[f"inventar:{it['id']}"] = (f"{it['name']} → {where}", f"inventar:{it['id']} | {it['tags'] or ''}")
+                words = " ".join(w for w in (it["tags"] or "", kinds_mod.words(it)) if w)
+                want[f"inventar:{it['id']}"] = (f"{it['name']} → {where}", f"inventar:{it['id']} | {words}")
             async with httpx.AsyncClient(timeout=30, headers=hdr) as c:
                 r = await c.post(
                     f"{ai_mod.HA_URL}/api/services/todo/get_items?return_response",
@@ -281,6 +306,7 @@ async def jarvis_sync_loop():
 
 def changed():
     _sync_pending.set()
+    _already["t"] = 0.0  # the inventory changed: match the shopping list again
 
 
 # ---------------- data API ----------------
@@ -308,9 +334,33 @@ def api_qr(d: str):
     return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
 
 
+def clean_item(d: dict, old: dict | None = None) -> dict:
+    """Kind and its fields consistent, dates well-formed, before anything is saved."""
+    if "kind" in d or "extra" in d:
+        kind = d.get("kind", (old or {}).get("kind") or "")
+        extra = d.get("extra", (old or {}).get("extra") or {})
+        d["kind"], d["extra"] = kinds_mod.clean(kind, extra)
+    if "expires" in d:
+        d["expires"] = kinds_mod._date(d["expires"])
+    for k in ("cond", "owner", "size"):
+        if k in d:
+            d[k] = str(d[k] or "").strip()[:60]
+    return d
+
+
+def clean_ai_item(x: dict) -> dict:
+    x["kind"], x["extra"] = kinds_mod.clean(x.get("kind"), x.get("extra"))
+    x["expires"] = kinds_mod._date(x.get("expires"))
+    x["size"] = str(x.get("size") or "").strip()[:60]
+    return x
+
+
 @app.post("/api/locations")
 async def api_save_location(request: Request):
     data = await request.json()
+    old = db.location(data["id"]) if data.get("id") else None
+    if "extra" in data:
+        data["extra"] = kinds_mod.clean_car(data["extra"]) if (data.get("kind") or (old or {}).get("kind")) == "car" else {}
     lid = db.save_location(data)
     changed()
     return {"id": lid, "snapshot": snapshot()}
@@ -332,7 +382,7 @@ def api_delete_location(lid: int):
 
 @app.post("/api/items")
 async def api_save_item(request: Request, data: str = Form(...), photo: UploadFile | None = File(None)):
-    d = json.loads(data)
+    d = clean_item(json.loads(data))
     if photo is not None:
         d["photo"], d["thumb"] = save_photo(await photo.read())
     sugg = d.pop("suggested_location_id", None)
@@ -348,6 +398,7 @@ async def api_patch_item(iid: int, request: Request):
     d = await request.json()
     d["id"] = iid
     old = db.item(iid)
+    clean_item(d, old)
     db.save_item(d, by=who(request))
     if old and d.get("learn") and d.get("location_id") and old["location_id"] != d["location_id"]:
         # a move right after filing is a correction of where it should go
@@ -418,7 +469,7 @@ async def api_bulk(request: Request):
     by = who(request)
     ids = []
     for it in d["items"]:
-        it = {**it, "tags": tags_str(it.get("tags"))}
+        it = clean_item({**it, "tags": tags_str(it.get("tags"))})
         it.setdefault("location_id", d.get("location_id"))
         sugg = it.pop("suggested_location_id", None)
         ids.append(db.save_item(it, by=by))
@@ -448,6 +499,7 @@ async def api_identify(photo: UploadFile = File(...), site_id: int | None = Form
         boxes=ai_mod.boxes_context(locs, db.items(), path, cond),
         sites=ai_mod.sites_context(locs, cond),
         site_hint=_site_hint(site_id, by_id),
+        kinds=ai_mod.kinds_prompt(kinds_mod.KINDS),
         rules=ai_mod.RULES,
         learned=ai_mod.corrections_context(db.corrections(), path),
     )
@@ -459,6 +511,7 @@ async def api_identify(photo: UploadFile = File(...), site_id: int | None = Form
             sugg.append({"location_id": lid, "reason": s.get("reason", "")})
     res["suggestions"] = sugg
     res["tags"] = tags_str(res.get("tags"))
+    clean_ai_item(res)
     nb = res.get("new_box")
     if nb and nb.get("parent_id") not in by_id:
         nb["parent_id"] = site_id
@@ -473,6 +526,7 @@ async def api_triage(photos: list[UploadFile] = File(...), site_id: int | None =
         boxes=ai_mod.boxes_context(locs, db.items(), path, cond),
         sites=ai_mod.sites_context(locs, cond),
         site_hint=_site_hint(site_id, by_id),
+        kinds=ai_mod.kinds_prompt(kinds_mod.KINDS),
         rules=ai_mod.RULES,
         learned=ai_mod.corrections_context(db.corrections(), path),
     )
@@ -491,7 +545,7 @@ async def api_triage(photos: list[UploadFile] = File(...), site_id: int | None =
         key = str(key) if key is not None and str(key) in new_boxes else None
         if not lid and not key:
             key = "?"
-        items.append({**it, "location_id": lid, "new_box": key, "tags": tags_str(it.get("tags"))})
+        items.append(clean_ai_item({**it, "location_id": lid, "new_box": key, "tags": tags_str(it.get("tags"))}))
     if any(i["new_box"] == "?" for i in items):
         new_boxes["?"] = {"key": "?", "theme": "Diverse", "size": "M", "parent_id": site_id}
     return {"items": items, "new_boxes": list(new_boxes.values())}
@@ -566,6 +620,154 @@ async def api_plan(photos: list[UploadFile] = File(...)):
     res = await ask(ai_mod.PLAN.format(sites=ai_mod.sites_context(locs, cond), existing=existing),
                     [ai_jpeg(await p.read(), 1024) for p in photos[:12]])
     return res
+
+
+# ---------------- reminders on the phone (Home Assistant companion app) ----------------
+
+_slug = {"v": None}
+
+
+async def app_url(link: str = "") -> str:
+    """Where a tap on the notification leads: the phone address (Tailscale) when it is set up,
+    otherwise the app's page inside Home Assistant."""
+    if phone.state.get("state") == "ready" and phone.state.get("url"):
+        return phone.state["url"] + link
+    if _slug["v"] is None:
+        try:
+            async with httpx.AsyncClient(timeout=10, headers={"Authorization": f"Bearer {ai_mod.HA_TOKEN}"}) as c:
+                r = await c.get(f"{SUPERVISOR_URL}/addons/self/info")
+                r.raise_for_status()
+                _slug["v"] = r.json()["data"]["slug"]
+        except Exception:
+            host = os.environ.get("HOSTNAME", "")
+            _slug["v"] = host.replace("-", "_", 1) if "-" in host else ""
+    return f"/app/{_slug['v']}" if _slug["v"] else "/"
+
+
+async def phones() -> list[dict]:
+    """Phones with the Home Assistant app (notify.mobile_app_*), with the person each belongs to."""
+    services = await ha_get("/api/services")
+    names = sorted(n for d in services if d.get("domain") == "notify"
+                   for n in (d.get("services") or {}) if n.startswith("mobile_app_"))
+    owners = {}
+    for st in await ha_get("/api/states"):
+        if st["entity_id"].startswith("person."):
+            a = st.get("attributes", {})
+            for t in a.get("device_trackers") or []:
+                owners[t.split(".", 1)[1]] = (a.get("friendly_name") or st["entity_id"][7:], a.get("user_id") or "")
+    out = []
+    for n in names:
+        dev = n[len("mobile_app_"):]
+        person, uid = owners.get(dev, ("", ""))
+        out.append({"service": n, "label": dev.replace("_", " ").capitalize(), "person": person, "user_id": uid})
+    return out
+
+
+async def send(targets, title, message, link="", tag="inventar"):
+    url = await app_url(link)
+    data = {"title": title, "message": message,
+            "data": {"clickAction": url, "url": url, "group": "inventar", "channel": "Inventar", "tag": tag[:60]}}
+    ok = 0
+    for t in targets:
+        try:
+            await ha_service("notify", t, data, response=False)
+            ok += 1
+        except Exception as e:
+            print("notify error:", t, e, flush=True)
+    return ok
+
+
+def notify_key(r):
+    return f"{r['key']}|{r['level']}|{r['due']}"
+
+
+async def notify_run():
+    """Send what became urgent since the last run (each reminder once per level: a month before, and when it is due)."""
+    targets = db.setting("notify_targets") or []
+    if not targets or not ai_mod.HA_TOKEN:
+        return []
+    locs, by_id, path, cond, site = ctx()
+    due = [r for r in rem_mod.compute(locs, db.items(), dt.date.today(), path, cond)
+           if r["notify"] and not db.was_notified(notify_key(r))]
+    things = [r for r in due if r["key"].startswith("exp:")]
+    msgs = [(r["title"], r["text"], r["link"], [r]) for r in due if r not in things]  # cars, tires, frost: one each
+    if len(things) > 2:
+        gone = [r["title"] for r in things if r["level"] == "overdue"]
+        soon = [r["title"] for r in things if r["level"] == "soon"]
+        text = "; ".join(t for t in (("Au expirat: " + ", ".join(gone[:6]) + (" …" if len(gone) > 6 else "")) if gone else "",
+                                      ("Expiră curând: " + ", ".join(soon[:6]) + (" …" if len(soon) > 6 else "")) if soon else "") if t)
+        msgs.append((f"{len(things)} lucruri expiră", text, "", things))
+    else:
+        msgs += [(("A expirat: " if r["level"] == "overdue" else "Expiră: ") + r["title"], r["text"], r["link"], [r]) for r in things]
+    sent = []
+    for title, text, link, rs in msgs:
+        if await send(targets, title, text, link, tag="inventar-" + (rs[0]["key"] if len(rs) == 1 else "expira")):
+            for r in rs:
+                db.mark_notified(notify_key(r))
+            sent.append({"title": title, "text": text})
+    return sent
+
+
+async def notify_loop():
+    """Once a day, after NOTIFY_HOUR local time (and soon after a restart if that hour has passed)."""
+    if not ai_mod.HA_TOKEN:
+        return
+    await asyncio.sleep(90)
+    while True:
+        try:
+            now = dt.datetime.now()
+            if now.hour >= NOTIFY_HOUR and db.setting("notify_last") != now.date().isoformat():
+                db.set_setting("notify_last", now.date().isoformat())
+                await notify_run()
+        except Exception as e:  # never kill the loop
+            print("notify loop error:", e, flush=True)
+        await asyncio.sleep(600)
+
+
+@app.get("/api/notify")
+async def api_notify_get(request: Request):
+    """Phones that can get reminders and the ones chosen. The first time someone opens the app from
+    Home Assistant, their own phone is chosen, so reminders work without visiting the settings."""
+    if not ai_mod.HA_TOKEN:
+        return {"available": False, "phones": [], "targets": []}
+    try:
+        ph = await phones()
+    except Exception as e:
+        return {"available": False, "phones": [], "targets": db.setting("notify_targets") or [], "error": str(e)[:200]}
+    targets = db.setting("notify_targets")
+    if targets is None:
+        uid = ha_user_id(request)
+        mine = [p["service"] for p in ph if uid and p["user_id"] == uid]
+        if mine:
+            targets = mine[:1]
+            db.set_setting("notify_targets", targets)
+    return {"available": True, "phones": ph, "targets": targets or [], "hour": NOTIFY_HOUR}
+
+
+@app.post("/api/notify")
+async def api_notify_set(request: Request):
+    d = await request.json()
+    targets = [t for t in d.get("targets", []) if isinstance(t, str) and re.fullmatch(r"mobile_app_[a-z0-9_]+", t)]
+    db.set_setting("notify_targets", targets)
+    return {"targets": targets}
+
+
+@app.post("/api/notify/test")
+async def api_notify_test(request: Request):
+    d = await request.json()
+    targets = [t for t in (d.get("targets") or db.setting("notify_targets") or [])
+               if isinstance(t, str) and re.fullmatch(r"mobile_app_[a-z0-9_]+", t)]
+    if not targets:
+        raise HTTPException(400, "Alege întâi un telefon")
+    ok = await send(targets, "Inventar", "Așa arată un memento: TÜV, schimbul de ulei, lucruri care expiră.", "", "inventar-test")
+    if not ok:
+        raise HTTPException(502, "Home Assistant n-a putut trimite notificarea")
+    return {"sent": ok}
+
+
+@app.post("/api/notify/run")
+async def api_notify_run():
+    return {"sent": await notify_run()}
 
 
 # ---------------- labels & codes ----------------
