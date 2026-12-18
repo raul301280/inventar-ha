@@ -1,0 +1,759 @@
+'use strict';
+/* Inventar – phone/PC web app. Offline-first: a copy of everything lives in IndexedDB,
+   changes go into a queue and are sent when the server is reachable. */
+
+// ---------------- tiny IndexedDB wrapper ----------------
+const idb = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('inventar', 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('kv'); r.result.createObjectStore('queue', { keyPath: 'k', autoIncrement: true }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (store, mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => { const t = db.transaction(store, mode); const s = t.objectStore(store); const out = fn(s); t.oncomplete = () => res(out instanceof IDBRequest ? out.result : out); t.onerror = () => rej(t.error); });
+  };
+  return {
+    get: k => tx('kv', 'readonly', s => s.get(k)),
+    set: (k, v) => tx('kv', 'readwrite', s => s.put(v, k)),
+    qAll: () => tx('queue', 'readonly', s => s.getAll()),
+    qAdd: v => tx('queue', 'readwrite', s => s.add(v)),
+    qPut: v => tx('queue', 'readwrite', s => s.put(v)),
+    qDel: k => tx('queue', 'readwrite', s => s.delete(k)),
+  };
+})();
+
+// ---------------- state ----------------
+const S = {
+  locations: [], items: [], ai: false, online: navigator.onLine, queue: 0,
+  site: JSON.parse(localStorage.getItem('site') || 'null'),
+  q: '', photoHits: null, pending: null, scan: null, picker: null, triage: null, plan: null,
+  recent: JSON.parse(localStorage.getItem('recent') || '[]'),
+};
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2));
+const toast = (msg, ms = 2600) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); };
+const loc = id => S.locations.find(l => String(l.id) === String(id));
+const sites = () => S.locations.filter(l => l.kind === 'site');
+const KIND = { site: 'Locație', room: 'Cameră', cupboard: 'Dulap', shelf: 'Raft', box: 'Cutie' };
+
+function pathOf(id) {
+  const parts = []; const seen = new Set(); let l = loc(id);
+  while (l && !seen.has(l.id)) { seen.add(l.id); parts.unshift(l.kind === 'box' ? `${l.code || ''} ${l.name}`.trim() : l.name); l = loc(l.parent_id); }
+  return parts.join(' › ');
+}
+function siteOf(id) { const seen = new Set(); let l = loc(id); while (l && !seen.has(l.id)) { seen.add(l.id); if (l.kind === 'site') return l; l = loc(l.parent_id); } return null; }
+function codeBadge(l, big) { if (!l || !l.code || l.kind === 'site') return ''; const s = siteOf(l.id); return `<span class="code ${big ? 'big' : ''} k-${esc(s?.code || '')}">${esc(l.code)}</span>`; }
+const thumbSrc = it => it._thumb || (it.thumb ? 'photos/' + it.thumb : '');
+const photoSrc = it => it._thumb || (it.photo ? 'photos/' + it.photo : '');
+function touchRecent(id) { S.recent = [id, ...S.recent.filter(x => String(x) !== String(id))].slice(0, 8); localStorage.setItem('recent', JSON.stringify(S.recent)); }
+
+// ---------------- server & sync ----------------
+async function api(path, opts = {}) {
+  const r = await fetch(path, opts);
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch { } const e = new Error(d); e.status = r.status; throw e; }
+  return r.json();
+}
+async function loadSnapshot() {
+  try {
+    const s = await api('api/snapshot');
+    S.locations = s.locations; S.items = s.items; S.ai = s.ai; setOnline(true);
+    await idb.set('snapshot', s);
+    await reapplyQueue();
+  } catch (e) {
+    if (!e.status) setOnline(false);
+    const s = await idb.get('snapshot');
+    if (s) { S.locations = s.locations; S.items = s.items; S.ai = s.ai; await reapplyQueue(); }
+  }
+}
+function setOnline(v) { if (S.online !== v) { S.online = v; render(); } }
+
+// Queue ops are applied to the local copy immediately and replayed on the server later.
+async function enqueue(op) { await idb.qAdd(op); applyLocal(op); S.queue = (await idb.qAll()).length; render(); flush(); }
+async function reapplyQueue() { const q = await idb.qAll(); S.queue = q.length; q.forEach(applyLocal); }
+
+function applyLocal(op) {
+  const d = op.data;
+  if (op.t === 'item') {
+    const id = 'tmp-' + d.client_id;
+    if (!S.items.find(i => i.id === id || i.client_id === d.client_id)) S.items.unshift({ ...d, id, _thumb: op.thumbUrl, created: Date.now() / 1000, updated: Date.now() / 1000 });
+  } else if (op.t === 'patch') {
+    const it = S.items.find(i => String(i.id) === String(op.id)); if (it) Object.assign(it, d);
+  } else if (op.t === 'del') {
+    S.items = S.items.filter(i => String(i.id) !== String(op.id));
+  } else if (op.t === 'loc') {
+    const ex = loc(d.id || d.tmp_id);
+    if (ex) Object.assign(ex, d); else S.locations.push({ ...d, id: d.tmp_id, full: d.full || 0 });
+  } else if (op.t === 'bulk') {
+    d.items.forEach(x => { if (!S.items.find(i => i.client_id === x.client_id)) S.items.unshift({ ...x, id: 'tmp-' + x.client_id, location_id: x.location_id || d.location_id, created: Date.now() / 1000 }); });
+  }
+}
+
+let flushing = false;
+async function flush() {
+  if (flushing) return; flushing = true;
+  try {
+    const idmap = (await idb.get('idmap')) || {};
+    const fix = v => (typeof v === 'string' && v.startsWith('tmp-') && idmap[v]) ? idmap[v] : v;
+    for (const op of await idb.qAll()) {
+      const d = { ...op.data };
+      if ('location_id' in d) d.location_id = fix(d.location_id);
+      if ('parent_id' in d) d.parent_id = fix(d.parent_id);
+      if ('suggested_location_id' in d) { d.suggested_location_id = fix(d.suggested_location_id); if (String(d.suggested_location_id).startsWith('tmp-')) delete d.suggested_location_id; }
+      if (op.t === 'item') {
+        const fd = new FormData(); fd.append('data', JSON.stringify(d)); if (op.blob) fd.append('photo', op.blob, 'p.jpg');
+        const r = await api('api/items', { method: 'POST', body: fd }); idmap['tmp-' + d.client_id] = r.id;
+      } else if (op.t === 'patch') {
+        const id = fix(op.id); if (String(id).startsWith('tmp-')) continue;
+        await api('api/items/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+      } else if (op.t === 'del') {
+        const id = fix(op.id); if (!String(id).startsWith('tmp-')) await api('api/items/' + id, { method: 'DELETE' });
+      } else if (op.t === 'loc') {
+        const tmp = d.tmp_id; delete d.tmp_id; if (d.id) d.id = fix(d.id);
+        if (String(d.id).startsWith('tmp-')) d.id = undefined;
+        const r = await api('api/locations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+        if (tmp) idmap[tmp] = r.id;
+        if (op.blob) { const fd = new FormData(); fd.append('photo', op.blob, 'p.jpg'); await api(`api/locations/${r.id}/photo`, { method: 'POST', body: fd }); }
+      } else if (op.t === 'bulk') {
+        d.items = d.items.map(x => ({ ...x, location_id: fix(x.location_id || d.location_id), suggested_location_id: fix(x.suggested_location_id) }));
+        await api('api/items/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
+      }
+      await idb.set('idmap', idmap); await idb.qDel(op.k);
+    }
+    const route = location.hash;
+    await loadSnapshot();
+    // a screen showing a temporary id now has a real one
+    const m = route.match(/^#(loc|item)\/(tmp-.+)$/);
+    if (m && idmap[m[2]] && m[1] === 'loc') location.hash = '#loc/' + idmap[m[2]];
+    else if (m && m[1] === 'item') { const it = S.items.find(i => 'tmp-' + i.client_id === m[2]); if (it) location.hash = '#item/' + it.id; }
+    render();
+  } catch (e) { console.error('flush', e); if (!e.status) setOnline(false); else toast('Sincronizare: ' + e.message); }
+  finally { flushing = false; S.queue = (await idb.qAll()).length; }
+}
+window.addEventListener('online', () => { S.online = true; flush(); });
+window.addEventListener('offline', () => setOnline(false));
+setInterval(() => { if (S.queue || !S.online) flush(); }, 30000);
+
+// ---------------- images ----------------
+function loadImg(blob) { return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(blob); }); }
+async function shrink(src, max, q = 0.82) {
+  const img = src instanceof Blob ? await loadImg(src) : src;
+  const w = img.videoWidth || img.naturalWidth, h = img.videoHeight || img.naturalHeight;
+  const k = Math.min(1, max / Math.max(w, h)); const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', q));
+}
+const blobToDataUrl = b => new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+
+// ---------------- camera (in-app: nothing is saved to the phone's gallery) ----------------
+const canStream = () => window.isSecureContext && navigator.mediaDevices?.getUserMedia;
+function pickFiles({ accept = 'image/*', multiple = false, capture = true }) {
+  return new Promise(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; if (capture) i.capture = 'environment';
+    i.onchange = () => res([...i.files]); i.click();
+  });
+}
+/* mode: 'photo' → Blob, 'frames' → Blob[] (one frame/second while recording), 'qr' → string */
+async function camera(mode, msg) {
+  if (!canStream()) {
+    if (mode === 'qr') { const c = prompt('Codul cutiei (ex. K-03):'); return c ? c.trim() : null; }
+    const f = await pickFiles({ multiple: mode === 'frames' }); if (!f.length) return null;
+    return mode === 'frames' ? f : f[0];
+  }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
+  catch { toast('Nu am acces la cameră'); return null; }
+  const ov = document.createElement('div'); ov.className = 'cam';
+  ov.innerHTML = `<video autoplay playsinline muted></video><div class="msg">${esc(msg || '')}</div>
+    <div class="ctl"><button class="btn" data-x="close">Închide</button>${mode === 'qr' ? '<button class="btn" data-x="type">Scriu codul</button>' : '<button class="shutter" data-x="shot" aria-label="Fotografiază"></button>'}<span style="width:88px" class="small" data-x="count"></span></div>`;
+  document.body.append(ov);
+  const v = ov.querySelector('video'); v.srcObject = stream;
+  const stop = () => { stream.getTracks().forEach(t => t.stop()); ov.remove(); };
+  return new Promise(resolve => {
+    let frames = [], timer = null, done = false;
+    const finish = val => { if (done) return; done = true; clearInterval(timer); stop(); resolve(val); };
+    ov.addEventListener('click', async e => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'close') finish(mode === 'frames' && frames.length ? frames : null);
+      if (x === 'type') { const c = prompt('Codul cutiei (ex. K-03):'); if (c) finish(c.trim()); }
+      if (x === 'shot' && mode === 'photo') finish(await shrink(v, 1600));
+      if (x === 'shot' && mode === 'frames') {
+        const btn = e.target;
+        if (!timer) {
+          btn.classList.add('rec'); ov.querySelector('.msg').textContent = 'Mergi încet de-a lungul raftului. Apasă iar ca să oprești.';
+          const grab = async () => { frames.push(await shrink(v, 1024, 0.75)); ov.querySelector('[data-x=count]').textContent = frames.length + ' cadre'; if (frames.length >= 12) finish(frames); };
+          grab(); timer = setInterval(grab, 1000);
+        } else finish(frames);
+      }
+    });
+    if (mode === 'qr') {
+      const det = 'BarcodeDetector' in window ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+      if (!det) ov.querySelector('.msg').textContent = 'Telefonul nu poate citi QR aici: scrie codul.';
+      else timer = setInterval(async () => { try { const r = await det.detect(v); if (r[0]) finish(r[0].rawValue); } catch { } }, 300);
+    }
+  });
+}
+
+// ---------------- AI calls ----------------
+function form(blobs, extra = {}) {
+  const fd = new FormData();
+  blobs.forEach((b, i) => fd.append(blobs.length > 1 || extra._multi ? 'photos' : 'photo', b, `f${i}.jpg`));
+  Object.entries(extra).forEach(([k, v]) => { if (k !== '_multi' && v != null && v !== '' && !String(v).startsWith('tmp-')) fd.append(k, v); });
+  return fd;
+}
+const aiIdentify = blob => api('api/ai/identify', { method: 'POST', body: form([blob], { site_id: S.site }) });
+const aiTriage = blobs => api('api/ai/triage', { method: 'POST', body: form(blobs, { _multi: 1, site_id: S.site }) });
+const aiScan = (blobs, locationId) => api('api/ai/scan', { method: 'POST', body: form(blobs, { _multi: 1, location_id: locationId, site_id: S.site }) });
+const aiPlan = blobs => api('api/ai/plan', { method: 'POST', body: form(blobs, { _multi: 1 }) });
+
+// ---------------- search ----------------
+function search(q, terms) {
+  const words = terms ? null : norm(q).split(/\s+/).filter(Boolean);
+  const hay = it => norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme].join(' '));
+  const ok = h => terms ? terms.some(t => norm(t).split(/\s+/).every(w => h.includes(w))) : words.every(w => h.includes(w));
+  const inSite = id => !S.site || String(siteOf(id)?.id) === String(S.site);
+  const items = S.items.filter(it => inSite(it.location_id) && ok(hay(it)));
+  const locs = terms ? [] : S.locations.filter(l => l.kind !== 'site' && inSite(l.id) && ok(norm([l.code, l.name, l.theme, pathOf(l.id)].join(' '))));
+  return { items, locs };
+}
+
+// ---------------- views ----------------
+const I = {
+  back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
+  search: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B636B" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
+  cam: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0F6E61" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  box: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/></svg>',
+  shelf: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 3v18M20 3v18M4 8h16M4 14h16M4 20h16"/></svg>',
+  phone: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>',
+};
+const backBtn = (to = '#') => `<a class="back" href="${to}" aria-label="Înapoi">${I.back}</a>`;
+const spinner = msg => `<div class="row muted"><div class="spin" style="margin:0;flex-shrink:0"></div> ${esc(msg)}</div>`;
+const statusPill = () => S.online ? (S.queue ? `<span class="pill">Se trimit ${S.queue}…</span>` : `<span class="pill">Online${S.ai ? ' · AI' : ''}</span>`) : `<span class="pill off">Offline${S.queue ? ' · ' + S.queue + ' în așteptare' : ''}</span>`;
+const siteChips = (act = 'site') => `<div class="chips"><button class="chip ${!S.site ? 'on' : ''}" data-act="${act}" data-id="">Toate</button>${sites().map(s => `<button class="chip ${String(S.site) === String(s.id) ? 'on' : ''}" data-act="${act}" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>`;
+const placeTitle = l => l ? (l.kind === 'box' ? (l.theme || l.name) : l.name) : '';
+const itemName = id => S.items.find(i => String(i.id) === String(id))?.name || '?';
+
+function itemCard(it) {
+  const t = thumbSrc(it); const l = loc(it.location_id);
+  return `<a class="card" href="#item/${esc(it.id)}" style="text-decoration:none">
+    ${t ? `<img class="thumb" src="${esc(t)}" alt="" loading="lazy">` : `<div class="thumb">${I.box}</div>`}
+    <div class="col grow" style="gap:3px"><div class="name">${esc(it.name)}${it.qty > 1 ? ` <span class="muted">×${it.qty}</span>` : ''}</div>
+    <div class="muted small">${esc(l ? pathOf(l.parent_id) || '' : 'fără loc')}</div>
+    <div>${l ? (l.kind === 'box' ? codeBadge(l) + ' ' : '') + `<span class="small">${esc(placeTitle(l))}</span>` : ''}${it.out_note ? ` <span class="out">scos · ${esc(it.out_note)}</span>` : ''}</div></div></a>`;
+}
+function locCard(l, act) {
+  const n = S.items.filter(i => String(i.location_id) === String(l.id)).length;
+  return `<${act ? 'button' : 'a'} class="card ${l.full ? 'dim' : ''} ${S.picker && String(S.picker.sel) === String(l.id) ? 'sel' : ''}" ${act ? `data-act="${act}" data-id="${esc(l.id)}"` : `href="#loc/${esc(l.id)}" style="text-decoration:none"`}>
+    <div class="thumb">${l.kind === 'box' ? I.box : I.shelf}</div>
+    <div class="col grow" style="gap:3px"><div class="row" style="gap:8px">${codeBadge(l)}<span class="name">${esc(placeTitle(l))}</span></div>
+    <div class="muted small">${esc(pathOf(l.parent_id))} · ${KIND[l.kind]}${l.size ? ' ' + esc(l.size) : ''} · ${n} obiecte${l.full ? ' · plină' : ''}</div></div></${act ? 'button' : 'a'}>`;
+}
+
+function vHome() {
+  const q = S.q.trim();
+  let body = '';
+  if (S.photoHits) {
+    const h = S.photoHits; const r = search('', h.terms);
+    const ids = new Set(h.ids.map(String));
+    const list = [...S.items.filter(i => ids.has(String(i.id))), ...r.items.filter(i => !ids.has(String(i.id)))];
+    body = `<div class="row"><div class="muted grow">Pare a fi: <b>${esc(h.name)}</b>${h.belongs_to ? ` · ține de: <b>${esc(h.belongs_to)}</b>` : ''} · ${list.length} rezultate</div><button class="chip" data-act="clearphoto">Șterge</button></div>${list.map(itemCard).join('') || '<div class="muted">Nimic asemănător în inventar.</div>'}`;
+  } else if (q) {
+    const r = search(q);
+    body = `<div class="muted">${r.items.length + r.locs.length} rezultate</div>${r.locs.map(l => locCard(l)).join('')}${r.items.map(itemCard).join('')}`;
+  } else {
+    const noBoxes = !S.locations.some(l => l.kind === 'box');
+    const recent = S.recent.map(loc).filter(l => l && (!S.site || String(siteOf(l.id)?.id) === String(S.site)));
+    const latest = S.items.filter(it => !S.site || String(siteOf(it.location_id)?.id) === String(S.site)).slice(0, 8);
+    body = `${noBoxes ? `<div class="sugg"><div class="label" style="color:var(--acc)">Cum începi</div>
+        <button class="card" data-act="plan"><b>1.</b><span class="grow">Plan de cutii: filmezi grămezile și rafturile, afli câte cutii și ce mărimi îți trebuie.</span></button>
+        <a class="card" href="labels" target="_blank" style="text-decoration:none"><b>2.</b><span class="grow">Tipărești etichete goale (K-01, K-02…) și le lipești pe cutii.</span></a>
+        <button class="card" data-go="triage"><b>3.</b><span class="grow">Grămadă: o poză la mai multe lucruri, iar AI-ul le împarte pe cutii.</span></button></div>` : ''}
+      ${recent.length ? `<h2>Folosite recent</h2>${recent.map(l => locCard(l)).join('')}` : ''}
+      <h2>Adăugate ultima dată</h2>${latest.map(itemCard).join('') || '<div class="muted">Încă nimic.</div>'}
+      <div class="grid2"><a class="btn" href="#places">Locuri și cutii</a><button class="btn" data-act="plan">Plan de cutii</button></div>
+      ${standalone() || onTailnet() ? '' : `<a class="card" href="#phone" style="text-decoration:none"><div class="thumb">${I.phone}</div><div class="col grow" style="gap:2px"><b>Pe telefon, și fără semnal</b><span class="muted small">Instalezi aplicația pe telefon, ca să meargă și în Keller sau la hală.</span></div></a>`}`;
+  }
+  return `<div class="top"><h1>Unde e?</h1>${statusPill()}</div>
+    <div class="search">${I.search}<input id="q" type="search" placeholder="Caută: bormașină, Bohrmaschine…" value="${esc(S.q)}" aria-label="Caută" autocomplete="off"><button class="back" style="border:0;width:40px;height:40px" data-act="findphoto" aria-label="Caută după poză">${I.cam}</button></div>
+    ${siteChips()}${body}`;
+}
+
+function vNew() {
+  const p = S.pending; if (!p) { location.hash = ''; return ''; }
+  const top = p.suggestions?.[0]; const tl = top && loc(top.location_id);
+  const others = (p.suggestions || []).slice(1).map(s => loc(s.location_id)).filter(Boolean);
+  const chosen = p.target && loc(p.target);
+  const target = chosen || tl;
+  return `<div class="row">${backBtn('#')}<h2 class="grow">Obiect nou</h2>${statusPill()}</div>
+    <img class="big-photo" src="${esc(p.thumbUrl)}" alt="">
+    ${p.loading ? spinner('AI-ul se uită la poză…') : ''}
+    ${p.error ? `<div class="muted">${esc(p.error)}</div>` : ''}
+    <label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="ex. Bormașină Bosch"></label>
+    <div class="row"><label class="f grow">Descriere<input id="p-desc" value="${esc(p.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="p-qty" type="number" min="1" value="${p.qty || 1}"></label></div>
+    <label class="f">Set (lucruri care merg împreună, opțional)<input id="p-set" value="${esc(p.set || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
+    ${chosen ? `<div class="sugg"><div class="label">Ai ales</div><div class="row">${codeBadge(chosen, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(chosen))}</b><span class="muted small">${esc(pathOf(chosen.parent_id))}</span></div></div></div>`
+      : tl ? `<div class="sugg"><div class="label" style="color:var(--acc)">Îți propun</div><div class="row">${codeBadge(tl, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(tl))}</b><span class="muted small">${esc(pathOf(tl.parent_id))}</span></div></div><div class="small">${esc(top.reason || '')}</div></div>` : ''}
+    ${!chosen && others.length ? `<div class="label">Sau</div>${others.map(l => locCard(l, 'p-target')).join('')}` : ''}
+    ${!chosen && p.new_box ? `<button class="card" data-act="p-newbox"><div class="thumb">+</div><div class="col grow" style="gap:2px"><b>Cutie nouă: ${esc(p.new_box.theme)}</b><span class="muted small">${esc(p.new_box.reason || '')}</span></div></button>` : ''}
+    <div class="grid2"><button class="btn" data-act="pick">Altă cutie / locație</button><button class="btn pri" data-act="p-save" ${target ? '' : 'disabled'}>${target ? 'Pune în ' + esc(target.code || target.name) : 'Alege unde'}</button></div>`;
+}
+
+function vTriage() {
+  const t = S.triage; if (!t) { location.hash = ''; return ''; }
+  const groups = {};
+  t.items.forEach((x, i) => { const k = x.location_id ? 'L:' + x.location_id : 'N:' + x.new_box; (groups[k] = groups[k] || []).push(i); });
+  const nb = key => t.new_boxes.find(b => String(b.key) === String(key)) || { key, theme: 'Diverse', size: 'M', parent_id: S.site };
+  const n = t.items.filter(x => x.on && x.name.trim()).length;
+  const homeless = t.items.some(x => x.on && !x.location_id && !loc(nb(x.new_box).parent_id));
+  return `<div class="row">${backBtn('#')}<h2 class="grow">Grămadă</h2>${statusPill()}</div>
+    <img class="big-photo" src="${esc(t.thumbUrl)}" alt="">
+    ${t.loading ? spinner('AI-ul recunoaște lucrurile și le împarte pe cutii…') : ''}
+    ${t.error ? `<div class="muted">${esc(t.error)}</div>` : ''}
+    ${Object.entries(groups).map(([k, idxs]) => {
+      const isNew = k.startsWith('N:'); const l = !isNew && loc(k.slice(2)); const b = isNew && nb(k.slice(2));
+      const head = isNew
+        ? `<div class="row"><span class="code" style="background:#6B7178">NOUĂ</span><b class="grow">${esc(b.theme)}</b><span class="muted small">${esc(b.size || '')} · ${esc(pathOf(b.parent_id) || 'fără loc')}</span></div>`
+        : `<div class="row">${codeBadge(l)}<b class="grow">${esc(placeTitle(l))}</b><span class="muted small">${esc(pathOf(l?.parent_id))}</span></div>`;
+      return `<div class="sugg" style="border-color:${isNew ? '#6B7178' : 'var(--acc)'}">${head}
+        <div class="list">${idxs.map(i => { const x = t.items[i]; return `<div><input type="checkbox" data-act="t-chk" data-i="${i}" ${x.on ? 'checked' : ''} aria-label="Păstrează"><input class="grow" style="font:inherit;border:0;padding:6px;min-width:0" data-act="t-name" data-i="${i}" value="${esc(x.name)}" aria-label="Nume"><span class="muted small">×${x.qty || 1}</span><button class="chip" data-act="t-move" data-i="${i}">Altundeva</button></div>`; }).join('')}</div>
+        ${isNew ? `<div><button class="chip ${loc(b.parent_id) ? '' : 'on'}" data-act="t-nbedit" data-key="${esc(b.key)}">${loc(b.parent_id) ? 'Schimbă tema sau locul cutiei' : 'Alege unde stă cutia nouă'}</button></div>` : ''}</div>`;
+    }).join('')}
+    ${!t.loading && t.items.length ? `${homeless ? '<div class="muted small">Mai trebuie ales unde stă cutia nouă.</div>' : ''}<button class="btn pri" data-act="t-save" ${n && !homeless ? '' : 'disabled'}>Salvează ${n} lucruri</button>` : ''}`;
+}
+
+function vScanRes() {
+  const sc = S.scan; if (!sc) { location.hash = ''; return ''; }
+  const single = sc.mode === 'box';
+  const l0 = single && loc(sc.boxes[0]?.location_id);
+  const rows = (arr, b) => arr.map((x, i) => `<div><input type="checkbox" data-act="s-chk" data-b="${b}" data-i="${i}" ${x.on ? 'checked' : ''} aria-label="Adaugă"><input class="grow" style="font:inherit;border:0;padding:6px;min-width:0" data-act="s-name" data-b="${b}" data-i="${i}" value="${esc(x.name)}" aria-label="Nume"><input type="number" min="1" style="width:56px;font:inherit;padding:6px" data-act="s-qty" data-b="${b}" data-i="${i}" value="${x.qty || 1}" aria-label="Bucăți"></div>`).join('');
+  return `<div class="row">${backBtn(l0 ? '#loc/' + l0.id : '#')}<h2 class="grow">${single ? 'Verificare cutie' : 'Ce am văzut pe raft'}</h2>${statusPill()}</div>
+    ${sc.loading ? spinner('AI-ul compară ce vede cu inventarul…') : ''}
+    ${sc.error ? `<div class="muted">${esc(sc.error)}</div>` : ''}
+    ${sc.boxes.map((b, bi) => { const l = b.location_id && loc(b.location_id); return `<div class="sugg">
+      <div class="row">${l ? codeBadge(l) : `<span class="code" style="background:#6B7178">${esc(b.code || 'NOUĂ')}</span>`}<b class="grow">${l ? esc(placeTitle(l)) : 'Cutie încă neînregistrată (o creez)'}</b></div>
+      ${b.seen.length ? `<div class="small">Văzute, totul în regulă: ${b.seen.map(itemName).map(esc).join(', ')}</div>` : ''}
+      ${b.new.length ? `<div class="label">Noi în cutie</div><div class="list">${rows(b.new, bi)}</div>` : ''}
+      <button class="chip" data-act="s-addrow" data-b="${bi}" style="align-self:flex-start">+ Adaug eu ceva</button>
+      ${b.unseen.length ? `<div class="label">Nu le-am văzut${single ? '' : ' (în film se văd doar din afară)'}</div><div class="muted small">Bifează doar ce chiar nu mai e în cutie.</div><div class="list">${b.unseen.map(id => `<div><input type="checkbox" data-act="s-gone" data-b="${bi}" data-id="${esc(id)}" ${b.gone[id] ? 'checked' : ''} aria-label="Nu mai e aici"><span class="grow">${esc(itemName(id))}</span></div>`).join('')}</div>` : ''}
+    </div>`; }).join('')}
+    ${sc.unassigned.length ? `<div class="sugg" style="border-color:#6B7178"><b>Lucruri care nu sunt într-o cutie cu cod vizibil</b><div class="list">${rows(sc.unassigned, 'u')}</div>
+      <div class="row"><span class="grow small">${sc.unassignedLoc ? 'Merg în ' + esc(pathOf(sc.unassignedLoc)) : 'Alege unde sunt'}</span><button class="chip" data-act="s-unloc">Alege locul</button></div></div>` : ''}
+    ${!sc.loading ? `<button class="btn pri" data-act="s-save">Actualizează inventarul</button>` : ''}`;
+}
+
+function vPlan() {
+  const p = S.plan; if (!p) { location.hash = ''; return ''; }
+  const r = p.res; const siteName = id => loc(id)?.name || 'oriunde';
+  return `<div class="row">${backBtn('#')}<h2 class="grow">Plan de cutii</h2>${statusPill()}</div>
+    ${p.loading ? spinner('AI-ul se uită la ce ai și face planul…') : ''}
+    ${p.error ? `<div class="muted">${esc(p.error)}</div>` : ''}
+    ${r ? `${(r.categories || []).map(c => `<div class="card" style="cursor:default;align-items:flex-start"><div class="col grow" style="gap:4px">
+        <div class="row"><b class="grow">${esc(c.name)}</b><span class="pill">${esc(siteName(c.site_id))}</span></div>
+        <div class="small">${(c.boxes || []).map(b => `${b.count}× ${esc(b.size)}`).join(', ')}${c.shelf_hint ? ' · ' + esc(c.shelf_hint) : ''}</div>
+        <div class="muted small">${esc((c.examples || []).join(', '))}</div>
+        ${c.reason ? `<div class="muted small">${esc(c.reason)}</div>` : ''}</div></div>`).join('')}
+      <div class="sugg"><div class="label">De cumpărat</div><b>${(r.shopping || []).map(b => `${b.count}× cutii ${esc(b.size)}`).join(', ')}</b>
+        <div class="muted small">S ≈ 5 L, M ≈ 15-20 L, L ≈ 30-45 L, XL ≈ 60 L+. Ia același model, transparent și stivuibil.</div></div>
+      ${(r.tips || []).length ? `<div class="list">${r.tips.map(t => `<div class="small">${esc(t)}</div>`).join('')}</div>` : ''}
+      <button class="btn pri" data-act="plan-create">Creează cutiile din plan (cu coduri)</button>
+      <div class="muted small">Apoi tipărești etichetele din „Locuri și cutii”. Le poți schimba oricând.</div>` : ''}`;
+}
+
+function vPick() {
+  const pk = S.picker; if (!pk) { location.hash = ''; return ''; }
+  const inSite = l => !S.site || String(siteOf(l.id)?.id) === String(S.site);
+  const list = S.locations.filter(l => l.kind !== 'site' && inSite(l) && (!pk.containersOnly || l.kind !== 'box'))
+    .sort((a, b) => (a.full - b.full) || pathOf(a.id).localeCompare(pathOf(b.id)));
+  const sel = pk.sel && loc(pk.sel);
+  return `<div class="row">${backBtn(pk.back || '#')}<h2 class="grow">${esc(pk.title || 'Unde pui?')}</h2></div>
+    ${siteChips('site')}
+    <div class="grid2"><button class="btn" data-act="pk-qr">Scanez QR-ul</button><button class="btn" data-act="pk-new">+ Loc nou${S.site ? ' aici' : ''}</button></div>
+    ${pk.allowSite ? (S.site ? [loc(S.site)] : sites()).map(st => `<button class="card ${String(pk.sel) === String(st.id) ? 'sel' : ''}" data-act="pk-sel" data-id="${st.id}"><div class="thumb">${I.shelf}</div><b>Direct în ${esc(st.name)}</b></button>`).join('') : ''}
+    ${list.map(l => locCard(l, 'pk-sel')).join('') || '<div class="muted">Niciun loc aici încă. Fă unul nou.</div>'}
+    <button class="btn pri" data-act="pk-ok" ${sel ? '' : 'disabled'} style="position:sticky;bottom:16px">${sel ? 'Alege ' + esc(sel.code || sel.name) : 'Alege un loc'}</button>`;
+}
+
+function vLoc(id) {
+  const l = loc(id); if (!l) return `<div class="row">${backBtn()}<h2>Locul nu există</h2></div>`;
+  touchRecent(l.id);
+  const items = S.items.filter(i => String(i.location_id) === String(l.id));
+  const kids = S.locations.filter(x => String(x.parent_id) === String(l.id));
+  const cond = l.conditions ? ' · ' + esc(l.conditions) : '';
+  return `<div class="row">${backBtn()}<div class="muted small grow">${esc(pathOf(l.parent_id))}</div>${statusPill()}</div>
+    <div class="row">${codeBadge(l, true)}<div class="col" style="gap:2px"><h1 style="font-size:22px">${esc(placeTitle(l))}</h1>
+      <span class="muted small">${KIND[l.kind]}${l.size ? ' · mărime ' + esc(l.size) : ''} · ${items.length} obiecte${l.full ? ' · <b>plină</b>' : ''}${cond}</span></div></div>
+    ${l.photo ? `<img class="big-photo" src="photos/${esc(l.photo)}" alt="">` : ''}
+    ${kids.length ? `<h2>Conține</h2>${kids.map(k => locCard(k)).join('')}` : ''}
+    ${items.length ? `<h2>Obiecte</h2>${items.map(itemCard).join('')}` : '<div class="muted">Niciun obiect încă.</div>'}
+    <div class="grid2">
+      <button class="btn pri" data-act="l-add" data-id="${esc(l.id)}">+ Adaugă cu poză</button>
+      <button class="btn pri" data-act="l-scanbox" data-id="${esc(l.id)}">Verifică cu o poză</button>
+      <button class="btn" data-act="l-film" data-id="${esc(l.id)}">Filmează</button>
+      <button class="btn" data-act="l-full" data-id="${esc(l.id)}">${l.full ? 'Mai are loc' : 'Marchează plină'}</button>
+      <button class="btn" data-act="l-move" data-id="${esc(l.id)}">Mută</button>
+      <button class="btn" data-act="l-edit" data-id="${esc(l.id)}">Editează</button>
+      <button class="btn" data-act="l-child" data-id="${esc(l.id)}">+ Loc în interior</button>
+      <button class="btn" data-act="l-photo" data-id="${esc(l.id)}">Poză la loc</button>
+      ${l.code ? `<a class="btn" href="labels?ids=${esc(l.id)}" target="_blank">Etichetă QR</a>` : ''}
+      ${'NDEFReader' in window ? `<button class="btn" data-act="l-nfc" data-id="${esc(l.id)}">${l.nfc ? 'NFC legat ✓' : 'Leagă un tag NFC'}</button>` : ''}
+    </div>`;
+}
+
+function vItem(id) {
+  const it = S.items.find(i => String(i.id) === String(id)); if (!it) return `<div class="row">${backBtn()}<h2>Obiectul nu există</h2></div>`;
+  const l = loc(it.location_id);
+  const sibs = it.set_name ? S.items.filter(x => x.set_name === it.set_name && String(x.id) !== String(it.id)) : [];
+  return `<div class="row">${backBtn(l ? '#loc/' + l.id : '#')}<div class="grow"></div>${statusPill()}</div>
+    ${photoSrc(it) ? `<img class="big-photo" src="${esc(photoSrc(it))}" alt="">` : ''}
+    <label class="f">Nume<input id="i-name" value="${esc(it.name)}"></label>
+    <div class="row"><label class="f grow">Descriere<input id="i-desc" value="${esc(it.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="1" value="${it.qty || 1}"></label></div>
+    <label class="f">Cuvinte de căutare (română, germană…)<input id="i-tags" value="${esc(it.tags || '')}"></label>
+    <label class="f">Set (lucruri care merg împreună)<input id="i-set" value="${esc(it.set_name || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
+    <button class="btn" data-act="i-savetext" data-id="${esc(it.id)}">Salvează textul</button>
+    <div class="label">Unde e</div>
+    ${l ? locCard(l) : '<div class="muted">Fără loc</div>'}
+    ${it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
+    <div class="grid2">
+      <button class="btn" data-act="i-move" data-id="${esc(it.id)}">Mută</button>
+      <button class="btn ${it.out_note ? 'pri' : ''}" data-act="i-out" data-id="${esc(it.id)}">${it.out_note ? 'L-am pus înapoi' : 'Am scos-o'}</button>
+      <button class="btn danger" data-act="i-del" data-id="${esc(it.id)}">Șterge</button>
+    </div>
+    ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div>${sibs.map(itemCard).join('')}` : ''}`;
+}
+
+function vPlaces() {
+  const tree = (pid, depth) => S.locations.filter(l => String(l.parent_id) === String(pid) && l.kind !== 'site')
+    .map(l => `<div style="margin-left:${depth * 14}px">${locCard(l)}</div>${tree(l.id, depth + 1)}`).join('');
+  return `<div class="row">${backBtn()}<h2 class="grow">Locuri și cutii</h2><a class="btn" href="labels" target="_blank" style="height:44px">Etichete</a></div>
+    ${sites().map(s => `<div class="row" style="margin-top:8px"><div class="col grow" style="gap:0"><h2>${esc(s.name)}</h2><span class="muted small">${esc(s.conditions || 'condiții normale')}</span></div><button class="chip" data-act="l-cond" data-id="${s.id}">Condiții</button><button class="chip" data-act="l-child" data-id="${s.id}">+ Adaugă</button></div>${tree(s.id, 0) || '<div class="muted small">Gol.</div>'}`).join('')}
+    <button class="btn" data-act="newsite">+ Locație nouă (ex. garaj)</button>`;
+}
+
+// ---------------- phone address (Tailscale) ----------------
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const onTailnet = () => location.hostname.endsWith('.ts.net');
+let phoneTimer = null;
+async function loadPhone() {
+  try { S.phone = await api('api/phone'); } catch (e) { S.phone = { enabled: true, state: 'error', error: e.message || 'Nu pot citi starea.' }; }
+  if (location.hash === '#phone') render();
+}
+function vPhone() {
+  const p = S.phone;
+  const head = `<div class="row">${backBtn()}<h2 class="grow">Pe telefon, și fără semnal</h2></div>`;
+  if (!p) { loadPhone(); return head + spinner('Verific…'); }
+  const step = (n, done, title, body = '') => `<div class="card" style="align-items:flex-start;cursor:default"><b style="min-width:24px;color:${done ? 'var(--acc)' : 'inherit'}">${done ? '✓' : n + '.'}</b><div class="col grow" style="gap:8px"><b>${title}</b>${body}</div></div>`;
+  let html = head;
+  if (onTailnet()) html += `<div class="sugg"><b>Ești pe adresa pentru telefon.</b><div class="small">${standalone() ? 'Aplicația e instalată și merge și fără semnal.' : 'În Chrome: meniul ⋮, apoi „Instalează aplicația” (sau „Adaugă pe ecranul de pornire”).'}</div></div>`;
+  if (!p.enabled) return html + `<div class="muted">Accesul de pe telefon e oprit. În Home Assistant: Setări › Aplicații › Inventar › Configurație, pornește „Acces de pe telefon”, apoi repornește aplicația.</div>`;
+  const logged = ['https', 'ready'].includes(p.state);
+  html += `<div class="muted small">Prin Home Assistant aplicația merge doar cu internet. Pentru Keller și hală, telefonul primește o adresă proprie, privată, prin Tailscale (îl ai deja). Se face o singură dată:</div>`;
+  html += step(1, logged, 'Conectează aplicația la Tailscale', logged ? '' : p.login_url
+    ? `<a class="btn pri" href="${esc(p.login_url)}" target="_blank" rel="noopener">Deschide linkul de conectare</a><span class="muted small">Te loghezi în contul tău Tailscale și apeși „Connect”. Apare un dispozitiv nou, „inventar”.</span>`
+    : spinner('Pregătesc linkul…'));
+  html += step(2, p.state === 'ready', 'Permite HTTPS în Tailscale', p.state !== 'https' ? '' : p.https_url
+    ? `<a class="btn pri" href="${esc(p.https_url)}" target="_blank" rel="noopener">Permite HTTPS (un clic)</a><span class="muted small">Așa telefonul are voie să folosească aparatul foto și să păstreze aplicația offline.</span>`
+    : `<span class="muted small">În consola Tailscale, pagina DNS: pornește MagicDNS și „HTTPS Certificates”. ${esc(p.error || '')}</span>`);
+  html += step(3, false, 'Deschide pe telefon', p.state !== 'ready' ? '' :
+    `<span class="small">Pornește Tailscale pe telefon, apoi scanează codul sau deschide adresa:</span>
+     <a href="${esc(p.url)}" target="_blank" rel="noopener" style="word-break:break-all;color:var(--acc);font-weight:600">${esc(p.url)}</a>
+     <img src="api/qr.svg?d=${encodeURIComponent(p.url)}" alt="Cod QR cu adresa" style="width:200px;height:200px;align-self:center">
+     <span class="muted small">În Chrome: meniul ⋮ › „Instalează aplicația”. De atunci merge și fără semnal, iar ce adaugi offline se trimite singur când revine netul.</span>`);
+  if (p.state === 'error' && p.error) html += `<div class="muted small">Eroare: ${esc(p.error)}</div>`;
+  return html;
+}
+
+function render() {
+  const h = location.hash; let html;
+  if (h === '#phone' && !phoneTimer) phoneTimer = setInterval(() => { if (location.hash === '#phone') loadPhone(); else { clearInterval(phoneTimer); phoneTimer = null; } }, 4000);
+  if (h.startsWith('#loc/')) html = vLoc(decodeURIComponent(h.slice(5)));
+  else if (h.startsWith('#item/')) html = vItem(decodeURIComponent(h.slice(6)));
+  else if (h === '#new') html = vNew();
+  else if (h === '#pick') html = vPick();
+  else if (h === '#scanres') html = vScanRes();
+  else if (h === '#triage') html = vTriage();
+  else if (h === '#plan') html = vPlan();
+  else if (h === '#places') html = vPlaces();
+  else if (h === '#phone') html = vPhone();
+  else html = vHome();
+  const focus = document.activeElement; const fid = focus?.id || null; const fact = focus?.dataset?.act; const fi = focus?.dataset?.i; const fb = focus?.dataset?.b;
+  const pos = focus?.selectionStart;
+  $('#view').innerHTML = html;
+  $('#bar').style.display = ['#new', '#pick', '#scanres', '#triage', '#plan'].includes(h) ? 'none' : '';
+  // keep the cursor where it was while typing
+  let el = null;
+  if (fid) el = document.getElementById(fid);
+  else if (fact) el = document.querySelector(`[data-act="${fact}"][data-i="${fi}"]${fb != null ? `[data-b="${fb}"]` : ''}`);
+  if (el && el.tagName === 'INPUT' && el.type !== 'checkbox') { el.focus(); try { el.setSelectionRange(pos, pos); } catch { } }
+}
+window.addEventListener('hashchange', () => { render(); scrollTo(0, 0); });
+
+// ---------------- flows ----------------
+const online = () => S.online && S.ai;
+async function startAdd(target) {
+  const blob = await camera('photo', 'Fotografiază obiectul'); if (!blob) return;
+  const thumbUrl = await blobToDataUrl(await shrink(blob, 480, 0.7));
+  S.pending = { blob, thumbUrl, name: '', qty: 1, target: target || null, loading: online(), suggestions: [] };
+  if (!online()) offlineSuggest();
+  location.hash = '#new'; render();
+  if (online()) {
+    try { const r = await aiIdentify(blob); Object.assign(S.pending, r); S.pending.ai_top = r.suggestions?.[0]?.location_id || null; }
+    catch (e) { S.pending.error = e.status ? 'AI: ' + e.message : 'Fără semnal: alege tu locul, AI-ul nu e disponibil acum.'; if (!e.status) setOnline(false); offlineSuggest(); }
+    S.pending.loading = false; if (location.hash === '#new') render();
+  }
+}
+function offlineSuggest() {
+  // without AI: places in the current location, most recently used first
+  const pool = S.locations.filter(l => l.kind !== 'site' && !l.full && (!S.site || String(siteOf(l.id)?.id) === String(S.site)));
+  const rank = l => { const i = S.recent.findIndex(x => String(x) === String(l.id)); return i < 0 ? 99 : i; };
+  S.pending.suggestions = pool.sort((a, b) => rank(a) - rank(b)).slice(0, 3).map(l => ({ location_id: l.id, reason: 'Folosită recent aici' }));
+}
+async function savePending() {
+  const p = S.pending; const target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
+  const name = $('#p-name').value.trim() || 'Obiect fără nume';
+  const data = { client_id: uid(), name, description: $('#p-desc').value.trim(), qty: +$('#p-qty').value || 1, tags: p.tags || '', set_name: $('#p-set').value.trim(), location_id: target };
+  if (p.ai_top) data.suggested_location_id = p.ai_top;
+  await enqueue({ t: 'item', data, blob: p.blob, thumbUrl: p.thumbUrl });
+  touchRecent(target); S.pending = null; toast(`Salvat în ${loc(target)?.code || loc(target)?.name}`);
+  location.hash = '#loc/' + target;
+}
+function openPicker(opts) { S.picker = { sel: null, ...opts }; location.hash = '#pick'; render(); }
+async function createBox({ theme, size = 'M', parent_id = null, code = null }) {
+  const tmp = 'tmp-' + uid();
+  await enqueue({ t: 'loc', data: { tmp_id: tmp, kind: 'box', name: theme, theme, size, parent_id, code: code || nextCode(parent_id) } });
+  return tmp;
+}
+function askSite() {
+  const names = sites().map(s => s.name).join(' / ');
+  const a = norm(prompt(`În ce locație? (${names})`, '') || '');
+  if (!a) return null;
+  return sites().find(s => norm(s.name).startsWith(a) || norm(s.code) === a)?.id || null;
+}
+async function newPlace(parentId, presetTheme) {
+  if (!loc(parentId)) { parentId = askSite(); if (!parentId) return null; }
+  const kind = (prompt('Ce fel de loc? cutie / raft / dulap / camera', 'cutie') || '').trim().toLowerCase();
+  if (!kind) return null;
+  const k = kind.startsWith('cut') ? 'box' : kind.startsWith('raf') ? 'shelf' : kind.startsWith('dul') ? 'cupboard' : kind.startsWith('cam') ? 'room' : 'box';
+  const name = prompt(k === 'box' ? 'Ce pui în ea? (tema cutiei, ex. Unelte electrice)' : 'Nume (ex. Raft 2, Dulapul mare)', presetTheme || ''); if (!name) return null;
+  if (k === 'box') return createBox({ theme: name, size: (prompt('Mărime: S, M, L sau XL', 'M') || 'M').toUpperCase(), parent_id: parentId || null });
+  const tmp = 'tmp-' + uid();
+  await enqueue({ t: 'loc', data: { tmp_id: tmp, kind: k, name, parent_id: parentId || null } });
+  return tmp;
+}
+function nextCode(parentId) {
+  const p = (siteOf(parentId) || {}).code || 'X'; let n = 0;
+  S.locations.forEach(l => { const m = (l.code || '').match(new RegExp('^' + p + '-(\\d+)$')); if (m) n = Math.max(n, +m[1]); });
+  return `${p}-${String(n + 1).padStart(2, '0')}`;
+}
+/* QR or typed code → a place. A pre-printed label that is not used yet becomes a new box right here. */
+async function scanCode() {
+  const code = await camera('qr', 'Îndreaptă camera spre eticheta QR'); if (!code) return null;
+  const c = code.replace(/^INV:/i, '').trim().toUpperCase();
+  const l = S.locations.find(x => (x.code || '').toUpperCase() === c || x.nfc === code);
+  if (l) return l;
+  const m = c.match(/^([A-Z]{1,3})-(\d{1,4})$/);
+  const site = m && sites().find(s => (s.code || '').toUpperCase() === m[1]);
+  if (!site) { toast('Cod necunoscut: ' + c); return null; }
+  const fixed = `${m[1]}-${m[2].padStart(2, '0')}`;
+  const theme = prompt(`Etichetă nouă ${fixed} (${site.name}). Ce pui în cutia asta?`); if (!theme) return null;
+  const size = (prompt('Mărime: S, M, L sau XL', 'M') || 'M').toUpperCase();
+  const tmp = await createBox({ theme, size, parent_id: site.id, code: fixed });
+  toast(`Cutia ${fixed} e creată. Poți face acum o poză la conținut.`);
+  return loc(tmp);
+}
+async function startFrames(locationId, mode) {
+  const shots = mode === 'film' ? await camera('frames', 'Apasă butonul și mergi încet de-a lungul raftului, cu etichetele la vedere') : [await camera('photo', 'Fotografiază cutia deschisă sau prin capac')];
+  if (!shots || !shots.length || !shots[0]) return;
+  const blobs = await Promise.all(shots.map(f => shrink(f, 1024, 0.75)));
+  const single = !!locationId;
+  S.scan = { mode: single ? 'box' : 'shelf', boxes: single ? [{ location_id: locationId, seen: [], unseen: [], new: [], gone: {} }] : [], unassigned: [], unassignedLoc: null, loading: online() };
+  location.hash = '#scanres'; render();
+  if (!online()) {
+    S.scan.error = 'Fără semnal: AI-ul nu poate citi acum. Scrie tu ce e nou, sau încearcă din nou când ai net.';
+    if (!single) S.scan.unassigned = [{ name: '', qty: 1, on: true }];
+    render(); return;
+  }
+  try {
+    const r = await aiScan(blobs, locationId);
+    S.scan.boxes = r.boxes.map(b => ({ ...b, new: b.new.map(x => ({ ...x, on: true })), gone: {} }));
+    S.scan.unassigned = r.unassigned.map(x => ({ ...x, on: true }));
+    if (!S.scan.boxes.length && !S.scan.unassigned.length) S.scan.error = 'N-am putut citi nimic. Încearcă mai aproape, cu etichetele la vedere.';
+  } catch (e) { S.scan.error = e.message; if (!e.status) setOnline(false); }
+  S.scan.loading = false; render();
+}
+async function saveScan() {
+  const sc = S.scan; let added = 0, gone = 0;
+  for (const b of sc.boxes) {
+    let lid = b.location_id;
+    const fresh = b.new.filter(x => x.on && x.name.trim());
+    if (!lid && b.code && fresh.length) {
+      const m = b.code.match(/^([A-Z]{1,3})-/); const site = m && sites().find(s => s.code === m[1]);
+      lid = await createBox({ theme: 'Cutie ' + b.code, parent_id: site?.id || S.site, code: b.code });
+    }
+    if (lid && fresh.length) { await enqueue({ t: 'bulk', data: { location_id: lid, items: fresh.map(x => ({ client_id: uid(), name: x.name.trim(), qty: x.qty || 1, tags: x.tags || '' })) } }); added += fresh.length; }
+    for (const id of Object.keys(b.gone).filter(k => b.gone[k])) { await enqueue({ t: 'patch', id, data: { out_note: 'lipsă la verificare ' + new Date().toLocaleDateString('ro-RO') } }); gone++; }
+  }
+  const un = sc.unassigned.filter(x => x.on && x.name.trim());
+  if (un.length) {
+    if (!sc.unassignedLoc) return toast('Alege unde sunt lucrurile fără cutie');
+    await enqueue({ t: 'bulk', data: { location_id: sc.unassignedLoc, items: un.map(x => ({ client_id: uid(), name: x.name.trim(), qty: x.qty || 1, tags: x.tags || '' })) } }); added += un.length;
+  }
+  const single = sc.mode === 'box' && sc.boxes[0]?.location_id;
+  S.scan = null; toast(`Am adăugat ${added}${gone ? ', am marcat ' + gone + ' ca scoase' : ''}`);
+  location.hash = single ? '#loc/' + single : '#';
+}
+async function startTriage() {
+  const blob = await camera('photo', 'Fotografiază toată grămada, să se vadă fiecare lucru'); if (!blob) return;
+  const thumbUrl = await blobToDataUrl(await shrink(blob, 720, 0.7));
+  S.triage = { thumbUrl, items: [], new_boxes: [], loading: online() };
+  location.hash = '#triage'; render();
+  if (!online()) { S.triage.error = 'Grămada are nevoie de semnal pentru AI. Fără semnal, adaugă lucrurile pe rând cu „Adaugă”.'; render(); return; }
+  try {
+    const r = await aiTriage([await shrink(blob, 1600, 0.85)]);
+    S.triage.items = r.items.map(x => ({ ...x, on: true, ai_location_id: x.location_id }));
+    S.triage.new_boxes = r.new_boxes;
+    if (!S.triage.items.length) S.triage.error = 'N-am recunoscut nimic. Încearcă o poză mai de aproape, cu lucrurile întinse pe masă.';
+  } catch (e) { S.triage.error = e.message; if (!e.status) setOnline(false); }
+  S.triage.loading = false; render();
+}
+async function saveTriage() {
+  const t = S.triage; const chosen = t.items.filter(x => x.on && x.name.trim());
+  const made = {};
+  for (const x of chosen) {
+    if (!x.location_id) {
+      const nb = t.new_boxes.find(b => String(b.key) === String(x.new_box)) || { theme: 'Diverse', size: 'M', parent_id: S.site };
+      if (!made[x.new_box]) made[x.new_box] = await createBox({ theme: nb.theme, size: nb.size || 'M', parent_id: nb.parent_id || S.site });
+      x.location_id = made[x.new_box];
+    }
+  }
+  await enqueue({ t: 'bulk', data: { items: chosen.map(x => ({ client_id: uid(), name: x.name.trim(), qty: x.qty || 1, tags: x.tags || '', set_name: x.set || '', location_id: x.location_id, suggested_location_id: x.ai_location_id || undefined })) } });
+  const boxes = new Set(chosen.map(x => String(x.location_id)));
+  S.triage = null; toast(`Am pus ${chosen.length} lucruri în ${boxes.size} ${boxes.size === 1 ? 'loc' : 'locuri'}`);
+  location.hash = boxes.size === 1 ? '#loc/' + [...boxes][0] : '#places';
+}
+async function startPlan() {
+  if (!online()) return toast('Planul are nevoie de semnal pentru AI');
+  const shots = await camera('frames', 'Filmează grămezile, rafturile și dulapurile pe care vrei să le organizezi');
+  if (!shots || !shots.length) return;
+  S.plan = { loading: true }; location.hash = '#plan'; render();
+  try { S.plan.res = await aiPlan(await Promise.all(shots.map(f => shrink(f, 1024, 0.75)))); }
+  catch (e) { S.plan.error = e.message; }
+  S.plan.loading = false; render();
+}
+async function createFromPlan() {
+  const r = S.plan?.res; if (!r) return; let n = 0;
+  for (const c of r.categories || []) {
+    const site = loc(c.site_id)?.kind === 'site' ? c.site_id : S.site;
+    const total = (c.boxes || []).reduce((a, b) => a + (+b.count || 0), 0); let k = 0;
+    for (const b of c.boxes || []) for (let i = 0; i < (+b.count || 0); i++) { k++; await createBox({ theme: total > 1 ? `${c.name} ${k}` : c.name, size: b.size || 'M', parent_id: site }); n++; }
+  }
+  S.plan = null; toast(`Am creat ${n} cutii. Tipărește etichetele din „Etichete”.`); location.hash = '#places';
+}
+async function findByPhoto() {
+  if (!online()) return toast('Căutarea după poză merge doar cu semnal');
+  const b = await camera('photo', 'Fotografiază ce cauți sau piesa găsită'); if (!b) return;
+  toast('Mă uit…');
+  try {
+    const fd = new FormData(); fd.append('photo', await shrink(b, 1024), 'p.jpg');
+    const r = await api('api/ai/search-photo', { method: 'POST', body: fd });
+    S.photoHits = { name: r.name, belongs_to: r.belongs_to || '', terms: [r.name, r.belongs_to, ...(r.terms || [])].filter(Boolean), ids: r.related_ids || [] };
+    S.q = ''; if (location.hash) location.hash = ''; render();
+  } catch (e) { toast(e.message); }
+}
+async function readNfc() {
+  const r = new NDEFReader(); await r.scan();
+  return new Promise(res => { r.onreading = e => res(e.serialNumber); });
+}
+
+// ---------------- events ----------------
+document.addEventListener('input', e => {
+  const t = e.target, a = t.dataset.act, i = t.dataset.i, b = t.dataset.b;
+  if (t.id === 'q') { S.q = t.value; S.photoHits = null; render(); return; }
+  if (t.id === 'p-name' && S.pending) S.pending.name = t.value;
+  if (t.id === 'p-desc' && S.pending) S.pending.description = t.value;
+  if (t.id === 'p-set' && S.pending) S.pending.set = t.value;
+  if (a === 't-name') S.triage.items[i].name = t.value;
+  const arr = b === 'u' ? S.scan?.unassigned : S.scan?.boxes[b]?.new;
+  if (a === 's-name' && arr) arr[i].name = t.value;
+  if (a === 's-qty' && arr) arr[i].qty = +t.value || 1;
+});
+document.addEventListener('change', e => {
+  const t = e.target, a = t.dataset.act, i = t.dataset.i, b = t.dataset.b;
+  if (a === 't-chk') { S.triage.items[i].on = t.checked; render(); }
+  if (a === 's-chk') { (b === 'u' ? S.scan.unassigned : S.scan.boxes[b].new)[i].on = t.checked; }
+  if (a === 's-gone') { S.scan.boxes[b].gone[t.dataset.id] = t.checked; }
+});
+
+document.addEventListener('click', async e => {
+  const go = e.target.closest('[data-go]')?.dataset.go;
+  if (go === 'add') return startAdd();
+  if (go === 'scan') { const l = await scanCode(); if (l) location.hash = '#loc/' + l.id; return; }
+  if (go === 'film') return startFrames(null, 'film');
+  if (go === 'triage') return startTriage();
+  const el = e.target.closest('[data-act]'); if (!el || el.tagName === 'INPUT') return;
+  const a = el.dataset.act, id = el.dataset.id, i = el.dataset.i, b = el.dataset.b;
+  switch (a) {
+    case 'site': S.site = id ? +id || id : null; localStorage.setItem('site', JSON.stringify(S.site)); render(); break;
+    case 'clearphoto': S.photoHits = null; render(); break;
+    case 'findphoto': findByPhoto(); break;
+    case 'plan': startPlan(); break;
+    case 'plan-create': createFromPlan(); break;
+    case 'p-target': S.pending.target = id; render(); break;
+    case 'p-newbox': { const nb = S.pending.new_box; const parent = loc(nb.parent_id) ? nb.parent_id : (S.site || askSite()); if (!parent) break; const t = await createBox({ theme: nb.theme, size: nb.size || 'M', parent_id: parent }); S.pending.target = t; render(); break; }
+    case 'p-save': savePending(); break;
+    case 'pick': openPicker({ back: '#new', title: 'Unde pui obiectul?', onOk: lid => { S.pending.target = lid; location.hash = '#new'; } }); break;
+    case 'pk-sel': S.picker.sel = id; render(); break;
+    case 'pk-ok': { const lid = S.picker.sel; touchRecent(lid); S.picker.onOk(lid); break; }
+    case 'pk-qr': { const l = await scanCode(); if (l) { S.picker.sel = l.id; render(); } break; }
+    case 'pk-new': { const t = await newPlace(S.site); if (t) { S.picker.sel = t; render(); } break; }
+    case 't-move': openPicker({ back: '#triage', title: 'Unde pui „' + S.triage.items[i].name + '”?', onOk: lid => { Object.assign(S.triage.items[i], { location_id: lid, new_box: null }); location.hash = '#triage'; } }); break;
+    case 't-nbedit': {
+      const nb = S.triage.new_boxes.find(x => String(x.key) === String(el.dataset.key)); if (!nb) break;
+      const theme = prompt('Tema cutiei noi', nb.theme); if (theme === null) break; nb.theme = theme || nb.theme;
+      openPicker({ back: '#triage', title: 'Unde stă cutia „' + theme + '”?', containersOnly: true, allowSite: true, onOk: lid => { nb.parent_id = lid; location.hash = '#triage'; } });
+      break;
+    }
+    case 't-save': saveTriage(); break;
+    case 's-addrow': (b === 'u' ? S.scan.unassigned : S.scan.boxes[b].new).push({ name: '', qty: 1, on: true }); render(); break;
+    case 's-unloc': openPicker({ back: '#scanres', title: 'Unde sunt lucrurile?', allowSite: true, onOk: lid => { S.scan.unassignedLoc = lid; location.hash = '#scanres'; } }); break;
+    case 's-save': saveScan(); break;
+    case 'l-add': startAdd(id); break;
+    case 'l-scanbox': startFrames(id, 'photo'); break;
+    case 'l-film': startFrames(null, 'film'); break;
+    case 'l-full': { const l = loc(id); await enqueue({ t: 'loc', data: { id: l.id, full: l.full ? 0 : 1 } }); break; }
+    case 'l-move': openPicker({ back: '#loc/' + id, title: 'Unde muți ' + (loc(id).code || loc(id).name) + '?', containersOnly: true, allowSite: true, onOk: async pid => { if (String(pid) === String(id)) return; await enqueue({ t: 'loc', data: { id, parent_id: pid } }); location.hash = '#loc/' + id; } }); break;
+    case 'l-edit': {
+      const l = loc(id); const name = prompt('Nume / temă', placeTitle(l)); if (name === null) break;
+      const d = { id: l.id, name, theme: l.kind === 'box' ? name : l.theme };
+      if (l.kind === 'box') { d.size = (prompt('Mărime: S, M, L, XL', l.size || 'M') || '').toUpperCase(); d.seasonal = prompt('De sezon? (ex. craciun, paste, vara; gol dacă nu)', l.seasonal || '') || ''; }
+      else { const c = prompt('Condiții (ex. rece, umed; gol dacă sunt normale)', l.conditions || ''); if (c !== null) d.conditions = c; }
+      await enqueue({ t: 'loc', data: d }); break;
+    }
+    case 'l-cond': { const l = loc(id); const c = prompt(`Condiții în ${l.name} (ex. neîncălzit iarna, umed; gol dacă sunt normale)`, l.conditions || ''); if (c !== null) await enqueue({ t: 'loc', data: { id: l.id, conditions: c } }); break; }
+    case 'l-child': { const t = await newPlace(id); if (t) location.hash = '#loc/' + t; break; }
+    case 'l-photo': { const ph = await camera('photo', 'Fotografiază locul (ex. interiorul dulapului)'); if (ph) { await enqueue({ t: 'loc', data: { id }, blob: ph }); toast('Poza se trimite'); } break; }
+    case 'l-nfc': { toast('Apropie telefonul de tag-ul NFC…', 6000); try { const sn = await readNfc(); await enqueue({ t: 'loc', data: { id, nfc: sn } }); toast('Tag legat'); } catch (err) { toast('NFC: ' + err.message); } break; }
+    case 'newsite': { const name = prompt('Numele locației (ex. Garaj)'); if (name) { const code = (prompt('Litera pentru coduri (ex. G)', name[0].toUpperCase()) || name[0]).toUpperCase(); await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind: 'site', name, code } }); } break; }
+    case 'i-savetext': await enqueue({ t: 'patch', id, data: { name: $('#i-name').value.trim(), description: $('#i-desc').value.trim(), qty: +$('#i-qty').value || 1, tags: $('#i-tags').value.trim(), set_name: $('#i-set').value.trim() } }); toast('Salvat'); break;
+    case 'i-move': {
+      const it = S.items.find(x => String(x.id) === String(id));
+      const fresh = it && it.created && (Date.now() / 1000 - it.created) < 7 * 86400; // moved soon after filing → AI should learn
+      openPicker({ back: '#item/' + id, title: 'Unde muți obiectul?', allowSite: true, onOk: async lid => { await enqueue({ t: 'patch', id, data: { location_id: lid, out_note: '', learn: !!fresh } }); location.hash = '#item/' + id; } });
+      break;
+    }
+    case 'i-out': { const it = S.items.find(x => String(x.id) === String(id)); const note = it.out_note ? '' : prompt('La cine / unde e acum? (ex. la Paul, în mașină)', S.me ? 'la ' + S.me : 'la mine'); if (note === null) break; await enqueue({ t: 'patch', id, data: { out_note: note } }); break; }
+    case 'i-del': if (confirm('Ștergi obiectul din inventar?')) { await enqueue({ t: 'del', id }); history.back(); } break;
+  }
+});
+
+// ---------------- start ----------------
+(async () => {
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { });
+  await loadSnapshot();
+  try { S.me = (await api('api/me')).name; } catch { }
+  if (['#new', '#pick', '#scanres', '#triage', '#plan'].includes(location.hash)) location.hash = '';
+  render();
+  flush();
+})();

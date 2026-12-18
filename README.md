@@ -1,0 +1,9 @@
+# Inventar pentru Home Assistant
+
+Aplicație (fost „add-on”) pentru Home Assistant: inventarul cutiilor din casă,
+Keller și hală, cu poze, AI și Jarvis. Detalii în [inventar/DOCS.md](inventar/DOCS.md).
+
+## Instalare
+
+Home Assistant › Setări › Aplicații › Magazin › meniul ⋮ › Repository-uri ›
+adaugi adresa acestui repository, apoi instalezi „Inventar”.

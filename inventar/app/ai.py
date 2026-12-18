@@ -1,0 +1,254 @@
+"""Image understanding. Two backends:
+
+* "ha"     – Home Assistant's AI Task (the same Google AI that Jarvis uses). Photos are written to
+             /media/inventar/tmp and passed as media-source attachments. No extra API key needed.
+* "gemini" – direct call to the Gemini API with an API key from the app options.
+"""
+import base64
+import json
+import os
+import re
+import uuid
+from pathlib import Path
+
+import httpx
+
+HA_URL = os.environ.get("HA_URL", "http://supervisor/core")
+HA_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", "/media"))
+
+
+class AIError(Exception):
+    pass
+
+
+def _parse_json(text):
+    if isinstance(text, (dict, list)):
+        return text
+    m = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    if m:
+        text = m.group(1)
+    start = min([i for i in (text.find("{"), text.find("[")) if i >= 0], default=-1)
+    if start < 0:
+        raise AIError(f"Răspuns AI fără JSON: {text[:200]}")
+    try:
+        return json.loads(text[start:])
+    except json.JSONDecodeError:
+        # trim trailing chatter after the last closing bracket
+        end = max(text.rfind("}"), text.rfind("]"))
+        return json.loads(text[start : end + 1])
+
+
+class AI:
+    def __init__(self, backend="ha", ai_task_entity="ai_task.google_ai_task", gemini_key="", gemini_model="gemini-2.5-flash"):
+        self.backend = backend
+        self.entity = ai_task_entity
+        self.gemini_key = gemini_key
+        self.gemini_model = gemini_model
+
+    @property
+    def available(self):
+        return bool(self.gemini_key) if self.backend == "gemini" else bool(HA_TOKEN)
+
+    async def ask(self, prompt: str, images: list[bytes]):
+        if self.backend == "gemini":
+            text = await self._gemini(prompt, images)
+        else:
+            text = await self._ha(prompt, images)
+        return _parse_json(text)
+
+    async def _ha(self, prompt, images):
+        tmp = MEDIA_DIR / "inventar" / "tmp"
+        tmp.mkdir(parents=True, exist_ok=True)
+        files, attachments = [], []
+        try:
+            for img in images:
+                name = f"{uuid.uuid4().hex}.jpg"
+                p = tmp / name
+                p.write_bytes(img)
+                files.append(p)
+                attachments.append(
+                    {
+                        "media_content_id": f"media-source://media_source/local/inventar/tmp/{name}",
+                        "media_content_type": "image/jpeg",
+                    }
+                )
+            body = {
+                "task_name": "inventar",
+                "entity_id": self.entity,
+                "instructions": prompt,
+                "attachments": attachments,
+            }
+            async with httpx.AsyncClient(timeout=90) as c:
+                r = await c.post(
+                    f"{HA_URL}/api/services/ai_task/generate_data?return_response",
+                    headers={"Authorization": f"Bearer {HA_TOKEN}"},
+                    json=body,
+                )
+            if r.status_code >= 400:
+                raise AIError(f"Home Assistant AI Task: {r.status_code} {r.text[:300]}")
+            data = r.json()
+            resp = data.get("service_response", data)
+            return resp.get("data", resp)
+        finally:
+            for p in files:
+                p.unlink(missing_ok=True)
+
+    async def _gemini(self, prompt, images):
+        parts = [{"text": prompt}] + [
+            {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(i).decode()}} for i in images
+        ]
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
+        async with httpx.AsyncClient(timeout=90) as c:
+            r = await c.post(
+                url,
+                headers={"x-goog-api-key": self.gemini_key},
+                json={"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}},
+            )
+        if r.status_code >= 400:
+            raise AIError(f"Gemini: {r.status_code} {r.text[:300]}")
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+
+
+# ---------------- prompts ----------------
+
+def boxes_context(locations, items, path_of, conditions_of=None, only_site=None, site_of=None):
+    """Compact description of every place something can go, for the model to choose from."""
+    by_loc = {}
+    for it in items:
+        if it["location_id"] and not it.get("out_note"):
+            by_loc.setdefault(it["location_id"], []).append(it["name"])
+    locs = {l["id"]: l for l in locations}
+    lines = []
+    for l in locations:
+        if l["kind"] == "site":
+            continue
+        if only_site and site_of and (site_of(l["id"]) or {}).get("id") != only_site:
+            continue
+        content = ", ".join(by_loc.get(l["id"], [])[:25])
+        flags = []
+        if l["full"]:
+            flags.append("PLINĂ")
+        if l["size"]:
+            flags.append(f"mărime {l['size']}")
+        cond = conditions_of(l["id"], locs) if conditions_of else ""
+        if cond:
+            flags.append(f"condiții: {cond}")
+        lines.append(
+            f"- id={l['id']} | cod={l['code'] or '-'} | {path_of(l['id'])} | tip={l['kind']} | temă={l['theme'] or '-'}"
+            f" | {'; '.join(flags)} | conține: {content or 'nimic încă'}"
+        )
+    return "\n".join(lines) or "(nu există încă nicio cutie sau raft)"
+
+
+def sites_context(locations, conditions_of):
+    locs = {l["id"]: l for l in locations}
+    return "\n".join(
+        f"- id={l['id']} | {l['name']} | condiții: {conditions_of(l['id'], locs) or 'normale'}"
+        for l in locations if l["kind"] == "site"
+    )
+
+
+def corrections_context(corrections, path_of):
+    if not corrections:
+        return ""
+    lines = [
+        f"- „{c['item_name']}”: AI-ul a propus {path_of(c['suggested_id']) or '?'}, utilizatorul a ales {path_of(c['chosen_id']) or '?'}"
+        for c in corrections if c["chosen_id"]
+    ]
+    return "Preferințe învățate din corecturile utilizatorului (respectă-le pentru obiecte asemănătoare):\n" + "\n".join(lines)
+
+
+RULES = """Reguli pentru alegerea locului:
+- Potrivește după tema cutiei și după ce conține deja; obiectele dintr-un set (ex. bormașină + acumulatori + încărcător) stau împreună.
+- Ține cont de mărime (un obiect mare nu încape într-o cutie S) și NU propune cutii PLINE.
+- Ține cont de condiții: nu pune baterii, electronice, vopsele, lipiciuri, acte, fotografii, lumânări sau textile sensibile
+  în locuri reci/neîncălzite/umede.
+- Lucrurile folosite des stau acasă (Casă), cele folosite rar în Keller, cele de sezon sau foarte rar folosite la hală.
+- Etichetele (tags) sunt cuvinte de căutare: dă-le în română ȘI germană (plus engleză dacă e uzual), cu sinonime, fără propoziții."""
+
+IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat UN obiect pe care vrea să-l depoziteze.
+1. Recunoaște obiectul. Nume scurt și clar în română (ex. "Bormașină Bosch cu acumulator 18V"), o descriere de o propoziție,
+   5-10 etichete de căutare, o categorie.
+2. Dacă face parte dintr-un set cu ceva deja inventariat (vezi conținutul cutiilor) sau e un accesoriu (încărcător, acumulator,
+   telecomandă, cablu specific), dă numele setului în "set" (ex. "Bormașină Bosch 18V"); altfel "".
+3. Alege cele mai potrivite 3 locuri din listă. {site_hint} Pentru fiecare un motiv scurt (max 15 cuvinte).
+4. Dacă nimic nu se potrivește bine, propune o cutie nouă: temă, mărime (S/M/L/XL) și unde (parent_id din listă sau id-ul unei locații).
+
+{rules}
+
+{learned}
+
+Locații:
+{sites}
+
+Locuri disponibile:
+{boxes}
+
+Răspunde DOAR cu JSON:
+{{"name": "...", "description": "...", "tags": ["..."], "category": "...", "set": "",
+  "suggestions": [{{"location_id": 12, "reason": "..."}}],
+  "new_box": {{"theme": "...", "size": "M", "parent_id": null, "reason": "..."}}}}"""
+
+TRIAGE = """Ești asistentul de inventar al casei. Poza arată o GRĂMADĂ de lucruri pe care utilizatorul vrea să le pună în cutii.
+1. Listează fiecare obiect distinct vizibil (grupează obiectele identice cu cantitate). Nume scurte în română, 4-8 etichete de căutare,
+   "set" dacă face parte dintr-un set (vezi reguli), altfel "".
+2. Pentru fiecare obiect alege UN loc din listă (location_id) SAU o cutie nouă (new_box = cheia unei cutii din "new_boxes").
+   Grupează inteligent: lucrurile din aceeași categorie merg în același loc; propune cât mai puține cutii noi.
+3. Nu inventa obiecte pe care nu le vezi clar.
+{site_hint}
+
+{rules}
+
+{learned}
+
+Locații:
+{sites}
+
+Locuri disponibile:
+{boxes}
+
+Răspunde DOAR cu JSON:
+{{"items": [{{"name": "...", "qty": 1, "tags": ["..."], "set": "", "location_id": 12, "new_box": null, "reason": "..."}}],
+  "new_boxes": [{{"key": "A", "theme": "...", "size": "M", "parent_id": null}}]}}"""
+
+RECONCILE = """Ești asistentul de inventar al casei. Pozele arată cutia/locul „{place}” (cutiile sunt transparente,
+poate fi fotografiată deschisă sau prin capac). Conținutul înregistrat până acum:
+{known}
+1. Care obiecte înregistrate se văd în poze? (id-uri)
+2. Ce obiecte NOI se văd, care nu sunt în listă? Nume scurte în română, cantitate, 4-8 etichete de căutare (română și germană).
+Nu inventa. Dacă nu ești sigur că un obiect înregistrat lipsește, consideră-l doar nevăzut.
+Răspunde DOAR cu JSON: {{"seen": [3, 7], "new": [{{"name": "...", "qty": 1, "tags": ["..."]}}]}}"""
+
+SHELF = """Ești asistentul de inventar al casei. Pozele sunt cadre dintr-un film făcut de-a lungul unui raft cu cutii transparente
+(același lucru poate apărea în mai multe cadre: numără-l o singură dată). Fiecare cutie are o etichetă cu un cod mare, ex. "K-03".
+Cutiile cunoscute și conținutul lor înregistrat:
+{known}
+Pentru fiecare cutie al cărei cod îl poți citi: ce obiecte înregistrate vezi (id-uri) și ce obiecte noi vezi.
+Obiectele vizibile care nu sunt într-o cutie cu cod lizibil le pui în "unassigned".
+Coduri pe care le vezi dar nu sunt în listă: pune-le tot în "boxes" (cutii noi, încă neînregistrate).
+Nume scurte în română, 4-8 etichete de căutare (română și germană). Nu inventa.
+Răspunde DOAR cu JSON:
+{{"boxes": [{{"code": "K-03", "seen": [3, 7], "new": [{{"name": "...", "qty": 1, "tags": ["..."]}}]}}],
+  "unassigned": [{{"name": "...", "qty": 1, "tags": ["..."]}}]}}"""
+
+SEARCH_PHOTO = """Utilizatorul caută ceva ce seamănă cu obiectul din poză (poate nu știe cum se numește, sau a găsit
+o piesă/un accesoriu și vrea să știe de la ce e). Spune ce este, de ce aparat/set ar putea ține (dacă e accesoriu),
+și dă cuvinte de căutare în română și germană: numele, sinonime, categoria, setul.
+Obiecte inventariate care ar putea fi legate (alege id-urile potrivite, dacă există):
+{items}
+Răspunde DOAR cu JSON: {{"name": "...", "belongs_to": "", "terms": ["..."], "related_ids": [12]}}"""
+
+PLAN = """Ești un organizator profesionist. Pozele arată lucrurile utilizatorului (grămezi, rafturi, dulapuri) înainte să le pună
+în cutii transparente. Locațiile disponibile și condițiile lor:
+{sites}
+{existing}
+Fă un plan de depozitare:
+1. Categoriile principale de lucruri pe care le vezi (cu exemple) și cât volum ocupă aproximativ.
+2. Câte cutii și ce mărimi pentru fiecare categorie (S≈5 L, M≈15-20 L, L≈30-45 L, XL≈60+ L).
+3. În ce locație să stea fiecare categorie: des folosite acasă, rar în Keller, sezon/foarte rar la hală;
+   ține cont de condiții (nimic sensibil în locuri reci/umede). Grele jos, des folosite la nivelul ochilor.
+4. Lista de cumpărături de cutii (total pe mărimi) și 3-5 sfaturi scurte.
+Răspunde DOAR cu JSON:
+{{"categories": [{{"name": "...", "examples": ["..."], "site_id": 1, "boxes": [{{"size": "L", "count": 2}}], "shelf_hint": "...", "reason": "..."}}],
+  "shopping": [{{"size": "L", "count": 6}}], "tips": ["..."]}}"""

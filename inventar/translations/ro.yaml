@@ -1,0 +1,19 @@
+configuration:
+  ai_backend:
+    name: AI
+    description: "ha = entitatea AI Task din Home Assistant (recomandat). gemini = API-ul Gemini cu cheia ta."
+  ai_task_entity:
+    name: Entitate AI Task
+    description: "Entitatea AI Task din Home Assistant care se uită la poze, de exemplu ai_task.google_ai_task."
+  gemini_api_key:
+    name: Cheie API Gemini
+    description: "Doar pentru AI = gemini."
+  gemini_model:
+    name: Model Gemini
+    description: "Doar pentru AI = gemini. Implicit gemini-2.5-flash."
+  jarvis_todo:
+    name: Lista lui Jarvis
+    description: "Lista în care caută scriptul „Unde găsesc ceva”. Fiecare obiect din inventar e copiat acolo, ca Jarvis să știe unde e. Gol = oprit."
+  acces_telefon:
+    name: Acces de pe telefon
+    description: "Telefonul primește o adresă HTTPS privată prin Tailscale, ca aplicația să se instaleze pe telefon și să meargă fără semnal. Pașii apar în aplicație."

@@ -1,0 +1,34 @@
+name: Inventar
+version: "1.0.0"
+slug: inventar
+description: "Ce e în fiecare cutie: casă, Keller, hală. Poze, AI și Jarvis."
+arch:
+  - aarch64
+  - amd64
+init: false
+homeassistant: "2026.12.0"
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_icon: mdi:package-variant-closed
+panel_title: Inventar
+panel_admin: false
+homeassistant_api: true
+map:
+  - type: media
+    read_only: false
+backup: hot
+options:
+  ai_backend: ha
+  ai_task_entity: ai_task.google_ai_task
+  jarvis_todo: todo.unde_sunt_lucrurile
+  acces_telefon: true
+schema:
+  ai_backend: list(ha|gemini)
+  ai_task_entity: str?
+  gemini_api_key: password?
+  gemini_model: str?
+  jarvis_todo: str?
+  acces_telefon: bool

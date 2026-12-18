@@ -1,0 +1,19 @@
+configuration:
+  ai_backend:
+    name: AI
+    description: "ha = the AI Task entity of Home Assistant (recommended). gemini = the Gemini API with your own key."
+  ai_task_entity:
+    name: AI Task entity
+    description: "The Home Assistant AI Task entity that looks at the photos, for example ai_task.google_ai_task."
+  gemini_api_key:
+    name: Gemini API key
+    description: "Only for AI = gemini."
+  gemini_model:
+    name: Gemini model
+    description: "Only for AI = gemini. Default gemini-2.5-flash."
+  jarvis_todo:
+    name: Jarvis list
+    description: "The to-do list that the script \"Unde găsesc ceva\" searches. Every item of the inventory is copied there, so Jarvis can answer where it is. Leave empty to turn this off."
+  acces_telefon:
+    name: Phone access
+    description: "Gives the phone its own private HTTPS address through Tailscale, so the app can be installed on the phone and works without signal. The app shows the steps."

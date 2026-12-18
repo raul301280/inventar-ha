@@ -1,0 +1,250 @@
+"""SQLite storage for locations (sites, rooms, shelves, cupboards, boxes) and items."""
+import sqlite3
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS locations (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    parent_id   INTEGER REFERENCES locations(id) ON DELETE SET NULL,
+    kind        TEXT NOT NULL DEFAULT 'box',   -- site | room | shelf | cupboard | box
+    name        TEXT NOT NULL,
+    code        TEXT UNIQUE,                   -- e.g. K-03, printed on the QR label
+    theme       TEXT DEFAULT '',               -- what belongs here: "unelte electrice"
+    size        TEXT DEFAULT '',               -- S | M | L | XL for boxes
+    full        INTEGER NOT NULL DEFAULT 0,
+    seasonal    TEXT DEFAULT '',               -- e.g. "craciun", "vara"
+    photo       TEXT DEFAULT '',
+    nfc         TEXT DEFAULT '',
+    conditions  TEXT DEFAULT '',               -- e.g. "rece, neîncălzit" / "umed"
+    updated     REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS items (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id   TEXT UNIQUE,                   -- id created offline on the phone, for idempotent sync
+    location_id INTEGER REFERENCES locations(id) ON DELETE SET NULL,
+    name        TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    tags        TEXT DEFAULT '',
+    qty         INTEGER NOT NULL DEFAULT 1,
+    photo       TEXT DEFAULT '',
+    thumb       TEXT DEFAULT '',
+    out_note    TEXT DEFAULT '',               -- non-empty = taken out ("la Paul")
+    set_name    TEXT DEFAULT '',               -- things that belong together ("Bormașină Bosch 18V")
+    created     REAL NOT NULL,
+    updated     REAL NOT NULL,
+    last_moved  REAL NOT NULL,
+    deleted     REAL                           -- soft delete (kept for undo / history)
+);
+CREATE TABLE IF NOT EXISTS history (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id  INTEGER,
+    action   TEXT,
+    detail   TEXT,
+    by       TEXT DEFAULT '',
+    at       REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS corrections (      -- AI suggested one place, the user chose another
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_name    TEXT,
+    tags         TEXT,
+    suggested_id INTEGER,
+    chosen_id    INTEGER,
+    at           REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS items_loc ON items(location_id);
+"""
+
+
+class DB:
+    def __init__(self, path: Path):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self.conn() as c:
+            c.executescript(SCHEMA)
+            for table, col, ddl in (
+                ("locations", "conditions", "TEXT DEFAULT ''"),
+                ("items", "set_name", "TEXT DEFAULT ''"),
+                ("history", "by", "TEXT DEFAULT ''"),
+                ("items", "deleted", "REAL"),
+            ):
+                cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+                if col not in cols:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
+            if not c.execute("SELECT 1 FROM locations LIMIT 1").fetchone():
+                now = time.time()
+                for name, code in (("Casă", "C"), ("Keller", "K"), ("Hală", "H")):
+                    c.execute(
+                        "INSERT INTO locations(kind,name,code,updated) VALUES('site',?,?,?)",
+                        (name, code, now),
+                    )
+
+    @contextmanager
+    def conn(self):
+        c = sqlite3.connect(self.path)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
+        try:
+            yield c
+            c.commit()
+        finally:
+            c.close()
+
+    # ---------- reads ----------
+    def locations(self):
+        with self.conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM locations ORDER BY kind, code, name")]
+
+    def items(self):
+        with self.conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM items WHERE deleted IS NULL ORDER BY updated DESC")]
+
+    def location(self, lid):
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM locations WHERE id=?", (lid,)).fetchone()
+            return dict(r) if r else None
+
+    def location_by_code(self, code):
+        with self.conn() as c:
+            r = c.execute(
+                "SELECT * FROM locations WHERE upper(code)=upper(?) OR nfc=?", (code, code)
+            ).fetchone()
+            return dict(r) if r else None
+
+    def item(self, iid):
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM items WHERE id=?", (iid,)).fetchone()
+            return dict(r) if r else None
+
+    def path_of(self, lid, locs=None):
+        """Human path like 'Keller › Raft 2 › K-03 Unelte electrice'."""
+        locs = locs or {l["id"]: l for l in self.locations()}
+        parts, seen = [], set()
+        while lid and lid in locs and lid not in seen:
+            seen.add(lid)
+            l = locs[lid]
+            label = l["name"] if l["kind"] != "box" else f"{l['code'] or ''} {l['name']}".strip()
+            parts.append(label)
+            lid = l["parent_id"]
+        return " › ".join(reversed(parts))
+
+    def site_of(self, lid, locs=None):
+        locs = locs or {l["id"]: l for l in self.locations()}
+        seen = set()
+        while lid and lid in locs and lid not in seen:
+            seen.add(lid)
+            if locs[lid]["kind"] == "site":
+                return locs[lid]
+            lid = locs[lid]["parent_id"]
+        return None
+
+    # ---------- writes ----------
+    def save_location(self, data: dict):
+        fields = ["parent_id", "kind", "name", "code", "theme", "size", "full", "seasonal", "photo", "nfc", "conditions"]
+        vals = {k: data[k] for k in fields if k in data}
+        vals["updated"] = time.time()
+        if vals.get("code") == "":
+            vals["code"] = None
+        with self.conn() as c:
+            if data.get("id"):
+                sets = ",".join(f"{k}=?" for k in vals)
+                c.execute(f"UPDATE locations SET {sets} WHERE id=?", (*vals.values(), data["id"]))
+                return data["id"]
+            if vals.get("kind", "box") == "box" and not vals.get("code"):
+                vals["code"] = self._next_code(c, vals.get("parent_id"))
+            cols = ",".join(vals)
+            q = ",".join("?" for _ in vals)
+            return c.execute(f"INSERT INTO locations({cols}) VALUES({q})", tuple(vals.values())).lastrowid
+
+    def _next_code(self, c, parent_id):
+        locs = {r["id"]: dict(r) for r in c.execute("SELECT * FROM locations")}
+        site = self.site_of(parent_id, locs)
+        prefix = (site or {}).get("code") or "X"
+        n = 0
+        for l in locs.values():
+            code = l.get("code") or ""
+            if code.startswith(prefix + "-") and code[len(prefix) + 1 :].isdigit():
+                n = max(n, int(code[len(prefix) + 1 :]))
+        return f"{prefix}-{n + 1:02d}"
+
+    def delete_location(self, lid):
+        with self.conn() as c:
+            c.execute("UPDATE locations SET parent_id=NULL WHERE parent_id=?", (lid,))
+            c.execute("UPDATE items SET location_id=NULL WHERE location_id=?", (lid,))
+            c.execute("DELETE FROM locations WHERE id=?", (lid,))
+
+    def save_item(self, data: dict, by: str = ""):
+        fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name"]
+        vals = {k: data[k] for k in fields if k in data}
+        now = time.time()
+        vals["updated"] = now
+        with self.conn() as c:
+            iid = data.get("id")
+            if not iid and data.get("client_id"):
+                r = c.execute("SELECT id FROM items WHERE client_id=?", (data["client_id"],)).fetchone()
+                iid = r["id"] if r else None
+            if iid:
+                old = c.execute("SELECT * FROM items WHERE id=?", (iid,)).fetchone()
+                if old and "location_id" in vals and vals["location_id"] != old["location_id"]:
+                    vals["last_moved"] = now
+                    c.execute(
+                        "INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)",
+                        (iid, "move", f"{old['location_id']}->{vals['location_id']}", by, now),
+                    )
+                if old and "out_note" in vals and vals["out_note"] != old["out_note"]:
+                    vals["last_moved"] = now
+                    c.execute(
+                        "INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)",
+                        (iid, "out" if vals["out_note"] else "back", vals["out_note"], by, now),
+                    )
+                sets = ",".join(f"{k}=?" for k in vals)
+                c.execute(f"UPDATE items SET {sets} WHERE id=?", (*vals.values(), iid))
+                return iid
+            vals.setdefault("created", now)
+            vals.setdefault("last_moved", now)
+            cols = ",".join(vals)
+            q = ",".join("?" for _ in vals)
+            iid = c.execute(f"INSERT INTO items({cols}) VALUES({q})", tuple(vals.values())).lastrowid
+            c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "add", "", by, now))
+            return iid
+
+    def delete_item(self, iid, by=""):
+        now = time.time()
+        with self.conn() as c:
+            c.execute("UPDATE items SET deleted=?, updated=? WHERE id=?", (now, now, iid))
+            c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "delete", "", by, now))
+
+    def restore_item(self, iid):
+        with self.conn() as c:
+            c.execute("UPDATE items SET deleted=NULL, updated=? WHERE id=?", (time.time(), iid))
+
+    # ---------- learning ----------
+    def add_correction(self, item_name, tags, suggested_id, chosen_id):
+        with self.conn() as c:
+            c.execute(
+                "INSERT INTO corrections(item_name,tags,suggested_id,chosen_id,at) VALUES(?,?,?,?,?)",
+                (item_name, tags, suggested_id, chosen_id, time.time()),
+            )
+
+    def corrections(self, limit=40):
+        with self.conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM corrections ORDER BY at DESC LIMIT ?", (limit,))]
+
+    def history(self, item_id=None, limit=200):
+        with self.conn() as c:
+            if item_id:
+                q = c.execute("SELECT * FROM history WHERE item_id=? ORDER BY at DESC LIMIT ?", (item_id, limit))
+            else:
+                q = c.execute("SELECT * FROM history ORDER BY at DESC LIMIT ?", (limit,))
+            return [dict(r) for r in q]
+
+    def conditions_of(self, lid, locs):
+        """Storage conditions of a place, inherited from its parents ("rece, neîncălzit")."""
+        out, seen = [], set()
+        while lid and lid in locs and lid not in seen:
+            seen.add(lid)
+            if locs[lid].get("conditions"):
+                out.append(locs[lid]["conditions"])
+            lid = locs[lid]["parent_id"]
+        return ", ".join(out)
