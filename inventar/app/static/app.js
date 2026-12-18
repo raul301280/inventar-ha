@@ -77,7 +77,7 @@ function useSnapshot(s) {
   Object.assign(S, { locations: s.locations, items: s.items, ai: s.ai, seasons: s.seasons, reminders: s.reminders || [],
     kinds: s.kinds || {}, conditions: s.conditions || S.conditions, people: s.people || [] });
 }
-function setOnline(v) { if (S.online !== v) { S.online = v; render(); } }
+function setOnline(v) { if (S.online !== v) { S.online = v; bgRender(); } }
 
 // Queue ops are applied to the local copy immediately and replayed on the server later.
 async function enqueue(op) { await idb.qAdd(op); applyLocal(op); S.queue = (await idb.qAll()).length; render(); flush(); }
@@ -102,9 +102,10 @@ function applyLocal(op) {
   }
 }
 
-let flushing = false;
+let flushing = false, flushMore = false;
 async function flush() {
-  if (flushing) return; flushing = true;
+  if (flushing) { flushMore = true; return; }   // added while sending: send it right after
+  flushing = true; flushMore = false;
   try {
     const idmap = (await idb.get('idmap')) || {};
     const fix = v => (typeof v === 'string' && v.startsWith('tmp-') && idmap[v]) ? idmap[v] : v;
@@ -147,9 +148,12 @@ async function flush() {
     const m = route.match(/^#(loc|item)\/(tmp-.+)$/);
     if (m && idmap[m[2]] && m[1] === 'loc') location.hash = '#loc/' + idmap[m[2]];
     else if (m && m[1] === 'item') { const it = S.items.find(i => 'tmp-' + i.client_id === m[2]); if (it) location.hash = '#item/' + it.id; }
-    render();
+    bgRender();
   } catch (e) { console.error('flush', e); if (!e.status) setOnline(false); else toast('Sincronizare: ' + e.message); }
-  finally { flushing = false; S.queue = (await idb.qAll()).length; }
+  finally {
+    flushing = false; S.queue = (await idb.qAll()).length;
+    if (flushMore && S.online && S.queue) { flushMore = false; setTimeout(flush, 0); }
+  }
 }
 window.addEventListener('online', () => { S.online = true; flush(); });
 window.addEventListener('offline', () => setOnline(false));
@@ -228,11 +232,21 @@ const aiScan = (blobs, locationId) => api('api/ai/scan', { method: 'POST', body:
 const aiPlan = blobs => api('api/ai/plan', { method: 'POST', body: form(blobs, { _multi: 1 }) });
 
 // ---------------- search ----------------
+// "becurile" finds "Becuri", "bormașina mea" finds "Bormașină": endings and filler words don't count
+const FILL = new Set(['mea', 'meu', 'mele', 'mei', 'lui', 'de', 'la', 'cu', 'din', 'in', 'un', 'o', 'niste', 'e', 'este', 'sunt', 'am', 'pus', 'the', 'der', 'die', 'das']);
+function stem(w) {
+  for (const e of ['urilor', 'urile', 'ilor', 'elor', 'ului', 'ele', 'ile', 'uri', 'ul', 'le', 'lui', 'ii', 'a', 'e', 'i']) {
+    if (w.length - e.length >= (e.length >= 4 ? 3 : 4) && w.endsWith(e)) return w.slice(0, -e.length);
+  }
+  return w;
+}
+const hit = (h, w) => h.includes(stem(w)) || (w.length >= 5 && h.includes(w.slice(0, 4)));
 function search(q, terms) {
-  const words = terms ? null : norm(q).split(/\s+/).filter(Boolean);
+  let words = terms ? null : norm(q).replace(/[?!.,]/g, ' ').split(/\s+/).filter(Boolean);
+  if (words && words.length > 1) words = words.filter(w => !FILL.has(w));
   const hay = it => norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme,
     it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), Object.values(it.extra || {}).join(' ')].join(' '));
-  const ok = h => terms ? terms.some(t => norm(t).split(/\s+/).every(w => h.includes(w))) : words.every(w => h.includes(w));
+  const ok = h => terms ? terms.some(t => norm(t).split(/\s+/).every(w => h.includes(w))) : words.every(w => hit(h, w));
   const inSite = id => !S.site || String(siteOf(id)?.id) === String(S.site);
   const items = S.items.filter(it => inSite(it.location_id) && ok(hay(it)));
   const locs = terms ? [] : S.locations.filter(l => l.kind !== 'site' && inSite(l.id) && ok(norm([l.code, l.name, l.theme, pathOf(l.id)].join(' '))));
@@ -244,6 +258,7 @@ const I = {
   back: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
   search: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#5B636B" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>',
   cam: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0F6E61" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  mic: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0F6E61" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   box: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10"/></svg>',
   shelf: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 3v18M20 3v18M4 8h16M4 14h16M4 20h16"/></svg>',
   phone: '<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/></svg>',
@@ -310,7 +325,7 @@ function remBlock() {
 async function loadNotify() {
   if (!S.online) return;
   try { S.notify = await api('api/notify'); } catch (e) { S.notify = { available: false, phones: [], targets: [], error: e.message }; }
-  if (!location.hash || location.hash === '#notify') render();
+  if (!location.hash || location.hash === '#notify') bgRender();
 }
 function tripEntries() {
   const its = S.items.filter(i => i.trip_to != null && i.trip_to !== '').map(i => ({ k: 'item', id: i.id, name: i.name, from: i.location_id, to: i.trip_to, thumb: thumbSrc(i) }));
@@ -383,7 +398,7 @@ function vHome() {
       ${standalone() || onTailnet() ? '' : `<a class="card" href="#phone" style="text-decoration:none"><div class="thumb">${I.phone}</div><div class="col grow" style="gap:2px"><b>Pe telefon, și fără semnal</b><span class="muted small">Instalezi aplicația pe telefon, ca să meargă și în Keller sau la hală.</span></div></a>`}`;
   }
   return `<div class="top"><h1>Unde e?</h1>${statusPill()}</div>
-    <div class="search">${I.search}<input id="q" type="search" placeholder="Caută: bormașină, Bohrmaschine…" value="${esc(S.q)}" aria-label="Caută" autocomplete="off"><button class="back" style="border:0;width:40px;height:40px" data-act="findphoto" aria-label="Caută după poză">${I.cam}</button></div>
+    <div class="search">${I.search}<input id="q" type="search" placeholder="Caută: bormașină, Bohrmaschine…" value="${esc(S.q)}" aria-label="Caută" autocomplete="off"><button class="back" style="border:0;width:40px;height:40px" data-act="voice" aria-label="Spune ce cauți sau ce adaugi">${I.mic}</button><button class="back" style="border:0;width:40px;height:40px" data-act="findphoto" aria-label="Caută după poză">${I.cam}</button></div>
     ${siteChips()}${body}`;
 }
 
@@ -537,7 +552,8 @@ function vLoc(id) {
     ${items.length ? `<h2>Obiecte</h2>${items.map(it => itemCard(it)).join('')}` : '<div class="muted">Niciun obiect încă.</div>'}
     <div class="grid2">
       <button class="btn pri" data-act="l-add" data-id="${esc(l.id)}">+ Adaugă cu poză</button>
-      <button class="btn pri" data-act="l-scanbox" data-id="${esc(l.id)}">Verifică cu o poză</button>
+      <button class="btn pri" data-act="l-voice" data-id="${esc(l.id)}">+ Adaugă vocal</button>
+      <button class="btn" data-act="l-scanbox" data-id="${esc(l.id)}">Verifică cu o poză</button>
       <button class="btn" data-act="l-film" data-id="${esc(l.id)}">Filmează</button>
       <button class="btn" data-act="l-full" data-id="${esc(l.id)}">${l.full ? 'Mai are loc' : 'Marchează plină'}</button>
       <button class="btn" data-act="l-move" data-id="${esc(l.id)}">Mută</button>
@@ -626,7 +642,7 @@ function vCar(c) {
     </div>
     <h2>În mașină</h2>
     ${items.map(it => itemCard(it)).join('') || '<div class="muted small">Nimic încă. Trusa, triunghiul, vesta, lanțurile: cu poză, și știi și când expiră trusa.</div>'}
-    <button class="btn" data-act="l-add" data-id="${esc(c.id)}">+ Adaugă în mașină, cu poză</button>`;
+    <div class="grid2"><button class="btn" data-act="l-add" data-id="${esc(c.id)}">+ Cu poză</button><button class="btn" data-act="l-voice" data-id="${esc(c.id)}">+ Vocal</button></div>`;
 }
 function vCarEdit(id) {
   const c = id === 'new' ? null : loc(id);
@@ -752,7 +768,16 @@ function vPhone() {
   return html;
 }
 
+// A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
+// they would put back the saved values over what was just typed or chosen. The next own action redraws it.
+let dirty = null;
+const FORM_VIEW = /^#(item\/|new$|car-edit\/|notify$)/;
+['input', 'change'].forEach(ev => document.addEventListener(ev, e => {
+  if (e.target.matches?.('input,select,textarea') && e.target.closest('#view') && FORM_VIEW.test(location.hash)) dirty = location.hash;
+}, true));
+function bgRender() { if (dirty !== location.hash) render(); }
 function render() {
+  dirty = null;
   const h = location.hash; let html;
   if (h === '#phone' && !phoneTimer) phoneTimer = setInterval(() => { if (location.hash === '#phone') loadPhone(); else { clearInterval(phoneTimer); phoneTimer = null; } }, 4000);
   if (h.startsWith('#loc/')) html = vLoc(decodeURIComponent(h.slice(5)));
@@ -960,6 +985,130 @@ async function findByPhoto() {
     S.q = ''; if (location.hash) location.hash = ''; render();
   } catch (e) { toast(e.message); }
 }
+// ---------------- voice: "adaugă maus în cutia H-03", "unde e bormașina?" ----------------
+// Understood on the phone, without AI, so it also works offline. Speech comes from the browser (Chrome),
+// or from the keyboard's microphone when the browser can't (Home Assistant app, no signal).
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const NUMW = { un: 1, unu: 1, una: 1, o: 1, doi: 2, doua: 2, trei: 3, patru: 4, cinci: 5, sase: 6, sapte: 7, opt: 8, noua: 9, zece: 10,
+  unsprezece: 11, doisprezece: 12, douasprezece: 12, treisprezece: 13, paisprezece: 14, cincisprezece: 15, saisprezece: 16,
+  saptesprezece: 17, optsprezece: 18, nouasprezece: 19, douazeci: 20 };
+const LETTER = { h: 'H', ha: 'H', has: 'H', hasi: 'H', k: 'K', ka: 'K', ca: 'K', c: 'C', ce: 'C', ci: 'C', che: 'C' };
+const SITE_WORDS = { acasa: 'C', casa: 'C', beci: 'K', pivnita: 'K', subsol: 'K', keller: 'K', hala: 'H', halle: 'H' };
+const PLACE_FILL = new Set(['cutia', 'cutie', 'raftul', 'raft', 'dulapul', 'dulap', 'sertarul', 'sertar', 'camera', 'in', 'din', 'de', 'la', 'pe', 'cu', 'si', 'al', 'a', 'ale', 'lui', 'mea', 'meu', 'acolo', 'aici', 'nr', 'numarul']);
+const vnorm = s => norm(s).replace(/[^a-z0-9]+/g, ' ').trim();
+const num = w => /^\d{1,3}$/.test(w) ? +w : NUMW[w];
+
+function resolvePlace(raw) {
+  const t = vnorm(raw); if (!t) return null;
+  const ws = t.split(' ');
+  const siteHits = sites().filter(s => ws.includes(vnorm(s.name)) || ws.some(w => SITE_WORDS[w] && SITE_WORDS[w] === s.code));
+  const site = siteHits.length === 1 ? siteHits[0] : null;
+  const byCode = code => S.locations.find(x => (x.code || '').toUpperCase() === code);
+  // a code: "h 3", "h3", "ha trei", "k-03"
+  const letters = [...new Set([...Object.keys(LETTER), ...sites().map(s => (s.code || '').toLowerCase()).filter(Boolean)])].join('|');
+  const m = t.match(new RegExp(`(?:^|\\s)(${letters})\\s?(\\d{1,3}|${Object.keys(NUMW).join('|')})(?=\\s|$)`));
+  if (m && num(m[2])) { const l = byCode(`${LETTER[m[1]] || m[1].toUpperCase()}-${String(num(m[2])).padStart(2, '0')}`); if (l) return { loc: l }; }
+  // "cutia 3 de la hală": a number and the place
+  const m2 = t.match(new RegExp(`(?:^|\\s)(?:cutia|cutie|nr|numarul)\\s(\\d{1,3}|${Object.keys(NUMW).join('|')})(?=\\s|$)`));
+  const st = site || loc(S.site);
+  if (m2 && st?.code) { const l = byCode(`${st.code}-${String(num(m2[1])).padStart(2, '0')}`); if (l) return { loc: l }; }
+  // words of names and themes: "cutia cu electronice de la hală"
+  const words = ws.filter(w => w.length >= 3 && !PLACE_FILL.has(w) && !SITE_WORDS[w] && !siteHits.some(s => vnorm(s.name) === w));
+  if (words.length) {
+    const pool = S.locations.filter(l => l.kind !== 'site' && (!site || String(siteOf(l.id)?.id) === String(site.id)));
+    const scored = pool.map(l => [words.filter(w => hit(vnorm([l.code, l.name, l.theme].join(' ')), w)).length, l]).filter(x => x[0]).sort((a, b) => b[0] - a[0]);
+    if (scored.length === 1 || (scored.length && scored[0][0] > scored[1][0])) return { loc: scored[0][1] };
+    if (scored.length) return { candidates: scored.map(x => x[1]), site };
+    return { site };   // a place was named but not found: choose, starting in that location
+  }
+  return site ? { loc: site } : null;
+}
+function parseThings(raw) {
+  return raw.split(/\s*[,;]\s*|\s+(?:și|si|plus|und)\s+/i).map(p => p.trim().replace(/[.?!]+$/, '')).filter(Boolean).map(p => {
+    const ws = p.split(/\s+/); let qty = 1;
+    const n = num(vnorm(ws[0]));
+    if (n && ws.length > 1) { qty = n; ws.shift(); if (vnorm(ws[0]) === 'de' && ws.length > 1) ws.shift(); }
+    else if (['niste', 'cateva', 'multe'].includes(vnorm(ws[0])) && ws.length > 1) ws.shift();
+    return { name: cap(ws.join(' ')), qty };
+  }).filter(x => x.name);
+}
+const ADD_RE = /^(?:te rog\s+)?(?:adaug[aă]?|adauga|pune|pun|bag[aă]?|am pus|introdu|add)\s+/i;
+const FIND_RE = /^(?:unde (?:e|este|sunt|am pus|se afla|se află|gasesc|găsesc)|caut[aă]?|gase[sș]te|găse[sș]te|wo (?:ist|sind))\s+/i;
+async function doVoice(text, here) {
+  const t = text.trim(); if (!t) return;
+  if (here) { const th = parseThings(t.replace(ADD_RE, '')); return th.length ? saveThings(th, here) : toast('N-am înțeles ce pui'); }
+  const nt = norm(t);
+  const f = nt.match(FIND_RE);
+  if (f || !ADD_RE.test(nt)) { S.q = t.slice(f ? f[0].length : 0).replace(/[?!.]+$/, ''); S.photoHits = null; if (location.hash) location.hash = ''; render(); return; }
+  const rest = t.slice(nt.match(ADD_RE)[0].length);
+  // the first "în / la / pe / din" after which a known place follows splits what from where
+  for (const m of norm(rest).matchAll(/\s(?:in|la|pe|din)\s/g)) {
+    const r = resolvePlace(rest.slice(m.index + m[0].length)); const th = parseThings(rest.slice(0, m.index));
+    if (r && th.length) return r.loc ? saveThings(th, r.loc.id) : pickFor(th, r.site);
+  }
+  const th = parseThings(rest); if (!th.length) return toast('N-am înțeles ce adaugi');
+  pickFor(th, null);
+}
+const thingsText = th => th.map(x => (x.qty > 1 ? x.qty + '× ' : '') + x.name).join(', ');
+function pickFor(th, site) {
+  if (site) { S.site = site.id; localStorage.setItem('site', JSON.stringify(S.site)); }
+  openPicker({ back: '#', title: `Unde pui ${thingsText(th)}?`, allowSite: true, onOk: lid => saveThings(th, lid) });
+}
+async function saveThings(th, lid) {
+  const ids = [];
+  for (const x of th) { const cid = uid(); ids.push(cid); await enqueue({ t: 'item', data: { client_id: cid, name: x.name, qty: x.qty, tags: '', location_id: lid } }); }
+  touchRecent(lid);
+  const l = loc(lid), st = siteOf(lid);
+  toastAction(`Am pus ${thingsText(th)} în ${l?.code ? l.code + ' ' : ''}${placeTitle(l)}${st && String(st.id) !== String(lid) ? ' (' + st.name + ')' : ''}`, 'Anulează', async () => {
+    for (const cid of ids) await enqueue({ t: 'del', id: S.items.find(i => i.client_id === cid)?.id ?? 'tmp-' + cid });
+    toast('Anulat');
+  });
+  location.hash = '#loc/' + lid;
+}
+function toastAction(msg, label, fn, ms = 9000) {
+  document.querySelectorAll('.toast.act').forEach(x => x.remove());
+  const t = document.createElement('div'); t.className = 'toast act'; t.innerHTML = `<span>${esc(msg)}</span><button type="button">${esc(label)}</button>`;
+  t.querySelector('button').onclick = () => { t.remove(); fn(); };
+  document.body.append(t); setTimeout(() => t.remove(), ms);
+}
+function voice(here) {
+  const ov = document.createElement('div'); ov.className = 'voice';
+  const hint = here ? `Spune ce pui în ${placeTitle(loc(here))}: „maus, tastatură și două cabluri HDMI”.` : 'Spune: „adaugă maus în cutia H-03” sau „unde e bormașina?”';
+  ov.innerHTML = `<div class="v-box"><button class="v-mic" data-v="mic" aria-label="Vorbește">${I.mic}</button>
+    <div class="v-said" aria-live="polite"></div><div class="muted small" style="text-align:center">${esc(hint)}</div>
+    <input id="v-text" placeholder="sau scrie, sau apasă microfonul de pe tastatură" autocomplete="off" enterkeyhint="go">
+    <div class="grid2"><button class="btn" data-v="close">Închide</button><button class="btn pri" data-v="go">Gata</button></div></div>`;
+  document.body.append(ov);
+  const input = ov.querySelector('#v-text'), said = ov.querySelector('.v-said'), mic = ov.querySelector('.v-mic');
+  let rec = null;
+  const close = () => { try { rec?.abort(); } catch { } ov.remove(); };
+  const go = () => { const txt = input.value; if (!txt.trim()) return; close(); doVoice(txt, here); };
+  const listen = () => {
+    if (!SR) { said.textContent = 'Aici folosești microfonul de pe tastatură.'; input.focus(); return; }
+    try { rec?.abort(); } catch { }
+    rec = new SR(); rec.lang = 'ro-RO'; rec.interimResults = true; rec.continuous = false;
+    mic.classList.add('rec'); said.textContent = 'Ascult…';
+    rec.onresult = e => {
+      let txt = '', fin = false;
+      for (const r of e.results) { txt += r[0].transcript; fin = fin || r.isFinal; }
+      input.value = txt; said.textContent = txt;
+      if (fin) setTimeout(() => { if (ov.isConnected) go(); }, 700);
+    };
+    rec.onerror = e => {
+      if (e.error === 'aborted') return;
+      said.textContent = e.error === 'network' ? 'Fără semnal microfonul aplicației nu merge: folosește microfonul de pe tastatură.'
+        : e.error === 'no-speech' ? 'N-am auzit nimic. Apasă microfonul și mai spune o dată.'
+        : 'Microfonul aplicației nu merge aici: folosește microfonul de pe tastatură.';
+      input.focus();
+    };
+    rec.onend = () => mic.classList.remove('rec');
+    try { rec.start(); } catch { mic.classList.remove('rec'); input.focus(); }
+  };
+  ov.addEventListener('click', e => { const v = e.target.closest('[data-v]')?.dataset.v; if (v === 'close' || e.target === ov) close(); if (v === 'go') go(); if (v === 'mic') listen(); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  listen();
+}
+
 async function readNfc() {
   const r = new NDEFReader(); await r.scan();
   return new Promise(res => { r.onreading = e => res(e.serialNumber); });
@@ -1015,6 +1164,8 @@ document.addEventListener('click', async e => {
     case 'site': S.site = id ? +id || id : null; localStorage.setItem('site', JSON.stringify(S.site)); render(); break;
     case 'clearphoto': S.photoHits = null; render(); break;
     case 'findphoto': findByPhoto(); break;
+    case 'voice': voice(); break;
+    case 'l-voice': voice(id); break;
     case 'plan': startPlan(); break;
     case 'plan-create': createFromPlan(); break;
     case 'p-target': S.pending.target = id; render(); break;
