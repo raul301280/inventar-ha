@@ -1,0 +1,8 @@
+Third-party code in this folder (bundled with esbuild, unmodified):
+
+qrcode.js  - qrcode-generator 2.0.4, Copyright (c) 2009 Kazuhiko Arase, MIT license.
+             https://github.com/kazuhikoarase/qrcode-generator
+niimbot.js - @mmote/niimbluelib 0.50.0, Copyright (c) MultiMote, MIT license.
+             https://github.com/MultiMote/niimbluelib
+             Contains: async-mutex (MIT), eventemitter3 (MIT), crc-32 (Apache-2.0, SheetJS).
+             The project is not affiliated with or endorsed by NIIMBOT.

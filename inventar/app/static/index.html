@@ -8,6 +8,8 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<script>/* the chosen look before anything is drawn, so a dark phone does not flash white */
+(function(){var h=document.documentElement,t=localStorage.getItem('theme')||'auto';h.dataset.theme=t;if((localStorage.getItem('look')||'3d')==='3d')h.classList.add('look-3d');})();</script>
 </head>
 <body>
 <main id="view"><div class="spin"></div></main>
@@ -18,5 +20,6 @@
   <button class="btn pri" data-go="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Adaugă</button>
 </div></nav>
 <script src="app.js"></script>
+<script src="print.js"></script>
 </body>
 </html>

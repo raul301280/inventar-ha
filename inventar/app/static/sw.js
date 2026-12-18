@@ -1,6 +1,6 @@
 // Offline: app shell is cached; photos/thumbnails are cached as they are seen; API is network-first.
-const V = 'inv-v3';
-const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'manifest.json', 'icon.svg'];
+const V = 'inv-v4';
+const SHELL = ['./', 'index.html', 'app.js', 'print.js', 'style.css', 'manifest.json', 'icon.svg', 'vendor/qrcode.js', 'vendor/niimbot.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

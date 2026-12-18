@@ -77,8 +77,9 @@ class AI:
                 "task_name": "inventar",
                 "entity_id": self.entity,
                 "instructions": prompt,
-                "attachments": attachments,
             }
+            if attachments:  # a question about words only (an item added by voice) has no photo
+                body["attachments"] = attachments
             async with httpx.AsyncClient(timeout=90) as c:
                 r = await c.post(
                     f"{HA_URL}/api/services/ai_task/generate_data?return_response",
@@ -209,6 +210,7 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
    telecomandă, cablu specific), dă numele setului în "set" (ex. "Bormașină Bosch 18V"); altfel "".
 3. Alege cele mai potrivite 3 locuri din listă. {site_hint} Pentru fiecare un motiv scurt (max 15 cuvinte).
 4. Dacă nimic nu se potrivește bine, propune o cutie nouă: temă, mărime (S/M/L/XL) și unde (parent_id din listă sau id-ul unei locații).
+5. Dacă pe ambalaj se vede un cod de bare cu cifrele sub el, scrie cifrele în "ean" (doar cifrele); altfel "".
 
 {kinds}
 
@@ -224,7 +226,7 @@ Locuri disponibile:
 
 Răspunde DOAR cu JSON:
 {{"name": "...", "description": "...", "tags": ["..."], "category": "...", "set": "",
-  "kind": "", "extra": {{}}, "size": "", "expires": "",
+  "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "",
   "suggestions": [{{"location_id": 12, "reason": "..."}}],
   "new_box": {{"theme": "...", "size": "M", "parent_id": null, "reason": "..."}}}}"""
 
@@ -302,3 +304,13 @@ Răspunde DOAR cu JSON valid:
  "warranty_years": număr de ani de garanție doar dacă scrie pe bon, altfel null,
  "lines": [{{"name": "produs", "price": 0.0}}]}}
 Ce nu se vede clar pune null. Nu inventa."""
+
+ENRICH = """Ești asistentul de inventar al casei. Utilizatorul a adăugat în inventar obiectul „{name}”{more}.
+{photo}Completează ce trebuie ca să fie găsit ușor la căutare (și când îl caută în germană sau engleză) și ca să se știe ce fel de obiect e.
+
+{kinds}
+
+Răspunde DOAR cu JSON:
+{{"tags": ["6-12 cuvinte de căutare: sinonime în română, germană și engleză, categoria, la ce folosește"],
+  "description": "o propoziție scurtă despre obiect, sau \"\" dacă nu știi nimic sigur",
+  "kind": "", "extra": {{}}, "size": "", "expires": ""}}"""
