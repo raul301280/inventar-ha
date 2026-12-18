@@ -17,3 +17,9 @@ configuration:
   acces_telefon:
     name: Acces de pe telefon
     description: "Telefonul primește o adresă HTTPS privată prin Tailscale, ca aplicația să se instaleze pe telefon și să meargă fără semnal. Pașii apar în aplicație."
+  liste_cumparaturi:
+    name: Liste de cumpărături
+    description: "Listele în care se caută ce ai deja, separate prin virgulă. Gol = toate listele cu shopping, cumpărături sau Einkauf în nume."
+  calendare:
+    name: Calendare
+    description: "Calendarele care aduc în față cutiile de sezon (Paște, zile de naștere, concedii), separate prin virgulă. Gol = toate, fără calendarele unui cont personal (cu nume de e-mail)."

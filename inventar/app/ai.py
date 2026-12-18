@@ -252,3 +252,12 @@ Fă un plan de depozitare:
 Răspunde DOAR cu JSON:
 {{"categories": [{{"name": "...", "examples": ["..."], "site_id": 1, "boxes": [{{"size": "L", "count": 2}}], "shelf_hint": "...", "reason": "..."}}],
   "shopping": [{{"size": "L", "count": 6}}], "tips": ["..."]}}"""
+
+
+RECEIPT = """Ai poza unui bon de casă sau a unei facturi (poate fi în germană sau română).
+Obiectul din inventar pentru care e bonul: "{item}".
+Răspunde DOAR cu JSON valid:
+{{"shop": "numele magazinului", "date": "YYYY-MM-DD", "price": prețul acestui obiect ca număr (totalul, dacă e singurul produs), "currency": "EUR",
+ "warranty_years": număr de ani de garanție doar dacă scrie pe bon, altfel null,
+ "lines": [{{"name": "produs", "price": 0.0}}]}}
+Ce nu se vede clar pune null. Nu inventa."""

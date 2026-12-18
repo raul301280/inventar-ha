@@ -25,6 +25,8 @@ options:
   ai_task_entity: ai_task.google_ai_task
   jarvis_todo: todo.unde_sunt_lucrurile
   acces_telefon: true
+  liste_cumparaturi: ""
+  calendare: ""
 schema:
   ai_backend: list(ha|gemini)
   ai_task_entity: str?
@@ -32,3 +34,5 @@ schema:
   gemini_model: str?
   jarvis_todo: str?
   acces_telefon: bool
+  liste_cumparaturi: str?
+  calendare: str?

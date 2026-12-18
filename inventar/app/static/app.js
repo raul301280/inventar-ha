@@ -30,6 +30,7 @@ const S = {
   site: JSON.parse(localStorage.getItem('site') || 'null'),
   q: '', photoHits: null, pending: null, scan: null, picker: null, triage: null, plan: null,
   recent: JSON.parse(localStorage.getItem('recent') || '[]'),
+  seasons: null, already: null, dismissed: JSON.parse(localStorage.getItem('dismissed') || '[]'),
 };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -60,13 +61,13 @@ async function api(path, opts = {}) {
 async function loadSnapshot() {
   try {
     const s = await api('api/snapshot');
-    S.locations = s.locations; S.items = s.items; S.ai = s.ai; setOnline(true);
+    S.locations = s.locations; S.items = s.items; S.ai = s.ai; S.seasons = s.seasons; setOnline(true);
     await idb.set('snapshot', s);
     await reapplyQueue();
   } catch (e) {
     if (!e.status) setOnline(false);
     const s = await idb.get('snapshot');
-    if (s) { S.locations = s.locations; S.items = s.items; S.ai = s.ai; await reapplyQueue(); }
+    if (s) { S.locations = s.locations; S.items = s.items; S.ai = s.ai; S.seasons = s.seasons; await reapplyQueue(); }
   }
 }
 function setOnline(v) { if (S.online !== v) { S.online = v; render(); } }
@@ -87,6 +88,8 @@ function applyLocal(op) {
   } else if (op.t === 'loc') {
     const ex = loc(d.id || d.tmp_id);
     if (ex) Object.assign(ex, d); else S.locations.push({ ...d, id: d.tmp_id, full: d.full || 0 });
+  } else if (op.t === 'rcpt') {
+    const it = S.items.find(i => String(i.id) === String(op.id)); if (it) it._receipt = true;
   } else if (op.t === 'bulk') {
     d.items.forEach(x => { if (!S.items.find(i => i.client_id === x.client_id)) S.items.unshift({ ...x, id: 'tmp-' + x.client_id, location_id: x.location_id || d.location_id, created: Date.now() / 1000 }); });
   }
@@ -102,6 +105,7 @@ async function flush() {
       const d = { ...op.data };
       if ('location_id' in d) d.location_id = fix(d.location_id);
       if ('parent_id' in d) d.parent_id = fix(d.parent_id);
+      if ('trip_to' in d) d.trip_to = fix(d.trip_to);
       if ('suggested_location_id' in d) { d.suggested_location_id = fix(d.suggested_location_id); if (String(d.suggested_location_id).startsWith('tmp-')) delete d.suggested_location_id; }
       if (op.t === 'item') {
         const fd = new FormData(); fd.append('data', JSON.stringify(d)); if (op.blob) fd.append('photo', op.blob, 'p.jpg');
@@ -117,6 +121,12 @@ async function flush() {
         const r = await api('api/locations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
         if (tmp) idmap[tmp] = r.id;
         if (op.blob) { const fd = new FormData(); fd.append('photo', op.blob, 'p.jpg'); await api(`api/locations/${r.id}/photo`, { method: 'POST', body: fd }); }
+      } else if (op.t === 'rcpt') {
+        const id = fix(op.id); if (String(id).startsWith('tmp-')) continue;
+        const fd = new FormData(); fd.append('photo', op.blob, 'bon.jpg');
+        const r = await api(`api/items/${id}/receipt`, { method: 'POST', body: fd });
+        const rd = r.read || {};
+        toast(rd.error ? 'Bonul e salvat, dar AI-ul nu l-a putut citi' : 'Bon citit: ' + [rd.shop, rd.price != null ? rd.price + ' €' : '', rd.date].filter(Boolean).join(' · '), 5000);
       } else if (op.t === 'bulk') {
         d.items = d.items.map(x => ({ ...x, location_id: fix(x.location_id || d.location_id), suggested_location_id: fix(x.suggested_location_id) }));
         await api('api/items/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
@@ -236,13 +246,58 @@ const siteChips = (act = 'site') => `<div class="chips"><button class="chip ${!S
 const placeTitle = l => l ? (l.kind === 'box' ? (l.theme || l.name) : l.name) : '';
 const itemName = id => S.items.find(i => String(i.id) === String(id))?.name || '?';
 
-function itemCard(it) {
+const cap = t => t ? t[0].toUpperCase() + t.slice(1) : '';
+const fmtDate = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '';
+const todayIso = () => new Date().toISOString().slice(0, 10);
+function whereSite(id) { const s = siteOf(id); return !s ? 'fără loc' : s.code === 'C' ? 'e acasă' : s.code === 'K' ? 'e în Keller' : s.code === 'H' ? 'e la hală' : 'e în ' + s.name; }
+function noteCard(l, note) {
+  return `<a class="card" href="#loc/${esc(l.id)}" style="text-decoration:none"><div class="thumb">${I.box}</div>
+    <div class="col grow" style="gap:3px"><div class="row" style="gap:8px">${codeBadge(l)}<span class="name">${esc(placeTitle(l))}</span></div>
+    <div class="muted small">${esc(pathOf(l.parent_id))}</div><div class="small" style="color:var(--acc2)">${esc(note)}</div></div></a>`;
+}
+// Seasonal boxes come first on the home screen while their season is on (dates + the Home Assistant calendars).
+function seasonBlock() {
+  const se = S.seasons || {}; const boxes = S.locations.filter(l => l.kind === 'box' && l.season);
+  let html = '';
+  for (const [k, v] of Object.entries(se.now || {})) {
+    const bs = boxes.filter(b => b.season === k); if (!bs.length) continue;
+    html += `<div class="label" style="color:var(--acc2)">${esc(cap(v.label))} · ${esc(v.reason)}</div>${bs.map(b => noteCard(b, whereSite(b.id) + (b.trip_to ? ' · pe lista de drum' : ''))).join('')}`;
+  }
+  for (const [k, v] of Object.entries(se.ended || {})) {
+    const bs = boxes.filter(b => b.season === k && siteOf(b.id)?.code === 'C'); if (!bs.length) continue;
+    html += `<div class="label">${esc(cap(v.reason))}</div>${bs.map(b => noteCard(b, 'încă acasă: o duci înapoi? (în cutie: „Pe lista de drum”)')).join('')}`;
+  }
+  return html ? `<h2>De sezon, acum</h2>${html}` : '';
+}
+function alreadyBlock() {
+  const hits = (S.already?.hits || []).filter(h => !S.dismissed.includes(h.text));
+  if (!hits.length) return '';
+  return `<h2>Ai deja</h2><div class="muted small">Sunt pe lista de cumpărături, dar le ai în inventar:</div>${hits.map(h => `<div class="card" style="cursor:default;align-items:flex-start">
+    <div class="col grow" style="gap:4px"><b>„${esc(h.text)}”</b>${h.items.map(i => `<a href="#item/${esc(i.id)}" class="small" style="color:var(--acc)">${esc(i.name)}${i.qty > 1 ? ' ×' + i.qty : ''} · ${esc(i.path || 'fără loc')}${i.out_note ? ' · scos: ' + esc(i.out_note) : ''}</a>`).join('')}</div>
+    <button class="chip" data-act="dismiss-already" data-id="${esc(h.text)}">Ascunde</button></div>`).join('')}`;
+}
+function warrantyBlock() {
+  const t = todayIso(), soon = new Date(Date.now() + 60 * 864e5).toISOString().slice(0, 10);
+  const its = S.items.filter(i => i.warranty_until && i.warranty_until >= t && i.warranty_until <= soon);
+  return its.length ? `<h2>Garanții care expiră</h2>${its.map(i => itemCard(i, 'garanție până pe ' + fmtDate(i.warranty_until))).join('')}` : '';
+}
+function tripEntries() {
+  const its = S.items.filter(i => i.trip_to != null && i.trip_to !== '').map(i => ({ k: 'item', id: i.id, name: i.name, from: i.location_id, to: i.trip_to, thumb: thumbSrc(i) }));
+  const bxs = S.locations.filter(l => l.trip_to != null && l.trip_to !== '').map(l => ({ k: 'loc', id: l.id, name: placeTitle(l), from: l.parent_id, to: l.trip_to, l }));
+  return [...bxs, ...its];
+}
+async function loadAlready() {
+  if (!S.online) return;
+  try { S.already = await api('api/already'); if (!location.hash) render(); } catch { }
+}
+
+function itemCard(it, note) {
   const t = thumbSrc(it); const l = loc(it.location_id);
   return `<a class="card" href="#item/${esc(it.id)}" style="text-decoration:none">
     ${t ? `<img class="thumb" src="${esc(t)}" alt="" loading="lazy">` : `<div class="thumb">${I.box}</div>`}
     <div class="col grow" style="gap:3px"><div class="name">${esc(it.name)}${it.qty > 1 ? ` <span class="muted">×${it.qty}</span>` : ''}</div>
     <div class="muted small">${esc(l ? pathOf(l.parent_id) || '' : 'fără loc')}</div>
-    <div>${l ? (l.kind === 'box' ? codeBadge(l) + ' ' : '') + `<span class="small">${esc(placeTitle(l))}</span>` : ''}${it.out_note ? ` <span class="out">scos · ${esc(it.out_note)}</span>` : ''}</div></div></a>`;
+    <div>${l ? (l.kind === 'box' ? codeBadge(l) + ' ' : '') + `<span class="small">${esc(placeTitle(l))}</span>` : ''}${it.out_note ? ` <span class="out">scos · ${esc(it.out_note)}</span>` : ''}</div>${note ? `<div class="small" style="color:var(--warn)">${esc(note)}</div>` : ''}</div></a>`;
 }
 function locCard(l, act) {
   const n = S.items.filter(i => String(i.location_id) === String(l.id)).length;
@@ -259,20 +314,24 @@ function vHome() {
     const h = S.photoHits; const r = search('', h.terms);
     const ids = new Set(h.ids.map(String));
     const list = [...S.items.filter(i => ids.has(String(i.id))), ...r.items.filter(i => !ids.has(String(i.id)))];
-    body = `<div class="row"><div class="muted grow">Pare a fi: <b>${esc(h.name)}</b>${h.belongs_to ? ` · ține de: <b>${esc(h.belongs_to)}</b>` : ''} · ${list.length} rezultate</div><button class="chip" data-act="clearphoto">Șterge</button></div>${list.map(itemCard).join('') || '<div class="muted">Nimic asemănător în inventar.</div>'}`;
+    body = `<div class="row"><div class="muted grow">Pare a fi: <b>${esc(h.name)}</b>${h.belongs_to ? ` · ține de: <b>${esc(h.belongs_to)}</b>` : ''} · ${list.length} rezultate</div><button class="chip" data-act="clearphoto">Șterge</button></div>${list.map(it => itemCard(it)).join('') || '<div class="muted">Nimic asemănător în inventar.</div>'}`;
   } else if (q) {
     const r = search(q);
-    body = `<div class="muted">${r.items.length + r.locs.length} rezultate</div>${r.locs.map(l => locCard(l)).join('')}${r.items.map(itemCard).join('')}`;
+    body = `<div class="muted">${r.items.length + r.locs.length} rezultate</div>${r.locs.map(l => locCard(l)).join('')}${r.items.map(it => itemCard(it)).join('')}`;
   } else {
     const noBoxes = !S.locations.some(l => l.kind === 'box');
     const recent = S.recent.map(loc).filter(l => l && (!S.site || String(siteOf(l.id)?.id) === String(S.site)));
     const latest = S.items.filter(it => !S.site || String(siteOf(it.location_id)?.id) === String(S.site)).slice(0, 8);
-    body = `${noBoxes ? `<div class="sugg"><div class="label" style="color:var(--acc)">Cum începi</div>
+    const nTrip = tripEntries().length;
+    body = `${seasonBlock()}
+      ${nTrip ? `<a class="card" href="#trip" style="text-decoration:none"><div class="thumb">${I.box}</div><div class="col grow" style="gap:2px"><b>Listă de drum: ${nTrip}</b><span class="muted small">De dus sau de adus între casă, Keller și hală. Merge și fără semnal.</span></div></a>` : ''}
+      ${alreadyBlock()}${warrantyBlock()}
+      ${noBoxes ? `<div class="sugg"><div class="label" style="color:var(--acc)">Cum începi</div>
         <button class="card" data-act="plan"><b>1.</b><span class="grow">Plan de cutii: filmezi grămezile și rafturile, afli câte cutii și ce mărimi îți trebuie.</span></button>
         <a class="card" href="labels" target="_blank" style="text-decoration:none"><b>2.</b><span class="grow">Tipărești etichete goale (K-01, K-02…) și le lipești pe cutii.</span></a>
         <button class="card" data-go="triage"><b>3.</b><span class="grow">Grămadă: o poză la mai multe lucruri, iar AI-ul le împarte pe cutii.</span></button></div>` : ''}
       ${recent.length ? `<h2>Folosite recent</h2>${recent.map(l => locCard(l)).join('')}` : ''}
-      <h2>Adăugate ultima dată</h2>${latest.map(itemCard).join('') || '<div class="muted">Încă nimic.</div>'}
+      <h2>Adăugate ultima dată</h2>${latest.map(it => itemCard(it)).join('') || '<div class="muted">Încă nimic.</div>'}
       <div class="grid2"><a class="btn" href="#places">Locuri și cutii</a><button class="btn" data-act="plan">Plan de cutii</button></div>
       ${standalone() || onTailnet() ? '' : `<a class="card" href="#phone" style="text-decoration:none"><div class="thumb">${I.phone}</div><div class="col grow" style="gap:2px"><b>Pe telefon, și fără semnal</b><span class="muted small">Instalezi aplicația pe telefon, ca să meargă și în Keller sau la hală.</span></div></a>`}`;
   }
@@ -384,16 +443,18 @@ function vLoc(id) {
   const cond = l.conditions ? ' · ' + esc(l.conditions) : '';
   return `<div class="row">${backBtn()}<div class="muted small grow">${esc(pathOf(l.parent_id))}</div>${statusPill()}</div>
     <div class="row">${codeBadge(l, true)}<div class="col" style="gap:2px"><h1 style="font-size:22px">${esc(placeTitle(l))}</h1>
-      <span class="muted small">${KIND[l.kind]}${l.size ? ' · mărime ' + esc(l.size) : ''} · ${items.length} obiecte${l.full ? ' · <b>plină</b>' : ''}${cond}</span></div></div>
+      <span class="muted small">${KIND[l.kind]}${l.size ? ' · mărime ' + esc(l.size) : ''} · ${items.length} obiecte${l.full ? ' · <b>plină</b>' : ''}${cond}${l.season ? ' · de sezon: ' + esc(l.season) : ''}</span></div></div>
+    ${l.trip_to ? `<div class="small">Pe lista de drum: du în <b>${esc(pathOf(l.trip_to))}</b></div>` : ''}
     ${l.photo ? `<img class="big-photo" src="photos/${esc(l.photo)}" alt="">` : ''}
     ${kids.length ? `<h2>Conține</h2>${kids.map(k => locCard(k)).join('')}` : ''}
-    ${items.length ? `<h2>Obiecte</h2>${items.map(itemCard).join('')}` : '<div class="muted">Niciun obiect încă.</div>'}
+    ${items.length ? `<h2>Obiecte</h2>${items.map(it => itemCard(it)).join('')}` : '<div class="muted">Niciun obiect încă.</div>'}
     <div class="grid2">
       <button class="btn pri" data-act="l-add" data-id="${esc(l.id)}">+ Adaugă cu poză</button>
       <button class="btn pri" data-act="l-scanbox" data-id="${esc(l.id)}">Verifică cu o poză</button>
       <button class="btn" data-act="l-film" data-id="${esc(l.id)}">Filmează</button>
       <button class="btn" data-act="l-full" data-id="${esc(l.id)}">${l.full ? 'Mai are loc' : 'Marchează plină'}</button>
       <button class="btn" data-act="l-move" data-id="${esc(l.id)}">Mută</button>
+      ${l.kind === 'site' ? '' : l.trip_to ? `<button class="btn" data-act="trip-rm" data-k="loc" data-id="${esc(l.id)}">Scoate de pe lista de drum</button>` : `<button class="btn" data-act="l-trip" data-id="${esc(l.id)}">Pe lista de drum</button>`}
       <button class="btn" data-act="l-edit" data-id="${esc(l.id)}">Editează</button>
       <button class="btn" data-act="l-child" data-id="${esc(l.id)}">+ Loc în interior</button>
       <button class="btn" data-act="l-photo" data-id="${esc(l.id)}">Poză la loc</button>
@@ -412,16 +473,24 @@ function vItem(id) {
     <div class="row"><label class="f grow">Descriere<input id="i-desc" value="${esc(it.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="1" value="${it.qty || 1}"></label></div>
     <label class="f">Cuvinte de căutare (română, germană…)<input id="i-tags" value="${esc(it.tags || '')}"></label>
     <label class="f">Set (lucruri care merg împreună)<input id="i-set" value="${esc(it.set_name || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
-    <button class="btn" data-act="i-savetext" data-id="${esc(it.id)}">Salvează textul</button>
+    <details class="f" ${it.price || it.bought || it.receipt || it._receipt ? 'open' : ''}><summary class="label" style="cursor:pointer">Bon, preț și garanție</summary>
+      ${it.receipt ? `<a href="photos/${esc(it.receipt)}" target="_blank" class="small" style="color:var(--acc)">Vezi poza bonului</a>` : it._receipt ? '<div class="muted small">Bonul se trimite…</div>' : ''}
+      <div class="row"><label class="f grow">Cumpărat pe<input id="i-bought" type="date" value="${esc(it.bought || '')}"></label><label class="f" style="width:110px">Preț (€)<input id="i-price" type="number" step="0.01" min="0" value="${it.price ?? ''}"></label></div>
+      <div class="row"><label class="f grow">Magazin<input id="i-shop" value="${esc(it.shop || '')}"></label><label class="f grow">Garanție până pe<input id="i-warranty" type="date" value="${esc(it.warranty_until || '')}"></label></div>
+      <button class="btn" data-act="i-receipt" data-id="${esc(it.id)}">${it.receipt ? 'Altă poză la bon' : 'Fotografiază bonul (AI-ul citește data și prețul)'}</button>
+    </details>
+    <button class="btn" data-act="i-savetext" data-id="${esc(it.id)}">Salvează</button>
     <div class="label">Unde e</div>
     ${l ? locCard(l) : '<div class="muted">Fără loc</div>'}
     ${it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
+    ${it.trip_to ? `<div class="row"><div class="grow small">Pe lista de drum: du în <b>${esc(pathOf(it.trip_to))}</b></div><button class="chip" data-act="trip-rm" data-k="item" data-id="${esc(it.id)}">Scoate</button></div>` : ''}
     <div class="grid2">
       <button class="btn" data-act="i-move" data-id="${esc(it.id)}">Mută</button>
+      ${it.trip_to ? '' : `<button class="btn" data-act="i-trip" data-id="${esc(it.id)}">Pe lista de drum</button>`}
       <button class="btn ${it.out_note ? 'pri' : ''}" data-act="i-out" data-id="${esc(it.id)}">${it.out_note ? 'L-am pus înapoi' : 'Am scos-o'}</button>
       <button class="btn danger" data-act="i-del" data-id="${esc(it.id)}">Șterge</button>
     </div>
-    ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div>${sibs.map(itemCard).join('')}` : ''}`;
+    ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div>${sibs.map(it => itemCard(it)).join('')}` : ''}`;
 }
 
 function vPlaces() {
@@ -429,7 +498,25 @@ function vPlaces() {
     .map(l => `<div style="margin-left:${depth * 14}px">${locCard(l)}</div>${tree(l.id, depth + 1)}`).join('');
   return `<div class="row">${backBtn()}<h2 class="grow">Locuri și cutii</h2><a class="btn" href="labels" target="_blank" style="height:44px">Etichete</a></div>
     ${sites().map(s => `<div class="row" style="margin-top:8px"><div class="col grow" style="gap:0"><h2>${esc(s.name)}</h2><span class="muted small">${esc(s.conditions || 'condiții normale')}</span></div><button class="chip" data-act="l-cond" data-id="${s.id}">Condiții</button><button class="chip" data-act="l-child" data-id="${s.id}">+ Adaugă</button></div>${tree(s.id, 0) || '<div class="muted small">Gol.</div>'}`).join('')}
-    <button class="btn" data-act="newsite">+ Locație nouă (ex. garaj)</button>`;
+    <button class="btn" data-act="newsite">+ Locație nouă (ex. garaj)</button>
+    <a class="btn" href="insurance" target="_blank">Listă pentru asigurare (cu prețuri)</a>`;
+}
+
+function vTrip() {
+  const es = tripEntries();
+  const head = `<div class="row">${backBtn()}<h2 class="grow">Listă de drum</h2>${statusPill()}</div>`;
+  if (!es.length) return head + '<div class="muted">Nimic pe listă. În pagina unei cutii sau a unui obiect alegi „Pe lista de drum”.</div>';
+  const groups = {};
+  es.forEach(e => { const fs = siteOf(e.from), ts = siteOf(e.to); const k = (fs?.id ?? '-') + '>' + (ts?.id ?? '-'); (groups[k] ||= { fs, ts, list: [] }).list.push(e); });
+  const here = g => String(g.fs?.id) === String(S.site);
+  const ordered = Object.values(groups).sort((a, b) => here(b) - here(a));
+  return head + `<div class="muted small">Bifezi ce ai luat: se mută singur la destinație, și fără semnal.</div>` + ordered.map(g =>
+    `<h2>${esc(g.fs?.name || 'Fără loc')} → ${esc(g.ts?.name || '?')}</h2>` + g.list.map(e => `<div class="card" style="cursor:default">
+      <input type="checkbox" data-act="trip-done" data-k="${e.k}" data-id="${esc(e.id)}" aria-label="Luat" style="width:26px;height:26px;accent-color:var(--acc);flex-shrink:0">
+      ${e.k === 'loc' ? `<div class="thumb">${I.box}</div>` : e.thumb ? `<img class="thumb" src="${esc(e.thumb)}" alt="">` : `<div class="thumb">${I.box}</div>`}
+      <div class="col grow" style="gap:2px"><a href="#${e.k === 'loc' ? 'loc' : 'item'}/${esc(e.id)}" style="color:inherit;text-decoration:none">${e.k === 'loc' ? codeBadge(e.l) + ' ' : ''}<b>${esc(e.name)}</b></a>
+      <span class="muted small">acum: ${esc(pathOf(e.from) || 'fără loc')}</span><span class="small">du în: ${esc(pathOf(e.to))}</span></div>
+      <button class="chip" data-act="trip-rm" data-k="${e.k}" data-id="${esc(e.id)}">Scoate</button></div>`).join('')).join('');
 }
 
 // ---------------- phone address (Tailscale) ----------------
@@ -477,6 +564,7 @@ function render() {
   else if (h === '#plan') html = vPlan();
   else if (h === '#places') html = vPlaces();
   else if (h === '#phone') html = vPhone();
+  else if (h === '#trip') html = vTrip();
   else html = vHome();
   const focus = document.activeElement; const fid = focus?.id || null; const fact = focus?.dataset?.act; const fi = focus?.dataset?.i; const fb = focus?.dataset?.b;
   const pos = focus?.selectionStart;
@@ -684,7 +772,12 @@ document.addEventListener('change', e => {
   if (a === 't-chk') { S.triage.items[i].on = t.checked; render(); }
   if (a === 's-chk') { (b === 'u' ? S.scan.unassigned : S.scan.boxes[b].new)[i].on = t.checked; }
   if (a === 's-gone') { S.scan.boxes[b].gone[t.dataset.id] = t.checked; }
+  if (a === 'trip-done' && t.checked) tripDone(t.dataset.k, t.dataset.id);
 });
+async function tripDone(k, id) {
+  if (k === 'item') { const it = S.items.find(x => String(x.id) === String(id)); if (!it) return; await enqueue({ t: 'patch', id, data: { location_id: it.trip_to, trip_to: null, out_note: '' } }); toast(`${it.name}: mutat în ${pathOf(it.location_id)}`); }
+  else { const l = loc(id); if (!l) return; await enqueue({ t: 'loc', data: { id: l.id, parent_id: l.trip_to, trip_to: null } }); toast(`${l.code || l.name}: mutată în ${pathOf(l.parent_id)}`); }
+}
 
 document.addEventListener('click', async e => {
   const go = e.target.closest('[data-go]')?.dataset.go;
@@ -727,7 +820,7 @@ document.addEventListener('click', async e => {
     case 'l-edit': {
       const l = loc(id); const name = prompt('Nume / temă', placeTitle(l)); if (name === null) break;
       const d = { id: l.id, name, theme: l.kind === 'box' ? name : l.theme };
-      if (l.kind === 'box') { d.size = (prompt('Mărime: S, M, L, XL', l.size || 'M') || '').toUpperCase(); d.seasonal = prompt('De sezon? (ex. craciun, paste, vara; gol dacă nu)', l.seasonal || '') || ''; }
+      if (l.kind === 'box') { d.size = (prompt('Mărime: S, M, L, XL', l.size || 'M') || '').toUpperCase(); d.seasonal = prompt('De sezon? craciun, paste, iarna, vara, gradina, camping, scoala, halloween, petrecere (gol = după nume)', l.seasonal || '') || ''; }
       else { const c = prompt('Condiții (ex. rece, umed; gol dacă sunt normale)', l.conditions || ''); if (c !== null) d.conditions = c; }
       await enqueue({ t: 'loc', data: d }); break;
     }
@@ -736,7 +829,17 @@ document.addEventListener('click', async e => {
     case 'l-photo': { const ph = await camera('photo', 'Fotografiază locul (ex. interiorul dulapului)'); if (ph) { await enqueue({ t: 'loc', data: { id }, blob: ph }); toast('Poza se trimite'); } break; }
     case 'l-nfc': { toast('Apropie telefonul de tag-ul NFC…', 6000); try { const sn = await readNfc(); await enqueue({ t: 'loc', data: { id, nfc: sn } }); toast('Tag legat'); } catch (err) { toast('NFC: ' + err.message); } break; }
     case 'newsite': { const name = prompt('Numele locației (ex. Garaj)'); if (name) { const code = (prompt('Litera pentru coduri (ex. G)', name[0].toUpperCase()) || name[0]).toUpperCase(); await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind: 'site', name, code } }); } break; }
-    case 'i-savetext': await enqueue({ t: 'patch', id, data: { name: $('#i-name').value.trim(), description: $('#i-desc').value.trim(), qty: +$('#i-qty').value || 1, tags: $('#i-tags').value.trim(), set_name: $('#i-set').value.trim() } }); toast('Salvat'); break;
+    case 'i-savetext': {
+      const price = $('#i-price').value.trim();
+      await enqueue({ t: 'patch', id, data: { name: $('#i-name').value.trim(), description: $('#i-desc').value.trim(), qty: +$('#i-qty').value || 1, tags: $('#i-tags').value.trim(), set_name: $('#i-set').value.trim(),
+        bought: $('#i-bought').value, price: price === '' ? null : +price, shop: $('#i-shop').value.trim(), warranty_until: $('#i-warranty').value } });
+      toast('Salvat'); break;
+    }
+    case 'i-receipt': { const ph = await camera('photo', 'Fotografiază bonul, să se vadă data și prețul'); if (ph) { await enqueue({ t: 'rcpt', id, blob: ph }); toast(S.online ? 'AI-ul citește bonul…' : 'Bonul se trimite când revine netul'); } break; }
+    case 'i-trip': openPicker({ back: '#item/' + id, title: 'Unde trebuie dus?', allowSite: true, onOk: async lid => { await enqueue({ t: 'patch', id, data: { trip_to: lid } }); location.hash = '#item/' + id; } }); break;
+    case 'l-trip': openPicker({ back: '#loc/' + id, title: 'Unde trebuie dusă ' + (loc(id).code || loc(id).name) + '?', containersOnly: true, allowSite: true, onOk: async pid => { if (String(pid) === String(id)) return; await enqueue({ t: 'loc', data: { id, trip_to: pid } }); location.hash = '#loc/' + id; } }); break;
+    case 'trip-rm': if (el.dataset.k === 'item') await enqueue({ t: 'patch', id, data: { trip_to: null } }); else await enqueue({ t: 'loc', data: { id, trip_to: null } }); break;
+    case 'dismiss-already': S.dismissed = [...S.dismissed, id].slice(-100); localStorage.setItem('dismissed', JSON.stringify(S.dismissed)); render(); break;
     case 'i-move': {
       const it = S.items.find(x => String(x.id) === String(id));
       const fresh = it && it.created && (Date.now() / 1000 - it.created) < 7 * 86400; // moved soon after filing → AI should learn
@@ -756,4 +859,5 @@ document.addEventListener('click', async e => {
   if (['#new', '#pick', '#scanres', '#triage', '#plan'].includes(location.hash)) location.hash = '';
   render();
   flush();
+  loadAlready(); setInterval(loadAlready, 5 * 60000);
 })();

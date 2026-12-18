@@ -68,6 +68,13 @@ class DB:
                 ("items", "set_name", "TEXT DEFAULT ''"),
                 ("history", "by", "TEXT DEFAULT ''"),
                 ("items", "deleted", "REAL"),
+                ("items", "price", "REAL"),               # what it cost (receipt)
+                ("items", "bought", "TEXT DEFAULT ''"),   # YYYY-MM-DD
+                ("items", "warranty_until", "TEXT DEFAULT ''"),
+                ("items", "shop", "TEXT DEFAULT ''"),
+                ("items", "receipt", "TEXT DEFAULT ''"),  # photo of the receipt
+                ("items", "trip_to", "INTEGER"),          # on the trip list: to be taken to this place
+                ("locations", "trip_to", "INTEGER"),
             ):
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
@@ -141,7 +148,7 @@ class DB:
 
     # ---------- writes ----------
     def save_location(self, data: dict):
-        fields = ["parent_id", "kind", "name", "code", "theme", "size", "full", "seasonal", "photo", "nfc", "conditions"]
+        fields = ["parent_id", "kind", "name", "code", "theme", "size", "full", "seasonal", "photo", "nfc", "conditions", "trip_to"]
         vals = {k: data[k] for k in fields if k in data}
         vals["updated"] = time.time()
         if vals.get("code") == "":
@@ -175,7 +182,8 @@ class DB:
             c.execute("DELETE FROM locations WHERE id=?", (lid,))
 
     def save_item(self, data: dict, by: str = ""):
-        fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name"]
+        fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name",
+                  "price", "bought", "warranty_until", "shop", "receipt", "trip_to"]
         vals = {k: data[k] for k in fields if k in data}
         now = time.time()
         vals["updated"] = now
