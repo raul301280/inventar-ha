@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS items (
     qty         INTEGER NOT NULL DEFAULT 1,
     photo       TEXT DEFAULT '',
     thumb       TEXT DEFAULT '',
-    out_note    TEXT DEFAULT '',               -- non-empty = taken out ("la Paul")
+    out_note    TEXT DEFAULT '',               -- non-empty = taken out ("la vecin")
     set_name    TEXT DEFAULT '',               -- things that belong together ("Bormașină Bosch 18V")
     created     REAL NOT NULL,
     updated     REAL NOT NULL,
