@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.2.0
+
+- Dulapuri cu rafturi și sertare, rafturi cu niveluri: le creezi dintr-o dată
+  („are 4 rafturi și 2 sertare”), faci poză la dulap și apoi la fiecare raft, pe
+  rând, și arăți pe poză unde e fiecare. Tipuri noi de loc: Sertar, Zonă (pentru
+  ce nu încape în cutii, la hală sau în garaj), Plasă/sac, Husă/geantă și Dosar.
+- „Cum ajungi”: drumul până la un lucru, pas cu pas, cu poza dulapului și semnul
+  pe raftul unde e. Vocal sau scris: „bateriile sunt în dulapul din living, în
+  raftul al 3-lea”.
+- Cutii în cutii (și în dulapuri, sertare, huse). „Mută mai multe”: bifezi ce
+  muți dintr-o cutie în alta.
+- Un dulap, o cutie sau un dosar se mută cu tot ce e în el; la mutare îi dai alt
+  nume și scrii unde exact stă acolo („în spate, lângă ușa mare”). Un dosar plin
+  te întreabă dacă îl pui într-o cutie de arhivă.
+- Ștergi un lucru, o cutie, un sertar sau un dulap: ce e în el urcă un nivel sau
+  se șterge tot, cum alegi.
+- Garajul blocului apare singur ca locație, cu litera G.
+- Grămadă: întâi alegi ce faci (rămân pe loc, le împarte AI-ul, alegi tu locul);
+  ce era deja în inventar se mută, nu se dublează.
+- „Unde îi e locul?”: o poză sau un film la un lucru și aplicația spune dacă îl
+  ai deja și unde stă, sau unde i-ar fi locul.
+- Acte și dosare: dulap › sertar › dosar › act. „Acte pe rând”: fotografiezi
+  fiecare act, iar AI-ul citește de la cine e, data, suma, numărul și cât trebuie
+  păstrat (regulile din Germania). Căutare, filtre și lista „Se pot arunca”.
+- Stări noi: de rezervă, incomplet, plus ce are sau ce lipsește („acumulatorul e
+  defect”, „lipsește sursa”). „Stare la fiecare” într-o cutie și pagina „Stări”.
+- Mașini: set de roți scris de mână, fără poză (dimensiune, jante, piulițe sau
+  șuruburi, antifurt, cuplu, profil, fulgul 3PMSF), cu sfaturi la montaj.
+  Întreținere pe km și luni (ulei la cutia de viteze, filtre, lichid de frână,
+  distribuție…), probleme de rezolvat și idei pe viitor cu poze, istoric cu
+  costuri. Anul fabricației, când ai cumpărat-o, de la cine, câți proprietari au
+  fost; vechimea și de cât timp o ai. Factura de la fiecare lucrare se leagă de
+  istoric și se vede în ce dosar stă; toate actele mașinii pe pagina ei.
+- Vederea 3D arată și dulapurile cu sertare, dosarele, husele și lucrurile fără
+  cutie, cu pozele lor.
+- Codul QR pentru telefon e negru pe alb (pe tema întunecată nu se putea citi).
+
 ## 1.1.0
 
 - Aspect nou „Modern 3D”, cu comutator spre „Clasic”, și culori luminoase,

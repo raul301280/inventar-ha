@@ -1,6 +1,7 @@
 # Inventar
 
-Știi ce e în fiecare cutie, raft și dulap: acasă, în Keller și la hală.
+Știi ce e în fiecare cutie, raft, sertar și dulap: acasă, în Keller, la hală și
+în garaj.
 Faci o poză, AI-ul propune unde să pui obiectul, iar tu poți alege altceva.
 
 ## Cum o deschizi
@@ -12,8 +13,12 @@ Faci o poză, AI-ul propune unde să pui obiectul, iar tu poți alege altceva.
   1. Deschizi linkul de conectare la Tailscale și apeși „Connect”.
      Apare în Tailscale un dispozitiv nou, „inventar”.
   2. Dacă aplicația cere, permiți HTTPS în Tailscale (un clic).
-  3. Pe telefon pornești Tailscale, scanezi codul QR și alegi în Chrome
-     „Instalează aplicația”.
+  3. Pe telefon instalezi Tailscale, te loghezi cu același cont și îl pornești;
+     apoi scanezi codul QR și alegi în Chrome „Instalează aplicația”.
+
+  Prima deschidere poate dura un minut (Tailscale face atunci certificatul
+  HTTPS). Pe PC adresa merge doar dacă și PC-ul are Tailscale; altfel folosești
+  aplicația din Home Assistant.
 
   De atunci aplicația merge și fără semnal. Ce adaugi offline se trimite singur
   când revine netul. Ca să nu ceară conectarea din nou peste câteva luni, în
@@ -114,6 +119,48 @@ La fiecare obiect poți fotografia bonul: AI-ul citește magazinul, data și pre
 iar garanția se pune singură la 2 ani. Din Setări scoți lista pentru asigurare,
 cu valori, și „Tabel pentru Excel”, cu tot inventarul.
 
+## Locuri: dulapuri, rafturi, sertare, zone
+
+În „Locuri și cutii” fiecare locație (Casă, Keller, Hală, Garaj) are locurile ei,
+unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
+
+- **Dulap sau raft cu niveluri:** la „Loc nou” alegi Dulap (sau Raft) și scrii
+  câte rafturi și sertare are; se fac singure, numărate de sus (dulap) sau de jos
+  (raft). Apoi „Poză la loc” pentru tot dulapul și „Poze la rafturi, pe rând”;
+  cu „Arată pe poză unde e fiecare” atingi pe poză raftul sau sertarul.
+- **Zonă:** pentru ce nu încape în cutii (cort, mese, scaune), la hală sau în
+  garaj. **Plasă/sac** pentru textile, **Husă/geantă** pentru undițe sau scule,
+  **Dosar** pentru acte.
+- **Cutii în cutii:** orice loc poate sta în altul. „Mută mai multe” mută
+  dintr-o dată lucrurile și cutiile bifate.
+- **Mutat:** „Mută” pe pagina unui dulap, a unei cutii sau a unui dosar: alegi
+  unde, apoi îi poți da alt nume și scrii unde exact stă acolo. Tot ce e în el
+  merge cu el; codul de pe etichetă rămâne. Dacă îl duci abia mai târziu, pune-l
+  „Pe lista de drum”.
+- **Șters:** „Șterge” întreabă ce faci cu ce e înăuntru: urcă un nivel sau se
+  șterge tot.
+- **Cum ajungi:** pe pagina unui lucru, drumul pas cu pas, cu pozele și semnul
+  pe raft. Vocal: „bateriile sunt în dulapul din living, în raftul al 3-lea”.
+
+## Grămadă și „Unde îi e locul?”
+
+- **Grămadă:** o poză la mai multe lucruri deodată. Întâi alegi: rămân pe loc,
+  le împarte AI-ul pe cutii sau alegi tu locul. Ce e deja în inventar se mută,
+  nu apare de două ori.
+- **Unde îi e locul?:** o poză sau un film scurt la un lucru. Dacă îl ai deja,
+  vezi unde stă; dacă nu, AI-ul spune unde i-ar fi locul și îl adaugi acolo.
+
+## Acte și dosare
+
+Dulapul cu acte: dulap › sertar › dosar. În dosar apeși „Acte pe rând, cu poze”
+și fotografiezi fiecare act (mai multe pagini cu „+ Pagină”). AI-ul citește de
+la cine e, data, suma, numărul și cât se păstrează după regulile din Germania
+pentru persoane private: 2 ani (facturi de la meșteri, bonuri, garanții),
+3 ani (extrase, chirie, utilități), 4 ani (taxe, salariu, medicale), 10 ani
+(credite, renovări mari, pensie), pentru totdeauna (certificate, diplome, acte
+de proprietate). „Acte și dosare” are căutare, filtre și lista „Se pot arunca”.
+Pozele actelor rămân pe Home Assistant-ul tău.
+
 ## Tipuri de obiecte
 
 La fiecare obiect alegi tipul, iar AI-ul îl completează singur din poză, citind
@@ -129,9 +176,12 @@ etichetele:
   deschidere și dacă se strică la îngheț.
 - **Sport, pescuit, camping:** pentru ce e (pescuit, patinaj, schi, camping…).
 
-Orice obiect are și **stare** (funcționează, de verificat, de reparat, defect,
-pentru piese, de vândut, de aruncat), **al cui e**, **mărime** și **expiră pe**.
-Toate se pot căuta, de exemplu „PETG”, „19V”, „defect” sau „36”.
+Orice obiect are și **stare** (funcționează, de rezervă, incomplet, de verificat,
+de reparat, defect, pentru piese, de vândut, de aruncat), **ce are sau ce
+lipsește** (de exemplu „acumulatorul e defect”), **al cui e**, **mărime** și
+**expiră pe**. Toate se pot căuta, de exemplu „PETG”, „19V”, „defect” sau „36”.
+Într-o cutie sau husă, „Stare la fiecare” le schimbă pe rând; pagina „Stări”
+le arată pe toate.
 
 ## Mașini și roți
 
@@ -141,6 +191,20 @@ de ulei (data și km), intervalul (implicit 15.000 km sau 12 luni) și alte term
 acum”, „Schimb de ulei făcut”, „TÜV făcut” și „Am schimbat roțile”: setul de pe
 mașină merge unde stătea celălalt, iar celălalt trece pe mașină. Cu km notați din
 când în când, aplicația estimează când vine schimbul de ulei.
+
+- **Despre mașină:** anul fabricației, când ai cumpărat-o, de la cine, câți
+  proprietari au fost înainte, prețul și km de atunci. Aplicația arată vechimea,
+  de cât timp o ai și câți km ai făcut cu ea.
+- **Roți:** un set se adaugă și fără poză: dimensiune, jante, dacă trebuie alte
+  piulițe sau șuruburi, antifurt, cuplu, presiune, profil, fulgul de zăpadă
+  (3PMSF). La schimb îți amintește ce să verifici.
+- **Întreținere:** pe lângă uleiul de motor, ulei la cutia de viteze, filtre,
+  lichid de frână, distribuție…, fiecare din câți în câți km sau luni.
+- **De rezolvat și idei:** probleme (de exemplu „refac iluminatul”) și idei pe
+  viitor, cu text, poze, piese și cost.
+- **Istoric și facturi:** tot ce s-a făcut, cu costuri. Atingi o lucrare ca să-i
+  adaugi factura: o fotografiezi și alegi dosarul, sau alegi un act pus deja.
+  La „Acte și facturi” vezi toate actele mașinii și în ce dosar stă fiecare.
 
 ## Mementouri pe telefon
 

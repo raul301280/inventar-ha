@@ -216,3 +216,100 @@ body.enter main>*:nth-child(5){animation-delay:.12s}body.enter main>*:nth-child(
   body.wide .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;align-items:stretch}
   body.wide .rig{zoom:1.4}
 }
+
+/* ---------- 1.2: cupboards, routes, papers, cars ---------- */
+.hint{background:var(--soft);border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.45}
+.linkish{border:0;background:none;padding:0;font:inherit;font-weight:600;color:var(--ink);text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+.doclink{color:var(--acc);text-decoration:none;font-weight:600}
+.doclink .muted{font-weight:400;font-size:13px}
+a.hist{text-decoration:none;color:inherit}
+button.hist{width:100%;border:0;border-bottom:1px solid var(--row);background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.list>.hist{align-items:flex-start}
+.warnline{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:10px 12px;font-size:14px}
+.card.task{cursor:default;align-items:flex-start}
+.card.task.urgent{border-left:5px solid var(--danger)}
+.svc-row{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line2);border-radius:14px;background:var(--card)}
+.svc-row>.row input{font:inherit;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);min-width:0}
+.ask-text{white-space:pre-line;font-size:15px;line-height:1.5}
+
+/* a photo that is optional, and the photos of a job */
+.photo-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;height:130px;border:2px dashed var(--line);border-radius:16px;background:var(--card);color:var(--muted);font:inherit;font-weight:600;cursor:pointer}
+.photo-add svg{color:var(--acc)}
+.shots{display:flex;gap:8px;flex-wrap:wrap}
+.shot{position:relative;width:76px;height:76px;border-radius:12px;overflow:hidden;background:var(--soft);flex-shrink:0}
+.shot img{width:100%;height:100%;object-fit:cover;display:block}
+.shot .x{position:absolute;top:4px;right:4px;width:26px;height:26px;border-radius:13px;border:0;padding:0;background:rgba(0,0,0,.6);color:#fff;font-size:16px;line-height:26px;cursor:pointer}
+.shot.add{border:2px dashed var(--line);background:var(--card);color:var(--acc);display:flex;align-items:center;justify-content:center;cursor:pointer;font:inherit}
+
+/* the camera: typed by hand instead, and a flash for each photo in a row */
+.cam .cam-skip{position:absolute;left:50%;transform:translateX(-50%);top:calc(76px + env(safe-area-inset-top));height:44px;background:rgba(0,0,0,.55);border-color:rgba(255,255,255,.55);color:#fff;white-space:nowrap}
+.cam.flash::after{content:"";position:absolute;inset:0;background:#fff;opacity:.55;pointer-events:none}
+
+/* a pile: each thing, what is known about it */
+.list>.t-row{flex-direction:column;align-items:stretch;gap:4px}
+.t-in{font:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--field);color:var(--ink);min-width:0}
+.t-note{display:flex;flex-direction:column;gap:2px;padding-left:32px}
+.known{color:var(--acc);font-weight:600}
+.list>.cond-row{flex-wrap:wrap}
+.cond-row select,.cond-row input{font:inherit;font-size:15px;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--field);color:var(--ink);min-width:0}
+.cond-row input{flex:1 1 160px}
+.sel-row{cursor:pointer}
+
+/* the photo of a place, with where each shelf, drawer or box is */
+.markpic{position:relative;width:fit-content;max-width:100%;margin:0 auto;border-radius:16px;overflow:hidden;background:var(--soft);line-height:0;user-select:none;-webkit-user-select:none}
+.markpic img{display:block;max-width:100%;max-height:70vh;width:auto;height:auto}
+.markpic.edit{cursor:crosshair}
+.mk{position:absolute;transform:translate(-50%,-50%);min-width:30px;height:30px;padding:0 8px;border-radius:15px;background:var(--acc);color:var(--on-acc);font-size:13px;font-weight:800;line-height:30px;text-align:center;text-decoration:none;white-space:nowrap;
+  box-shadow:0 0 0 3px rgba(255,255,255,.85),0 4px 12px rgba(0,0,0,.45)}
+.mk.on{background:#E8590C;color:#fff;animation:mkglow 1.4s ease-in-out infinite}
+@keyframes mkglow{50%{box-shadow:0 0 0 3px #fff,0 0 0 11px rgba(232,89,12,.35)}}
+
+/* the way to a thing, step by step */
+.route{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.route li{position:relative}
+.route li:not(:last-child)::after{content:"";position:absolute;left:33px;bottom:-11px;width:2px;height:12px;background:var(--acc);opacity:.6}
+.r-step{display:flex;align-items:center;gap:12px;padding:10px 12px;text-decoration:none;color:inherit;background:var(--card);border:1px solid var(--line2);border-radius:14px}
+.r-ico{width:44px;height:44px;border-radius:12px;background:var(--soft);color:var(--acc);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.r-ico svg{width:24px;height:24px}
+.r-pic{position:relative;flex-shrink:0;width:44px;height:44px;border-radius:10px;overflow:hidden;background:var(--soft);line-height:0}
+.r-pic img{width:100%;height:100%;object-fit:cover;display:block}
+.r-pic .mk{min-width:12px;height:12px;padding:0;font-size:0;box-shadow:0 0 0 2px #fff}
+.route.big .r-step{flex-direction:column;align-items:stretch}
+.route.big .r-pic{width:fit-content;max-width:100%;height:auto;margin:0 auto}
+.route.big .r-pic img{width:auto;max-width:100%;max-height:55vh;height:auto;object-fit:contain}
+.route.big .r-pic .mk{min-width:26px;height:26px;box-shadow:0 0 0 3px #fff,0 4px 12px rgba(0,0,0,.45)}
+.route.big li:not(:last-child)::after{left:50%}
+
+/* a cupboard or a rack, its shelves and drawers from top to bottom */
+.stack{display:flex;flex-direction:column;gap:6px;padding:10px;border-radius:18px;background:linear-gradient(var(--plank3),var(--plank1));box-shadow:inset 0 0 0 2px var(--plank2)}
+.st-row{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--card);border-radius:10px;text-decoration:none;color:inherit;box-shadow:0 2px 0 var(--plank2)}
+.st-row.drawer{border-left:5px solid var(--acc2)}
+.st-n{width:40px;height:40px;border-radius:10px;background:var(--soft);color:var(--acc);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px;flex-shrink:0}
+.st-n svg{width:22px;height:22px}
+.st-pic{width:40px;height:40px;border-radius:10px;object-fit:cover;flex-shrink:0}
+.st-th{display:flex;gap:3px;flex-shrink:0}
+.st-th img{width:26px;height:26px;border-radius:6px;object-fit:cover}
+
+/* 3D: things without a box stand as photo cards, drawers have fronts, folders stand upright */
+.t3{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;width:46px;height:58px;padding:3px;border-radius:6px;background:var(--card);text-decoration:none;color:var(--ink);
+  box-shadow:0 6px 12px -6px rgba(0,0,0,.5),0 0 0 1px var(--line);transform:translateZ(18px)}
+.t3 img{width:40px;height:40px;object-fit:cover;border-radius:4px;display:block}
+.t3>span{flex:1;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;text-align:center;overflow:hidden;line-height:1.1}
+.t3 small{font-size:8.5px;font-weight:700;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.t3.more{justify-content:center;font-weight:800;font-size:13px;color:var(--muted)}
+.t3.hit{box-shadow:0 0 0 3px var(--acc),0 0 24px 6px color-mix(in srgb,var(--acc) 55%,transparent)}
+.t3.dim{opacity:.3}
+.drw3{position:relative;display:flex;align-items:center;gap:8px;margin:0 12px 10px;padding:10px 12px 10px 34px;border-radius:6px;min-width:180px;text-decoration:none;color:var(--ink);
+  background:linear-gradient(var(--plank3),var(--plank1));box-shadow:inset 0 0 0 2px var(--plank2),0 8px 14px -8px rgba(0,0,0,.5);transform:translateZ(30px)}
+.drw3 .knob{position:absolute;left:12px;top:50%;width:12px;height:12px;margin-top:-6px;border-radius:50%;background:var(--plank2);box-shadow:inset 0 2px 2px rgba(255,255,255,.3)}
+.drw3 b{font-size:12px}.drw3 small{font-size:11px;color:var(--muted);margin-left:auto}
+.drw3.hit{box-shadow:inset 0 0 0 2px var(--acc),0 0 24px 6px color-mix(in srgb,var(--acc) 55%,transparent)}
+.b3.folder{--kc:var(--acc2)}
+.b3.folder .fr{align-items:center;padding:3px 2px}
+.b3.folder .fr small{writing-mode:vertical-rl;transform:rotate(180deg);max-height:none;font-size:9px}
+.b3.bag .fc{border-radius:12px 12px 4px 4px;border-style:dashed}
+.b3.case{--kc:#9A6A3A}
+.b3.case .fc{border-radius:12px}
+.unit a.u-name{text-decoration:none}
+.u-foot{height:10px;margin:-20px 6px 0;border-radius:0 0 4px 4px;background:var(--plank2)}
+.lvl.hit>.plank{background:linear-gradient(var(--acc),color-mix(in srgb,var(--acc) 60%,#000))}

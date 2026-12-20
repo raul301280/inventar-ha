@@ -252,10 +252,13 @@ async def ha_entities(domain, option, keep):
 
 
 async def calendar_loop():
-    """Every hour: the next weeks of the user's calendars, to bring seasonal boxes forward."""
+    """Every hour: the next weeks of the user's calendars, to bring seasonal boxes forward. Right after a reboot
+    Home Assistant may not answer yet: then it tries again after a minute (two, four… up to the hour)."""
     if not ai_mod.HA_TOKEN:
         return
+    fails = 0
     while True:
+        ok = True
         try:
             persons = [s for s in await ha_get("/api/states") if s["entity_id"].startswith("person.")]
             _people[:] = sorted({(s.get("attributes", {}).get("friendly_name") or s["entity_id"][7:]) for s in persons
@@ -265,6 +268,7 @@ async def calendar_loop():
                 if a.get("user_id"):
                     db.ensure_profile(a["user_id"], a.get("friendly_name") or s["entity_id"][7:])
         except Exception as e:
+            ok = False
             print("persons error:", e, flush=True)
         try:
             # calendars of a personal account (named like an e-mail address) stay private by default
@@ -275,8 +279,10 @@ async def calendar_loop():
                 _cal_events[:] = [{"summary": e.get("summary", ""), "start": e.get("start"), "calendar": cal}
                                   for cal, v in resp.items() for e in v.get("events", [])]
         except Exception as e:  # never kill the loop
+            ok = False
             print("calendar error:", e, flush=True)
-        await asyncio.sleep(3600)
+        fails = 0 if ok else fails + 1
+        await asyncio.sleep(3600 if ok else min(3600, 60 * 2 ** (fails - 1)))
 
 
 _already = {"t": 0.0, "data": None}
@@ -314,6 +320,7 @@ async def jarvis_sync_loop():
     if not token or not JARVIS_TODO:
         return
     hdr = {"Authorization": f"Bearer {token}"}
+    fails = 0
     while True:
         await _sync_pending.wait()
         await asyncio.sleep(3)  # debounce bursts of edits
@@ -322,6 +329,8 @@ async def jarvis_sync_loop():
             snap = snapshot("")
             want = {}
             for it in snap["items"]:
+                if it.get("kind") == kinds_mod.TASK:   # a job for a car, not a thing to find
+                    continue
                 where = it["path"] or "fără loc"
                 if it["out_note"]:
                     where += f" (scos: {it['out_note']})"
@@ -354,8 +363,11 @@ async def jarvis_sync_loop():
                             f"{ai_mod.HA_URL}/api/services/todo/add_item",
                             json={"entity_id": JARVIS_TODO, "item": summary, "description": desc},
                         )
-        except Exception as e:  # never kill the loop
+            fails = 0
+        except Exception as e:  # never kill the loop; Home Assistant may still be starting: try again a bit later
+            fails += 1
             print("jarvis sync error:", e, flush=True)
+            asyncio.get_running_loop().call_later(min(3600, 60 * 2 ** (fails - 1)), _sync_pending.set)
 
 
 def changed():
@@ -395,7 +407,8 @@ def api_phone():
 @app.get("/api/qr.svg")
 def api_qr(d: str):
     buf = io.BytesIO()
-    segno.make(d[:500], error="m").save(buf, kind="svg", scale=6, border=2, dark="#14181C")
+    # black on white with the full quiet zone: on the dark theme a transparent QR could not be scanned
+    segno.make(d[:500], error="m").save(buf, kind="svg", scale=6, border=4, dark="#000", light="#fff")
     return Response(buf.getvalue(), media_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
 
 
@@ -410,6 +423,8 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
     for k in ("cond", "owner", "size"):
         if k in d:
             d[k] = str(d[k] or "").strip()[:60]
+    if "cond_note" in d:
+        d["cond_note"] = str(d["cond_note"] or "").strip()[:120]
     if "note" in d:
         d["note"] = str(d["note"] or "").strip()[:500]
     if "ean" in d:
@@ -424,12 +439,46 @@ def clean_ai_item(x: dict) -> dict:
     return x
 
 
+PLACE_KINDS = {"site", "room", "zone", "cupboard", "shelf", "drawer", "box", "folder", "car"}
+
+
+def clean_place_extra(new, old) -> dict:
+    """What a place keeps besides its columns: a bag or a case instead of a box ("form"), how a cupboard or a rack counts
+    its shelves and drawers ("order": from the top or from the bottom), where exactly it stands, in words ("spot"),
+    and where each of its shelves, drawers or boxes is on its photo ("marks": child id → [x %, y %]).
+    Only the keys sent change."""
+    out = dict(old) if isinstance(old, dict) else {}
+    new = new if isinstance(new, dict) else {}
+    if "form" in new:
+        out["form"] = new["form"] if new["form"] in ("bag", "case") else ""
+    if "order" in new:
+        out["order"] = "bottom" if new["order"] == "bottom" else "top"
+    if "spot" in new:   # where exactly, in words: "în spate, lângă ușa mare"
+        out["spot"] = " ".join(str(new["spot"] or "").split())[:80]
+    if "marks" in new:
+        marks = {}
+        for k, v in (new["marks"].items() if isinstance(new["marks"], dict) else []):
+            try:
+                x, y = float(v[0]), float(v[1])
+            except (TypeError, ValueError, IndexError, KeyError):
+                continue
+            if str(k).isdigit() and 0 <= x <= 100 and 0 <= y <= 100:
+                marks[str(k)] = [round(x, 1), round(y, 1)]
+        out["marks"] = marks
+    return {k: v for k, v in out.items() if v not in ("", None, {}, [])}
+
+
 @app.post("/api/locations")
 async def api_save_location(request: Request):
     data = await request.json()
     old = db.location(data["id"]) if data.get("id") else None
+    if data.get("kind") and data["kind"] not in PLACE_KINDS:
+        raise HTTPException(400, "Fel de loc necunoscut")
     if "extra" in data:
-        data["extra"] = kinds_mod.clean_car(data["extra"]) if (data.get("kind") or (old or {}).get("kind")) == "car" else {}
+        if (data.get("kind") or (old or {}).get("kind")) == "car":
+            data["extra"] = kinds_mod.clean_car(data["extra"])
+        else:
+            data["extra"] = clean_place_extra(data["extra"], (old or {}).get("extra"))
     if "profile" in data and data["profile"] not in {p["id"] for p in db.profiles()}:
         data["profile"] = ""  # Comun
     for k in ("level", "pos"):
@@ -448,19 +497,32 @@ async def api_location_photo(lid: int, photo: UploadFile = File(...)):
 
 
 @app.delete("/api/locations/{lid}")
-def api_delete_location(lid: int, request: Request):
-    db.delete_location(lid)
+def api_delete_location(lid: int, request: Request, contents: str = "none"):
+    """contents: "none" (what was inside stays without a place), "up" (moves into the place that held it),
+    "all" (deleted with it)."""
+    if contents not in ("none", "up", "all"):
+        raise HTTPException(400, "contents: none, up sau all")
+    pid = viewer(request)
+    if lid not in {l["id"] for l in scope(pid)[0]}:
+        raise HTTPException(404, "Locul nu există")
+    db.delete_location(lid, contents, by=who(request))
     changed()
-    return snapshot(viewer(request))
+    return snapshot(pid)
 
 
 @app.post("/api/items")
 async def api_save_item(request: Request, data: str = Form(...), photo: UploadFile | None = File(None)):
     d = clean_item(json.loads(data))
-    if photo is not None:
-        d["photo"], d["thumb"] = save_photo(await photo.read())
+    auto = bool(d.pop("auto", False))   # photographed in a row, nothing typed: the AI names it in the background
+    raw = await photo.read() if photo is not None else None
+    if raw is not None:
+        d["photo"], d["thumb"] = save_photo(raw)
     sugg = d.pop("suggested_location_id", None)
     iid = db.save_item(d, by=who(request))
+    if auto and raw is not None:
+        later(enrich(iid, ai_jpeg(raw), naming=True))
+    elif raw is not None and not d.get("tags") and not d.get("id"):
+        later(enrich(iid, ai_jpeg(raw)))   # a photo but no search words yet (typed by hand, found by photo)
     if sugg and d.get("location_id") and str(sugg) != str(d["location_id"]):
         db.add_correction(d.get("name", ""), d.get("tags", ""), sugg, d["location_id"])
     if photo is None and d.get("ean"):
@@ -484,6 +546,19 @@ async def api_item_photo(iid: int, photo: UploadFile = File(...)):
         later(enrich(iid, ai_jpeg(raw)))
     changed()
     return {"item": db.item(iid), "photos": db.photos().get(iid, [])}
+
+
+@app.post("/api/items/{iid}/reread")
+async def api_item_reread(iid: int):
+    """Photographed in a row but not named (the AI was not reachable then): read its photo again."""
+    it = db.item(iid)
+    if not it or not it.get("photo"):
+        raise HTTPException(404, "Obiectul nu are poză")
+    f = PHOTOS / Path(it["photo"]).name
+    if not f.exists():
+        raise HTTPException(404, "Poza nu mai există")
+    await enrich(iid, ai_jpeg(f.read_bytes()), naming=True)
+    return {"item": db.item(iid)}
 
 
 @app.delete("/api/items/{iid}/photos/{pid}")
@@ -512,9 +587,10 @@ def later(coro):
     t.add_done_callback(_bg.discard)
 
 
-async def enrich(iid: int, image: bytes | None = None):
+async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
     """Search words, description and kind for an item that has only a name (said or typed),
-    from the name or from its photo. Only fills what is still empty: the user's own words win."""
+    from the name or from its photo. Only fills what is still empty: the user's own words win.
+    naming: photographed in a row with a stand-in name, so the AI names it too (unless renamed meanwhile)."""
     if not ai.available:
         return
     try:
@@ -526,18 +602,38 @@ async def enrich(iid: int, image: bytes | None = None):
         if it.get("note"):
             more += f"; notă: {it['note']}"
         photo = "Ai și o poză a obiectului: folosește-o pentru marcă, model, culoare și ce scrie pe el.\n" if image else ""
-        res = await ai.ask(ai_mod.ENRICH.format(name=it["name"], more=more, photo=photo, kinds=ai_mod.kinds_prompt(kinds_mod.KINDS)),
+        first_name = it["name"]
+        naming_txt = ("Numele de acum e doar provizoriu: pune în \"name\" un nume scurt și clar, cum l-ar căuta omul "
+                      "(la acte: ce e și de la cine, ex. „Factură Telekom noiembrie 2026”).\n") if naming else ""
+        # a paper about one of the cars (service invoice, insurance, tax, TÜV) is linked to it by plate or model
+        cars = [l for l in locs if l.get("kind") == "car"]
+        cars_txt = ""
+        if cars and it.get("kind") in ("", "act", "roti"):
+            def car_name(c):
+                plate = str((c.get("extra") or {}).get("plate") or "")
+                return f'{c["id"]} = {c["name"]}' + (f" ({plate})" if plate else "")
+            cars_txt = ("Mașinile casei: " + "; ".join(car_name(c) for c in cars) + ". Dacă e un act despre una dintre ele "
+                        "(după numărul de înmatriculare sau model: service, piese, asigurare, impozit, TÜV, talon) sau roți "
+                        "pentru ea, pune id-ul ei în extra \"car\".\n")
+        res = await ai.ask(ai_mod.ENRICH.format(name=it["name"], more=more, photo=photo, naming=naming_txt,
+                                                kinds=ai_mod.kinds_prompt(kinds_mod.KINDS), cars=cars_txt),
                            [image] if image else [])
         res = clean_ai_item(res if isinstance(res, dict) else {})
+        x = res.get("extra") or {}
+        if "car" in x and str(x["car"]) not in {str(c["id"]) for c in cars}:
+            x.pop("car")
         it = db.item(iid)  # the user may have changed it meanwhile
         if not it:
             return
         upd = {"id": iid}
+        if naming and it["name"] == first_name and str(res.get("name") or "").strip():
+            upd["name"] = str(res["name"]).strip()[:120]
         if not it.get("tags") and res.get("tags"):
             upd["tags"] = tags_str(res["tags"])[:300]
         if not it.get("description") and res.get("description"):
             upd["description"] = str(res["description"])[:300]
-        if not it.get("kind") and res.get("kind"):
+        if res.get("kind") and (not it.get("kind") or it["kind"] == res["kind"]):
+            # the kind it was filed as (a paper in a folder) keeps the user's fields; the AI fills the rest
             upd["kind"], upd["extra"] = res["kind"], {**res.get("extra", {}), **(it.get("extra") or {})}
         for k in ("size", "expires"):
             if not it.get(k) and res.get(k):
@@ -648,11 +744,20 @@ def _site_hint(site_id, by_id):
     return ""
 
 
+def _item_id(v, items):
+    """An item id the model gave, if it is one of the things this person sees."""
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return None
+    return v if any(i["id"] == v for i in items) else None
+
+
 @app.post("/api/ai/identify")
 async def api_identify(request: Request, photo: UploadFile = File(...), site_id: int | None = Form(None)):
     locs, items, by_id, path, cond, site = ctx(viewer(request))
     prompt = ai_mod.IDENTIFY.format(
-        boxes=ai_mod.boxes_context(locs, items, path, cond),
+        boxes=ai_mod.boxes_context(locs, items, path, cond, with_ids=True),
         sites=ai_mod.sites_context(locs, cond),
         site_hint=_site_hint(site_id, by_id),
         kinds=ai_mod.kinds_prompt(kinds_mod.KINDS),
@@ -669,6 +774,7 @@ async def api_identify(request: Request, photo: UploadFile = File(...), site_id:
     res["tags"] = tags_str(res.get("tags"))
     clean_ai_item(res)
     res["ean"] = re.sub(r"\D", "", str(res.get("ean") or ""))[:14]
+    res["same_id"] = _item_id(res.get("same_id"), items)
     nb = res.get("new_box")
     if nb and nb.get("parent_id") not in by_id:
         nb["parent_id"] = site_id
@@ -680,7 +786,7 @@ async def api_triage(request: Request, photos: list[UploadFile] = File(...), sit
     """One photo of a pile of things → every item with the place it should go."""
     locs, items, by_id, path, cond, site = ctx(viewer(request))
     prompt = ai_mod.TRIAGE.format(
-        boxes=ai_mod.boxes_context(locs, items, path, cond),
+        boxes=ai_mod.boxes_context(locs, items, path, cond, with_ids=True),
         sites=ai_mod.sites_context(locs, cond),
         site_hint=_site_hint(site_id, by_id),
         kinds=ai_mod.kinds_prompt(kinds_mod.KINDS),
@@ -693,16 +799,21 @@ async def api_triage(request: Request, photos: list[UploadFile] = File(...), sit
         if nb.get("parent_id") not in by_id:
             nb["parent_id"] = site_id
         new_boxes[str(nb.get("key"))] = nb
+    known = {i["id"]: i for i in items}
     items = []
     for it in res.get("items", []) or []:
+        kid = _item_id(it.get("known_id"), known.values())
         lid = it.get("location_id")
-        if lid not in by_id or by_id[lid]["full"] or by_id[lid]["kind"] == "site":
+        if kid:   # already in the inventory: its place is where it is registered
+            lid = known[kid]["location_id"]
+        elif lid not in by_id or by_id[lid]["full"] or by_id[lid]["kind"] == "site":
             lid = None
         key = it.get("new_box")
-        key = str(key) if key is not None and str(key) in new_boxes else None
-        if not lid and not key:
+        key = str(key) if key is not None and str(key) in new_boxes and not kid else None
+        if not lid and not key and not kid:
             key = "?"
-        items.append(clean_ai_item({**it, "location_id": lid, "new_box": key, "tags": tags_str(it.get("tags"))}))
+        items.append(clean_ai_item({**it, "location_id": lid, "new_box": key, "known_id": kid,
+                                    "advice": str(it.get("advice") or "")[:120], "tags": tags_str(it.get("tags"))}))
     if any(i["new_box"] == "?" for i in items):
         new_boxes["?"] = {"key": "?", "theme": "Diverse", "size": "M", "parent_id": site_id}
     return {"items": items, "new_boxes": list(new_boxes.values())}
@@ -757,12 +868,25 @@ async def api_scan(request: Request, photos: list[UploadFile] = File(...), locat
 
 
 @app.post("/api/ai/search-photo")
-async def api_search_photo(request: Request, photo: UploadFile = File(...)):
-    items = scope(viewer(request))[1]
-    listing = "\n".join(f"- id={i['id']}: {i['name']} ({i['set_name'] or i['tags'][:60]})" for i in items[:400])
-    res = await ask(ai_mod.SEARCH_PHOTO.format(items=listing or "(nimic încă)"), [ai_jpeg(await photo.read(), 800)])
+async def api_search_photo(request: Request, photo: UploadFile | None = File(None), photos: list[UploadFile] | None = File(None)):
+    """A photo (or a few frames of a short film) of one thing → what it is, whether it is one of the things in the
+    inventory (then its place is known), and if not, where it would belong."""
+    locs, items, by_id, path, cond, site = ctx(viewer(request))
+    shots = ([photo] if photo else []) + list(photos or [])
+    if not shots:
+        raise HTTPException(400, "Lipsește poza")
+    listing = "\n".join(f"- id={i['id']}: {i['name']} ({i['set_name'] or i['tags'][:60]}) · în {path(i['location_id']) or 'fără loc'}"
+                        for i in [i for i in items if i.get("kind") != kinds_mod.TASK][:400])
+    res = await ask(ai_mod.SEARCH_PHOTO.format(items=listing or "(nimic încă)", rules=ai_mod.RULES,
+                                               boxes=ai_mod.boxes_context(locs, items, path, cond)),
+                    [ai_jpeg(await p.read(), 800) for p in shots[:6]])
     ids = {i["id"] for i in items}
-    res["related_ids"] = [int(x) for x in res.get("related_ids", []) if str(x).isdigit() and int(x) in ids]
+    res["related_ids"] = [int(x) for x in res.get("related_ids", []) or [] if str(x).isdigit() and int(x) in ids]
+    res["same_id"] = _item_id(res.get("same_id"), items)
+    pl = res.get("place_id")
+    res["place_id"] = pl if not res["same_id"] and pl in by_id and by_id[pl]["kind"] not in ("site", "car") and not by_id[pl]["full"] else None
+    res["reason"] = str(res.get("reason") or "")[:200] if res["place_id"] else ""
+    res["terms"] = [str(t) for t in res.get("terms", []) or []][:12]
     return res
 
 
@@ -1151,7 +1275,8 @@ def insurance(request: Request):
     sites = {l["id"]: l for l in snap["locations"] if l["kind"] == "site"}
     groups: dict = {}
     for it in snap["items"]:
-        groups.setdefault(it["site_id"], []).append(it)
+        if it.get("kind") != kinds_mod.TASK:
+            groups.setdefault(it["site_id"], []).append(it)
     def money(v):
         return f"{v:,.2f} €".replace(",", " ").replace(".", ",") if v else "–"
     total, parts = 0.0, []
@@ -1273,7 +1398,8 @@ def export_csv(request: Request):
     for it in sorted(snap["items"], key=lambda i: (i["path"], i["name"])):
         box = by_id.get(it["location_id"]) or {}
         w.writerow([it["name"], it["qty"], it["path"], box.get("code") or "", it["tags"], it["description"],
-                    (snap["kinds"].get(it.get("kind")) or {}).get("label", ""), it.get("cond") or "", it.get("owner") or "",
+                    (snap["kinds"].get(it.get("kind")) or {}).get("label", ""),
+                    " · ".join(v for v in (it.get("cond") or "", it.get("cond_note") or "") if v), it.get("owner") or "",
                     it.get("size") or "", it.get("expires") or "", it.get("note") or "", it.get("ean") or "",
                     str(it.get("price") or "").replace(".", ","), it.get("bought") or "", it.get("shop") or "",
                     it.get("warranty_until") or "", it.get("out_note") or "", 1 + len(it.get("photos") or []) if it.get("photo") else 0])

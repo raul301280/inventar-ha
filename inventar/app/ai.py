@@ -113,12 +113,26 @@ class AI:
 
 # ---------------- prompts ----------------
 
-def boxes_context(locations, items, path_of, conditions_of=None, only_site=None, site_of=None):
-    """Compact description of every place something can go, for the model to choose from."""
+KIND_WORD = {"room": "cameră", "zone": "zonă", "cupboard": "dulap", "shelf": "raft", "drawer": "sertar", "box": "cutie",
+             "folder": "dosar", "car": "mașină"}
+
+
+def kind_word(l):
+    form = (l.get("extra") or {}).get("form") if l["kind"] == "box" else ""
+    if form == "bag":
+        return "plasă/sac"
+    if form == "case":
+        return "husă/geantă"
+    return KIND_WORD.get(l["kind"], l["kind"])
+
+
+def boxes_context(locations, items, path_of, conditions_of=None, only_site=None, site_of=None, with_ids=False):
+    """Compact description of every place something can go, for the model to choose from.
+    with_ids: the things inside carry their id ("#12 Bormașină"), so the model can say a photo shows one of them."""
     by_loc = {}
     for it in items:
-        if it["location_id"] and not it.get("out_note"):
-            by_loc.setdefault(it["location_id"], []).append(it["name"])
+        if it["location_id"] and not it.get("out_note") and it.get("kind") != "lucrare":   # a car job is not a thing
+            by_loc.setdefault(it["location_id"], []).append(f"#{it['id']} {it['name']}" if with_ids else it["name"])
     locs = {l["id"]: l for l in locations}
     lines = []
     for l in locations:
@@ -136,7 +150,7 @@ def boxes_context(locations, items, path_of, conditions_of=None, only_site=None,
         if cond:
             flags.append(f"condiții: {cond}")
         lines.append(
-            f"- id={l['id']} | cod={l['code'] or '-'} | {path_of(l['id'])} | tip={l['kind']} | temă={l['theme'] or '-'}"
+            f"- id={l['id']} | cod={l['code'] or '-'} | {path_of(l['id'])} | tip={kind_word(l)} | temă={l['theme'] or '-'}"
             f" | {'; '.join(flags)} | conține: {content or 'nimic încă'}"
         )
     return "\n".join(lines) or "(nu există încă nicio cutie sau raft)"
@@ -166,13 +180,17 @@ RULES = """Reguli pentru alegerea locului:
 - Ține cont de condiții: nu pune baterii, electronice, vopsele, lipiciuri, acte, fotografii, lumânări sau textile sensibile
   în locuri reci/neîncălzite/umede.
 - Lucrurile folosite des stau acasă (Casă), cele folosite rar în Keller, cele de sezon sau foarte rar folosite la hală.
-- Lucrurile mari (roți, mese, scaune, corturi mari, monitoare, PC-uri) nu intră în cutii: propune un raft, un dulap sau locația direct.
+- Lucrurile mari (roți, mese, scaune, corturi mari, monitoare, PC-uri) nu intră în cutii: propune o zonă, un raft, un dulap sau locația direct.
+- Lucrurile mici dintr-un dulap merg pe raftul sau în sertarul potrivit (sunt în listă ca locuri separate), nu în dulap în general.
+- Textilele (haine, lenjerie, perdele, saci de dormit) stau în plase sau saci, în locuri uscate și aerisite, nu în locuri umede.
 - Roțile: loc răcoros, întunecat și uscat, departe de ulei, solvenți și motoare electrice; cu jante stivuite sau agățate,
   fără jante în picioare. Fiecare set de roți separat.
 - Filamentul 3D absoarbe umezeala: loc uscat, în pungă sau cutie închisă cu silicagel; NU în Keller sau hală dacă sunt umede.
 - Monitoare, PC-uri, încărcătoare, acumulatori, controlere: uscat, fără îngheț și fără condens (nu în locuri neîncălzite).
 - Vopsele pe bază de apă, silicon, adezivi, spumă: să nu înghețe. Spray-urile: nu la căldură sau soare. Chimicalele departe de copii.
-- Corturile și sacii de dormit se depozitează doar uscați, aerisit. Undițele și lansetele întinse sau agățate, nu îndoite.
+- Corturile și sacii de dormit se depozitează doar uscați, aerisit. Undițele și lansetele întinse sau agățate, nu îndoite,
+  de preferat în husa lor (husele și gențile sunt în listă ca locuri, cu ce e în ele).
+- Actele (facturi, contracte, scrisori) merg în dosarul cu tema lor; dosarele stau în sertare sau dulapuri, la uscat.
 - Etichetele (tags) sunt cuvinte de căutare: dă-le în română ȘI germană (plus engleză dacă e uzual), cu sinonime, fără propoziții."""
 
 
@@ -180,9 +198,11 @@ def kinds_prompt(kinds):
     """How to fill kind, extra, size and expires, from the kinds the app knows."""
     lines = ["Tipul obiectului (kind) și detaliile lui (extra), citite de pe etichete, dacă se potrivește unul:"]
     for key, k in kinds.items():
+        if k.get("ai") is False:
+            continue
         fields = []
         for f in k["fields"]:
-            if f.get("type") == "car":
+            if f.get("type") in ("car", "ref"):
                 continue
             if f.get("type") == "select":
                 fields.append(f"{f['k']} ({'/'.join(o[0] for o in f['options'])})")
@@ -199,6 +219,13 @@ def kinds_prompt(kinds):
         "Pentru spray-uri, vopsele, lipiciuri, trusă de prim ajutor, baterii, mâncare: data de expirare de pe ambalaj "
         "(„Haltbar bis”, „mindestens haltbar bis”, EXP, „expiră”) în \"expires\" ca YYYY-MM-DD (doar luna și anul → ultima zi a lunii); "
         "simbolul cu borcan deschis (ex. 12M) în pao, la chimice.\n"
+        "Pentru acte (facturi, contracte, scrisori, bonuri, certificate) citește documentul: from = cine l-a emis, "
+        "date = data lui (YYYY-MM-DD), amount = suma totală în €, ref = numărul facturii, contractului sau de client; "
+        "în \"expires\" data până la care e valabil (buletin, pașaport, permis, contract, asigurare); "
+        "cancel_by = data până la care trebuie reziliat sau prelungit, dacă scrie; keep = cât se păstrează în Germania: "
+        "2 (facturi de la meșteri, bonuri și garanții), 3 (extrase, chirie și utilități), 4 (taxe, salariu, medicale), "
+        "10 (credite, renovări mari, pensie), mereu (certificate, diplome, acte de proprietate, moștenire). "
+        "Nu copia date personale (adrese, IBAN, numere de asigurare) în nume sau descriere.\n"
         "\"size\" = mărimea, când contează: numărul la încălțăminte și patine, câte persoane la cort, diagonala la monitor, volumul la vopsea.\n"
         "Câmpurile pe care nu le vezi le lași deoparte; nu inventa. Dacă nu se potrivește niciun tip: \"kind\": \"\".")
     return "\n".join(lines)
@@ -211,6 +238,8 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
 3. Alege cele mai potrivite 3 locuri din listă. {site_hint} Pentru fiecare un motiv scurt (max 15 cuvinte).
 4. Dacă nimic nu se potrivește bine, propune o cutie nouă: temă, mărime (S/M/L/XL) și unde (parent_id din listă sau id-ul unei locații).
 5. Dacă pe ambalaj se vede un cod de bare cu cifrele sub el, scrie cifrele în "ean" (doar cifrele); altfel "".
+6. Dacă poza arată CHIAR unul dintre lucrurile deja inventariate (vezi „conține”, cu #id: același obiect, nu doar unul asemănător),
+   dă id-ul lui în "same_id"; altfel null.
 
 {kinds}
 
@@ -226,7 +255,7 @@ Locuri disponibile:
 
 Răspunde DOAR cu JSON:
 {{"name": "...", "description": "...", "tags": ["..."], "category": "...", "set": "",
-  "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "",
+  "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "", "same_id": null,
   "suggestions": [{{"location_id": 12, "reason": "..."}}],
   "new_box": {{"theme": "...", "size": "M", "parent_id": null, "reason": "..."}}}}"""
 
@@ -235,7 +264,11 @@ TRIAGE = """Ești asistentul de inventar al casei. Poza arată o GRĂMADĂ de lu
    "set" dacă face parte dintr-un set (vezi reguli), altfel "".
 2. Pentru fiecare obiect alege UN loc din listă (location_id) SAU o cutie nouă (new_box = cheia unei cutii din "new_boxes").
    Grupează inteligent: lucrurile din aceeași categorie merg în același loc; propune cât mai puține cutii noi.
-3. Nu inventa obiecte pe care nu le vezi clar.
+3. Dacă un obiect din poză e CHIAR unul deja inventariat (vezi „conține”, cu #id), dă id-ul lui în "known_id" și pune
+   în "location_id" locul lui de acum (acolo îi e locul); altfel "known_id": null.
+4. "advice": un sfat scurt (cel mult 10 cuvinte), doar când chiar ajută: ai deja unul la fel (spune unde), pare expirat
+   sau stricat, pare nefolosit de mult (de vândut sau de dat); altfel "".
+5. Nu inventa obiecte pe care nu le vezi clar.
 {site_hint}
 
 {kinds}
@@ -252,7 +285,7 @@ Locuri disponibile:
 
 Răspunde DOAR cu JSON:
 {{"items": [{{"name": "...", "qty": 1, "tags": ["..."], "set": "", "kind": "", "extra": {{}}, "size": "", "expires": "",
-              "location_id": 12, "new_box": null, "reason": "..."}}],
+              "location_id": 12, "new_box": null, "known_id": null, "advice": "", "reason": "..."}}],
   "new_boxes": [{{"key": "A", "theme": "...", "size": "M", "parent_id": null}}]}}"""
 
 RECONCILE = """Ești asistentul de inventar al casei. Pozele arată cutia/locul „{place}” (cutiile sunt transparente,
@@ -275,12 +308,25 @@ Răspunde DOAR cu JSON:
 {{"boxes": [{{"code": "K-03", "seen": [3, 7], "new": [{{"name": "...", "qty": 1, "tags": ["..."]}}]}}],
   "unassigned": [{{"name": "...", "qty": 1, "tags": ["..."]}}]}}"""
 
-SEARCH_PHOTO = """Utilizatorul caută ceva ce seamănă cu obiectul din poză (poate nu știe cum se numește, sau a găsit
-o piesă/un accesoriu și vrea să știe de la ce e). Spune ce este, de ce aparat/set ar putea ține (dacă e accesoriu),
-și dă cuvinte de căutare în română și germană: numele, sinonime, categoria, setul.
-Obiecte inventariate care ar putea fi legate (alege id-urile potrivite, dacă există):
+SEARCH_PHOTO = """Utilizatorul are în față un obiect (o poză, sau câteva cadre dintr-un film scurt cu el) și vrea să afle ce e
+și unde îi e locul. Poate nu știe cum se numește, sau a găsit o piesă/un accesoriu și vrea să știe de la ce e.
+1. Spune ce este și, dacă e accesoriu sau piesă, de ce aparat/set ține ("belongs_to").
+2. Dacă e CHIAR unul dintre lucrurile inventariate de mai jos (același obiect, nu doar unul asemănător), dă id-ul lui
+   în "same_id"; altfel null.
+3. Lucruri inventariate legate de el (același set, același fel): id-urile lor în "related_ids".
+4. Dacă nu e inventariat, alege din „Locuri” locul cel mai potrivit pentru el ("place_id") și spune scurt de ce ("reason");
+   dacă e inventariat, "place_id": null.
+5. Cuvinte de căutare în română și germană: numele, sinonime, categoria, setul ("terms").
+
+{rules}
+
+Lucruri inventariate (id, nume, unde sunt):
 {items}
-Răspunde DOAR cu JSON: {{"name": "...", "belongs_to": "", "terms": ["..."], "related_ids": [12]}}"""
+
+Locuri:
+{boxes}
+
+Răspunde DOAR cu JSON: {{"name": "...", "belongs_to": "", "same_id": null, "related_ids": [12], "place_id": null, "reason": "", "terms": ["..."]}}"""
 
 PLAN = """Ești un organizator profesionist. Pozele arată lucrurile utilizatorului (grămezi, rafturi, dulapuri) înainte să le pună
 în cutii transparente. Locațiile disponibile și condițiile lor:
@@ -306,11 +352,12 @@ Răspunde DOAR cu JSON valid:
 Ce nu se vede clar pune null. Nu inventa."""
 
 ENRICH = """Ești asistentul de inventar al casei. Utilizatorul a adăugat în inventar obiectul „{name}”{more}.
-{photo}Completează ce trebuie ca să fie găsit ușor la căutare (și când îl caută în germană sau engleză) și ca să se știe ce fel de obiect e.
+{photo}{naming}Completează ce trebuie ca să fie găsit ușor la căutare (și când îl caută în germană sau engleză) și ca să se știe ce fel de obiect e.
 
 {kinds}
-
+{cars}
 Răspunde DOAR cu JSON:
-{{"tags": ["6-12 cuvinte de căutare: sinonime în română, germană și engleză, categoria, la ce folosește"],
+{{"name": "",
+  "tags": ["6-12 cuvinte de căutare: sinonime în română, germană și engleză, categoria, la ce folosește"],
   "description": "o propoziție scurtă despre obiect, sau \"\" dacă nu știi nimic sigur",
   "kind": "", "extra": {{}}, "size": "", "expires": ""}}"""
