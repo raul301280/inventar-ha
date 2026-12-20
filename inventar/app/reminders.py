@@ -1,10 +1,12 @@
 """What needs doing soon.
 
-Cars: TÜV, oil change (by date or by km, with an estimate from how much the car
-is driven), any other deadline (insurance, vignette, ITP...), changing to winter
-or summer tires, old or worn tires. Things: expiry dates (sprays, paints, first-aid
-kit), paint opened too long ago, warranties ending, filament running out,
-frost-sensitive things kept in a cold place in winter.
+Cars: TÜV, oil change and other periodic work (gearbox oil, filters, brake fluid...,
+by date or by km, with an estimate from how much the car is driven), any other
+deadline (insurance, vignette, ITP...), jobs with a date or marked urgent, changing
+to winter or summer tires, old or worn tires. Things: expiry dates (sprays, paints, first-aid
+kit, ID cards, contracts), paint opened too long ago, warranties ending, filament running
+out, frost-sensitive things kept in a cold place in winter. Papers: contracts to cancel or
+renew, papers kept longer than they need to be.
 
 Pure functions over the inventory. main.py shows the list on the home page and
 sends the urgent ones ("soon", "overdue") to the phones chosen in the app.
@@ -13,6 +15,7 @@ import calendar
 import datetime as dt
 import re
 
+from .kinds import keep_until
 from .seasons import norm
 
 SOON = 30            # days left: urgent, sent to the phone
@@ -144,16 +147,15 @@ def km_rate(x: dict):
 
 # ---------------- cars ----------------
 
-def oil_due(x: dict, today: dt.date):
-    """When the next oil change is due: (date or None, km or None, km left or None, estimated date or None)."""
-    od = _date(x.get("oil_date"))
-    okm = _num(x.get("oil_km"))
-    if not od and okm is None:
+def interval_due(x: dict, last_date, last_km, every_km, every_months, today: dt.date):
+    """When periodic work is due next, by date and/or by km: (date or None, km or None, km left or None,
+    estimated date from how much the car is driven or None). None when there is nothing to go by."""
+    od, okm = _date(last_date), _num(last_km)
+    every_km, every_months = _num(every_km), int(_num(every_months) or 0)
+    due_d = add_months(od, every_months) if od and every_months else None
+    due_km = okm + every_km if okm is not None and every_km else None
+    if due_d is None and due_km is None:
         return None
-    every_km = _num(x.get("oil_every_km")) or OIL_EVERY_KM
-    every_m = int(_num(x.get("oil_every_months")) or OIL_EVERY_MONTHS)
-    due_d = add_months(od, every_m) if od else None
-    due_km = okm + every_km if okm is not None else None
     km = _num(x.get("km"))
     left = due_km - km if due_km is not None and km is not None else None
     est = None
@@ -161,6 +163,46 @@ def oil_due(x: dict, today: dt.date):
     if left is not None and left > 0 and rate:
         est = (_date(x.get("km_date")) or today) + dt.timedelta(days=int(left / rate))
     return due_d, due_km, left, est
+
+
+def oil_due(x: dict, today: dt.date):
+    """When the next oil change is due: (date or None, km or None, km left or None, estimated date or None)."""
+    if not _date(x.get("oil_date")) and _num(x.get("oil_km")) is None:
+        return None
+    return interval_due(x, x.get("oil_date"), x.get("oil_km"), _num(x.get("oil_every_km")) or OIL_EVERY_KM,
+                        _num(x.get("oil_every_months")) or OIL_EVERY_MONTHS, today)
+
+
+def _interval_r(key, title, due, x, today, link):
+    """A reminder for periodic work (oil, gearbox oil, filters...), or None when it is not due soon."""
+    due_d, due_km, left, est = due
+    lv_d = _level((due_d - today).days) if due_d else None
+    # an estimate can make it urgent, but only a reading or a date makes it overdue
+    lv_e = {"overdue": "soon"}.get(_level((est - today).days), _level((est - today).days)) if est else None
+    lv_k = None
+    if left is not None:
+        lv_k = "overdue" if left <= 0 else "soon" if left <= OIL_SOON_KM else "later" if left <= OIL_LATER_KM else None
+    lv = _most(lv_d, lv_k, lv_e)
+    if not lv:
+        return None
+    parts = []
+    if due_km is not None:
+        if left is None:
+            parts.append(f"la {fmt_km(due_km)}")
+        elif left > 0:
+            parts.append(f"la {fmt_km(due_km)}, mai ai {fmt_km(left)}")
+        else:
+            parts.append(f"trebuia la {fmt_km(due_km)}, ai trecut cu {fmt_km(-left)}")
+    if due_d:
+        parts.append(("sau " if parts else "") + (f"trebuia pe {fmt_date(due_d)}" if due_d < today else f"până pe {fmt_date(due_d)}"))
+    if est and est <= today:
+        parts.append("la cât mergi, probabil ai ajuns deja: notează km de acum")
+    elif est and (not due_d or est < due_d):
+        parts.append(f"la cât mergi, cam pe {fmt_date(est)}")
+    kd = _date(x.get("km_date"))
+    if due_km is not None and kd and (today - kd).days > 45:
+        parts.append(f"km actualizați {when(kd, today)}")
+    return _r(key, lv, title, "; ".join(parts), link, f"{due_d or ''}|{int(due_km) if due_km is not None else ''}")
 
 
 def car_reminders(car, items, today, path_of):
@@ -179,34 +221,16 @@ def car_reminders(car, items, today, path_of):
 
     oil = oil_due(x, today)
     if oil:
-        due_d, due_km, left, est = oil
-        lv_d = _level((due_d - today).days) if due_d else None
-        # an estimate can make it urgent, but only a reading or a date makes it overdue
-        lv_e = {"overdue": "soon"}.get(_level((est - today).days), _level((est - today).days)) if est else None
-        lv_k = None
-        if left is not None:
-            lv_k = "overdue" if left <= 0 else "soon" if left <= OIL_SOON_KM else "later" if left <= OIL_LATER_KM else None
-        lv = _most(lv_d, lv_k, lv_e)
-        if lv:
-            parts = []
-            if due_km is not None:
-                if left is None:
-                    parts.append(f"la {fmt_km(due_km)}")
-                elif left > 0:
-                    parts.append(f"la {fmt_km(due_km)}, mai ai {fmt_km(left)}")
-                else:
-                    parts.append(f"trebuia la {fmt_km(due_km)}, ai trecut cu {fmt_km(-left)}")
-            if due_d:
-                parts.append(("sau " if parts else "") + (f"trebuia pe {fmt_date(due_d)}" if due_d < today else f"până pe {fmt_date(due_d)}"))
-            if est and est <= today:
-                parts.append("la cât mergi, probabil ai ajuns deja: notează km de acum")
-            elif est and (not due_d or est < due_d):
-                parts.append(f"la cât mergi, cam pe {fmt_date(est)}")
-            kd = _date(x.get("km_date"))
-            if due_km is not None and kd and (today - kd).days > 45:
-                parts.append(f"km actualizați {when(kd, today)}")
-            out.append(_r(f"oil:{cid}", lv, f"Schimb de ulei · {name}", "; ".join(parts), link,
-                          f"{due_d or ''}|{int(due_km) if due_km is not None else ''}"))
+        r = _interval_r(f"oil:{cid}", f"Schimb de ulei · {name}", oil, x, today, link)
+        if r:
+            out.append(r)
+
+    for sv in x.get("services") or []:
+        what = (sv or {}).get("name") or ""
+        due = what and interval_due(x, sv.get("last_date"), sv.get("last_km"), sv.get("every_km"), sv.get("every_months"), today)
+        r = due and _interval_r(f"svc:{cid}:{norm(what)}", f"{what} · {name}", due, x, today, link)
+        if r:
+            out.append(r)
 
     for i, d in enumerate(x.get("deadlines") or []):
         due = _date((d or {}).get("due"))
@@ -240,6 +264,37 @@ def car_reminders(car, items, today, path_of):
         out.append(_r(f"swap:{cid}:{kind}:{today.year}", lv, f"Roțile de {'iarnă' if kind == 'iarna' else 'vară'} · {name}",
                       f"Sunt în {where}. {tip}", link))
     return out
+
+
+def task_reminders(it, today, cars):
+    """A job for a car (a problem to fix, an idea): when it has a date, or when it is urgent."""
+    x = it.get("extra") or {}
+    if x.get("status") == "facut":
+        return []
+    car = cars.get(x.get("car")) or cars.get(it.get("location_id"))
+    title = f"{it['name']} · {car_name(car)}" if car else it["name"]
+    due, link = _date(x.get("due")), f"#item/{it['id']}"
+    if due:
+        lv = _level((due - today).days)
+        if lv:
+            text = f"trebuia făcut pe {fmt_date(due)} ({when(due, today)})" if lv == "overdue" else f"de făcut până pe {fmt_date(due)}, {when(due, today)}"
+            return [_r(f"task:{it['id']}", lv, title, text, link, due)]
+    if x.get("prio") == "urgent" and x.get("type") != "idee":
+        return [_r(f"task:{it['id']}", "later", title, "Urgent, de rezolvat." + (f" Trebuie: {x['parts']}." if x.get("parts") else ""),
+                   link, notify=False)]
+    return []
+
+
+def doc_reminders(it, today):
+    """A paper with a date to cancel or renew a contract by (the expiry date is handled like any other)."""
+    due = _date((it.get("extra") or {}).get("cancel_by"))
+    if not due or (today - due).days > 30:
+        return []
+    lv = _level((due - today).days)
+    if not lv:
+        return []
+    text = f"termenul a fost pe {fmt_date(due)} ({when(due, today)})" if lv == "overdue" else f"până pe {fmt_date(due)}, {when(due, today)}"
+    return [_r(f"cancel:{it['id']}", lv, f"De reziliat sau prelungit · {it['name']}", text, f"#item/{it['id']}", due)]
 
 
 def tire_reminders(s, today):
@@ -317,13 +372,23 @@ def item_reminders(it, today, path_of, cond_of):
 def compute(locations, items, today: dt.date, path_of, cond_of):
     """Everything that needs doing, most urgent first."""
     out = []
+    cars = {}
     for car in locations:
         if car.get("kind") == "car":
+            cars[car["id"]] = car
             out += car_reminders(car, items, today, path_of)
-    humid = []
+    humid, old_docs = [], []
     for it in items:
+        if it.get("kind") == "lucrare":
+            out += task_reminders(it, today, cars)
+            continue
         if it.get("kind") == "roti":
             out += tire_reminders(it, today)
+        if it.get("kind") == "act":
+            out += doc_reminders(it, today)
+            ku = keep_until(it)
+            if ku and ku < today:
+                old_docs.append(it)
         out += item_reminders(it, today, path_of, cond_of)
         x = it.get("extra") or {}
         if it.get("kind") == "filament" and x.get("opened") and not x.get("dry") and any(
@@ -334,4 +399,9 @@ def compute(locations, items, today: dt.date, path_of, cond_of):
         out.append(_r("humid:filament", "later", "Filament în loc umed",
                       f"{plural(n, 'rolă deschisă stă', 'role deschise stau')} într-un loc umed. "
                       "Pune-le în pungă sau cutie cu silicagel, altfel printează prost.", f"#item/{humid[0]['id']}", notify=False))
+    if old_docs:
+        n = len(old_docs)
+        out.append(_r("keep:docs", "later", "Acte care se pot arunca",
+                      f"{plural(n, 'act', 'acte')} {'a' if n == 1 else 'au'} trecut de timpul de păstrare (ex. {old_docs[0]['name']}). "
+                      "Uită-te peste ele; ce are date personale merge la tocător.", "#acte/vechi", notify=False))
     return sorted(out, key=lambda r: (LEVELS[r["level"]], r["due"].split("|")[0] or "9999", r["title"]))

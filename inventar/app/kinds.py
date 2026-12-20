@@ -1,7 +1,8 @@
 """Kinds of things that need more than a name and a place.
 
 Car tires, 3D printer filament, electronics (monitors, PCs, chargers, simulator
-controllers), sprays and paints, sport, fishing and camping gear. Each kind has
+controllers), sprays and paints, sport, fishing and camping gear, papers (invoices,
+contracts, letters) and jobs for a car. Each kind has
 its own fields, kept in the item's `extra`. Every item also has a condition
 (works, broken, for parts...), an owner, a size and an expiry date.
 
@@ -21,8 +22,18 @@ KINDS = {
              "options": [["vara", "vară"], ["iarna", "iarnă"], ["all", "toate anotimpurile"]]},
             {"k": "rims", "label": "Jante", "type": "select",
              "options": [["aliaj", "aliaj"], ["otel", "oțel"], ["fara", "fără jante"]]},
+            {"k": "rim", "label": "Janta (lățime, ET, prindere)", "placeholder": "6,5Jx16 ET45 5x112"},
             {"k": "dot", "label": "DOT (săptămâna și anul)", "placeholder": "2321"},
             {"k": "tread", "label": "Profil (mm)", "type": "number", "step": "0.5"},
+            {"k": "alpine", "label": "Au fulgul de zăpadă pe flanc (3PMSF)", "type": "check"},
+            {"k": "bolts", "label": "Șuruburi / piulițe", "type": "select",
+             "options": [["aceleasi", "aceleași ca la celălalt set"], ["proprii", "separate, stau cu roțile"],
+                         ["de_cumparat", "trebuie cumpărate"]]},
+            {"k": "lock", "label": "Antifurt: unde e cheia, codul", "placeholder": "cheia în torpedou, cod pe card"},
+            {"k": "tpms", "label": "Au senzori de presiune (RDKS)", "type": "check"},
+            {"k": "pressure", "label": "Presiune (bar)", "placeholder": "2,3 față / 2,1 spate"},
+            {"k": "torque", "label": "Strângere (Nm)", "type": "number", "step": "5"},
+            {"k": "km_total", "label": "Km făcuți cu ele (aprox.)", "type": "number", "step": "100"},
         ],
     },
     "filament": {
@@ -66,9 +77,53 @@ KINDS = {
                          ["bicicleta", "bicicletă"], ["apa", "apă, înot"], ["altul", "altceva"]]},
         ],
     },
+    # papers in folders: invoices, contracts, letters. The photo is of the paper itself; the AI reads it.
+    "act": {
+        "label": "Acte, facturi, scrisori",
+        "size_hint": "",
+        "fields": [
+            {"k": "doctype", "label": "Ce fel de act", "type": "select",
+             "options": [["factura", "factură"], ["bon", "bon, chitanță"], ["contract", "contract"], ["asigurare", "asigurare"],
+                         ["scrisoare", "scrisoare"], ["banca", "bancă, extras de cont"], ["taxe", "taxe, impozite"],
+                         ["salariu", "salariu, pensie"], ["medical", "medical"], ["oficial", "act oficial, certificat, diplomă"],
+                         ["garantie", "garanție, manual"], ["altul", "altul"]]},
+            {"k": "from", "label": "De la cine", "placeholder": "Telekom, Finanzamt, Allianz"},
+            {"k": "date", "label": "Data actului", "type": "date"},
+            {"k": "amount", "label": "Suma (€)", "type": "number", "step": "0.01"},
+            {"k": "ref", "label": "Număr (factură, contract, client)", "placeholder": "RE-2026-1234"},
+            {"k": "cancel_by", "label": "De reziliat sau prelungit până pe", "type": "date"},
+            {"k": "keep", "label": "Se păstrează", "type": "select",
+             "options": [["2", "2 ani"], ["3", "3 ani"], ["4", "4 ani"], ["10", "10 ani"], ["mereu", "pentru totdeauna"]]},
+            {"k": "car", "label": "Pentru mașina", "type": "car"},
+        ],
+    },
+    # not a thing on a shelf: a job for a car (a problem to fix, an idea for later), with its text and photos.
+    # It lives "in" the car, so it gets photos, notes and history like any item; the AI never picks it.
+    "lucrare": {
+        "label": "Lucrare la mașină (problemă, idee)",
+        "size_hint": "",
+        "ai": False,
+        "fields": [
+            {"k": "car", "label": "Mașina", "type": "car"},
+            {"k": "type", "label": "Ce e", "type": "select",
+             "options": [["problema", "problemă de rezolvat"], ["idee", "idee pe viitor"]]},
+            {"k": "prio", "label": "Cât de urgent", "type": "select",
+             "options": [["urgent", "urgent"], ["curand", "curând"], ["candva", "când am timp"]]},
+            {"k": "status", "label": "Stare", "type": "select",
+             "options": [["de_facut", "de făcut"], ["in_lucru", "în lucru"], ["facut", "făcut"]]},
+            {"k": "parts", "label": "Piese, materiale", "placeholder": "becuri H7, siguranțe, cabluri"},
+            {"k": "cost", "label": "Cost (€)", "type": "number", "step": "1"},
+            {"k": "due", "label": "Până când", "type": "date"},
+            {"k": "done", "label": "Făcut pe", "type": "date"},
+            {"k": "km", "label": "La km", "type": "number", "step": "1"},
+            {"k": "doc", "label": "Factura", "type": "ref"},   # the paper (an "act" item) with the invoice
+        ],
+    },
 }
+TASK = "lucrare"
 
-CONDITIONS = [["", "funcționează"], ["de verificat", "de verificat"], ["de reparat", "de reparat"], ["defect", "defect"],
+CONDITIONS = [["", "funcționează"], ["de rezervă", "de rezervă (piesă de schimb)"], ["incomplet", "incomplet, lipsește ceva"],
+              ["de verificat", "de verificat"], ["de reparat", "de reparat"], ["defect", "defect"],
               ["pentru piese", "pentru piese"], ["de vândut", "de vândut"], ["de aruncat", "de aruncat"]]
 NOT_USABLE = {"defect", "pentru piese", "de aruncat"}
 
@@ -122,8 +177,8 @@ def clean(kind, extra):
                 v = low.get(v.lower(), "")
             if not v:
                 continue
-        elif t == "car":
-            v = int(v) if str(v).isdigit() else str(v)
+        elif t in ("car", "ref"):   # the id of a car, or of another item (a temporary id until it syncs)
+            v = int(v) if str(v).isdigit() else str(v)[:40]
         else:
             v = str(v).strip()[:120]
         out[f["k"]] = v
@@ -134,12 +189,12 @@ def words(item) -> str:
     """Searchable text from an item's kind, fields, condition, owner and size."""
     kind = item.get("kind") or ""
     x = item.get("extra") or {}
-    parts = [item.get("cond") or "", item.get("owner") or "", item.get("size") or ""]
+    parts = [item.get("cond") or "", item.get("cond_note") or "", item.get("owner") or "", item.get("size") or ""]
     if kind in KINDS:
         parts.append(KINDS[kind]["label"])
         for f in KINDS[kind]["fields"]:
             v = x.get(f["k"])
-            if v in (None, "", False) or f.get("type") in ("car", "date", "number"):
+            if v in (None, "", False) or f.get("type") in ("car", "ref", "date", "number"):
                 continue
             if f.get("type") == "select":
                 v = next((o[1] for o in f["options"] if o[0] == v), v)
@@ -150,11 +205,30 @@ def words(item) -> str:
         parts += ["anvelope", "cauciucuri", "Reifen", "Räder"]
     elif kind == "filament":
         parts += ["filament", "3D"]
+    elif kind == "act":
+        parts += ["act", "document", "hârtie", "Dokument", "Unterlagen"]
+        if x.get("date"):
+            parts.append(str(x["date"])[:4])
     return " ".join(p for p in parts if p)
 
 
+def keep_until(item):
+    """The last day a paper has to be kept (German rules for private persons: the years count from the end of
+    the year it is dated), None when it is kept for good or nothing is known."""
+    x = item.get("extra") or {}
+    k = str(x.get("keep") or "")
+    if not k.isdigit():
+        return None
+    d = _date(x.get("date"))
+    year = int(d[:4]) if d else dt.date.fromtimestamp(item.get("created") or 0).year
+    return dt.date(year + int(k), 12, 31)
+
+
 def clean_car(extra):
-    """A car's own data: plate, TÜV month, oil change, km readings, other deadlines."""
+    """A car's own data: plate, TÜV month, oil change, km readings, other deadlines, periodic work
+    (gearbox oil, filters...), the km at the last tire swap, the log of what was done (each entry may point
+    to the paper with its invoice), the year it was made, when and from whom it was bought, the owners
+    before, the price and km then, and the folder its papers usually go in."""
     out = {}
     if not isinstance(extra, dict):
         return out
@@ -190,4 +264,68 @@ def clean_car(extra):
             dls.append({"name": str(d["name"]).strip()[:40], "due": _date(d["due"])})
     if dls:
         out["deadlines"] = dls[:12]
+    v = num(extra.get("swap_km"))
+    if v is not None and v >= 0:
+        out["swap_km"] = v
+    this_year = dt.date.today().year
+    v = num(extra.get("year"))
+    if v and 1900 <= v <= this_year + 1:
+        out["year"] = v
+    m = re.match(r"^(\d{4})(?:-(\d{1,2}))?$", str(extra.get("bought") or "").strip())
+    if m and 1900 <= int(m.group(1)) <= this_year + 1 and (not m.group(2) or 1 <= int(m.group(2)) <= 12):
+        out["bought"] = m.group(1) + (f"-{int(m.group(2)):02d}" if m.group(2) else "")
+    v = num(extra.get("owners"))
+    if v is not None and 0 <= v <= 50:
+        out["owners"] = v
+    for k in ("bought_km", "folder"):
+        v = num(extra.get(k))
+        if v is not None and v > 0:
+            out[k] = v
+    if str(extra.get("bought_from") or "").strip():
+        out["bought_from"] = " ".join(str(extra["bought_from"]).split())[:80]
+    try:
+        p = float(str(extra.get("price")).replace(",", ".")) if extra.get("price") not in (None, "") else None
+    except ValueError:
+        p = None
+    if p is not None and p >= 0:
+        out["price"] = round(p, 2)
+    # periodic work besides the engine oil: gearbox oil, filters, brake fluid... each by km and/or months
+    svcs = []
+    for d in extra.get("services") or []:
+        if not isinstance(d, dict) or not str(d.get("name") or "").strip():
+            continue
+        s = {"name": str(d["name"]).strip()[:40]}
+        for k in ("every_km", "every_months", "last_km"):
+            n = num(d.get(k))
+            if n is not None and n > 0:
+                s[k] = n
+        if _date(d.get("last_date")) and len(str(d.get("last_date"))) >= 10:
+            s["last_date"] = _date(d["last_date"])
+        if str(d.get("note") or "").strip():
+            s["note"] = str(d["note"]).strip()[:120]
+        svcs.append(s)
+    if svcs:
+        out["services"] = svcs[:20]
+    # what was done and when (the car's service book)
+    log = []
+    for d in extra.get("log") or []:
+        if not isinstance(d, dict) or not str(d.get("what") or "").strip() or not _date(d.get("date")):
+            continue
+        e = {"date": _date(d["date"]), "what": str(d["what"]).strip()[:80]}
+        n = num(d.get("km"))
+        if n is not None and n > 0:
+            e["km"] = n
+        try:
+            c = float(str(d.get("cost")).replace(",", ".")) if d.get("cost") not in (None, "") else None
+        except ValueError:
+            c = None
+        if c is not None and c >= 0:
+            e["cost"] = round(c, 2)
+        if str(d.get("note") or "").strip():
+            e["note"] = str(d["note"]).strip()[:200]
+        if str(d.get("doc") or "").strip():   # the paper with the invoice
+            e["doc"] = int(d["doc"]) if str(d["doc"]).isdigit() else str(d["doc"]).strip()[:40]
+        log.append(e)
+    if log:
+        out["log"] = sorted(log, key=lambda e: e["date"])[-200:]
     return out

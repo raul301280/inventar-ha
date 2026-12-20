@@ -1,4 +1,4 @@
-"""SQLite storage for locations (sites, rooms, shelves, cupboards, boxes) and items."""
+"""SQLite storage for locations (sites, rooms, zones, cupboards, shelves, drawers, boxes, bags) and items."""
 import json
 import sqlite3
 import time
@@ -9,7 +9,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS locations (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     parent_id   INTEGER REFERENCES locations(id) ON DELETE SET NULL,
-    kind        TEXT NOT NULL DEFAULT 'box',   -- site | room | shelf | cupboard | box | car
+    kind        TEXT NOT NULL DEFAULT 'box',   -- site | room | zone | cupboard | shelf | drawer | box | car
     name        TEXT NOT NULL,
     code        TEXT UNIQUE,                   -- e.g. K-03, printed on the QR label
     theme       TEXT DEFAULT '',               -- what belongs here: "unelte electrice"
@@ -103,12 +103,13 @@ class DB:
                 ("locations", "extra", "TEXT DEFAULT ''"),  # JSON; a car: plate, TÜV, oil change, km
                 ("items", "kind", "TEXT DEFAULT ''"),       # '' | roti | filament | electronic | chimice | sport
                 ("items", "extra", "TEXT DEFAULT ''"),      # JSON with the fields of that kind
-                ("items", "cond", "TEXT DEFAULT ''"),       # '' (works) | defect | de reparat | pentru piese | de vândut | de aruncat
+                ("items", "cond", "TEXT DEFAULT ''"),       # '' (works) | de rezervă | incomplet | defect | de reparat | pentru piese | ...
                 ("items", "owner", "TEXT DEFAULT ''"),      # whose it is
                 ("items", "size", "TEXT DEFAULT ''"),       # shoe size, "4 persoane", "27 inch"
                 ("items", "expires", "TEXT DEFAULT ''"),    # YYYY-MM-DD: sprays, paints, first-aid kit
                 ("items", "note", "TEXT DEFAULT ''"),       # to remember next time: "cablul e slăbit, nu-l împrumuta"
                 ("items", "ean", "TEXT DEFAULT ''"),        # the product's barcode
+                ("items", "cond_note", "TEXT DEFAULT ''"),  # what is wrong or missing: "acumulatorul", "lipsește sursa"
                 ("locations", "profile", "TEXT DEFAULT ''"),  # '' = everyone's (Comun), else whose (profiles.id)
                 ("locations", "level", "INTEGER"),          # on a shelf: 1 = the bottom shelf board
                 ("locations", "pos", "INTEGER"),            # on that board: 1 = leftmost
@@ -118,11 +119,21 @@ class DB:
                     c.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
             if not c.execute("SELECT 1 FROM locations LIMIT 1").fetchone():
                 now = time.time()
-                for name, code in (("Casă", "C"), ("Keller", "K"), ("Hală", "H")):
+                for name, code in (("Casă", "C"), ("Keller", "K"), ("Hală", "H"), ("Garaj", "G")):
                     c.execute(
                         "INSERT INTO locations(kind,name,code,updated) VALUES('site',?,?,?)",
                         (name, code, now),
                     )
+            # 1.2: the shared garage of the block is a location of its own. Only once, so that a garage
+            # deleted later stays deleted, and not when one already exists under any name with "garaj".
+            if not c.execute("SELECT 1 FROM settings WHERE key='seed_garaj'").fetchone():
+                sites = c.execute("SELECT name, code FROM locations WHERE kind='site'").fetchall()
+                if not any("garaj" in (n or "").lower() or "garage" in (n or "").lower() for n, _ in sites):
+                    used = {(cd or "").upper() for _, cd in sites}
+                    code = next((x for x in ("G", "GR", "GB") if x not in used), "")
+                    if code:
+                        c.execute("INSERT INTO locations(kind,name,code,updated) VALUES('site','Garaj',?,?)", (code, time.time()))
+                c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('seed_garaj','true')")
 
     @contextmanager
     def conn(self):
@@ -227,16 +238,45 @@ class DB:
                 n = max(n, int(code[len(prefix) + 1 :]))
         return f"{prefix}-{n + 1:02d}"
 
-    def delete_location(self, lid):
+    def delete_location(self, lid, contents="none", by=""):
+        """What was inside: "none" stays without a place (a car's tires), "up" goes one level up, into the place
+        that held it (a box taken off a shelf leaves its things on the shelf), "all" is deleted with it: the places
+        inside and the things in them (kept as deleted, like any deleted thing). Returns the deleted place ids."""
+        now = time.time()
         with self.conn() as c:
-            c.execute("UPDATE locations SET parent_id=NULL WHERE parent_id=?", (lid,))
-            c.execute("UPDATE items SET location_id=NULL WHERE location_id=?", (lid,))
-            c.execute("DELETE FROM locations WHERE id=?", (lid,))
+            row = c.execute("SELECT parent_id FROM locations WHERE id=?", (lid,)).fetchone()
+            if row is None:
+                return []
+            gone = [lid]
+            if contents == "all":
+                kids = {}
+                for r in c.execute("SELECT id, parent_id FROM locations"):
+                    kids.setdefault(r["parent_id"], []).append(r["id"])
+                i = 0
+                while i < len(gone):
+                    gone += [k for k in kids.get(gone[i], []) if k not in gone]
+                    i += 1
+                q = ",".join("?" * len(gone))
+                for r in c.execute(f"SELECT id FROM items WHERE deleted IS NULL AND location_id IN ({q})", gone).fetchall():
+                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (r["id"], "delete", "cu locul", by, now))
+                c.execute(f"UPDATE items SET deleted=?, updated=? WHERE deleted IS NULL AND location_id IN ({q})", (now, now, *gone))
+            else:
+                to = row["parent_id"] if contents == "up" else None
+                for r in c.execute("SELECT id FROM items WHERE deleted IS NULL AND location_id=?", (lid,)).fetchall():
+                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (r["id"], "move", f"{lid}->{to}", by, now))
+                c.execute("UPDATE items SET location_id=?, updated=?, last_moved=? WHERE location_id=?", (to, now, now, lid))
+                c.execute("UPDATE locations SET parent_id=?, updated=? WHERE parent_id=?", (to, now, lid))
+            q = ",".join("?" * len(gone))
+            c.execute(f"UPDATE items SET trip_to=NULL WHERE trip_to IN ({q})", gone)
+            c.execute(f"UPDATE locations SET trip_to=NULL WHERE trip_to IN ({q})", gone)
+            for g in reversed(gone):   # the innermost first
+                c.execute("DELETE FROM locations WHERE id=?", (g,))
+            return gone
 
     def save_item(self, data: dict, by: str = ""):
         fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name",
                   "price", "bought", "warranty_until", "shop", "receipt", "trip_to",
-                  "kind", "extra", "cond", "owner", "size", "expires", "note", "ean"]
+                  "kind", "extra", "cond", "cond_note", "owner", "size", "expires", "note", "ean"]
         vals = {k: data[k] for k in fields if k in data}
         if isinstance(vals.get("extra"), dict):
             vals["extra"] = json.dumps(vals["extra"], ensure_ascii=False)
