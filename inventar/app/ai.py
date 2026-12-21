@@ -361,3 +361,51 @@ Răspunde DOAR cu JSON:
   "tags": ["6-12 cuvinte de căutare: sinonime în română, germană și engleză, categoria, la ce folosește"],
   "description": "o propoziție scurtă despre obiect, sau \"\" dacă nu știi nimic sigur",
   "kind": "", "extra": {{}}, "size": "", "expires": ""}}"""
+
+AD = """Ești un vânzător cu experiență pe Kleinanzeigen.de. Utilizatorul vrea să vândă lucrul de mai jos ({photos} poze cu el).
+Ce știe aplicația despre el:
+{facts}
+
+Scrie anunțul ÎN GERMANĂ, cinstit și clar, ca un particular:
+- "title": cel mult 65 de caractere; întâi ce e (marca, modelul, tipul), apoi ce contează (mărime, stare, accesorii).
+  Pe Kleinanzeigen se caută doar în titlu.
+- "text": 400-1200 de caractere, rânduri scurte: ce e, date tehnice și mărimi văzute sau știute, starea cinstit (urme de folosire,
+  ce lipsește sau ce e defect, cum scrie la „Stare”), ce e inclus, „Abholung” (și „Versand möglich” doar dacă e mic și ușor),
+  iar la final „Privatverkauf, keine Garantie oder Rücknahme.”. Fără nume, adrese, telefoane, e-mail sau locul din casă.
+  Nu inventa date tehnice, an sau preț de cumpărare pe care nu le vezi în poze sau în listă.
+- "zustand": una din "Neu", "Sehr Gut", "Gut", "In Ordnung", "Defekt" (defect sau pentru piese = "Defekt").
+- "price": preț de pornire în euro întregi, realist pentru un lucru folosit în Germania (de obicei 30-60 % din prețul nou,
+  mai puțin dacă e vechi sau defect); null dacă nu ai nicio idee.
+- "ptype": "VB" de obicei, "Festpreis" doar la lucruri sub 10 €, "Zu verschenken" dacă nu valorează nimic.
+- "category": categoria potrivită de pe Kleinanzeigen, în germană, ca „Heimwerken > Werkzeug”.
+- "search": 2-4 cuvinte în germană cu care găsești anunțuri asemănătoare, ca să compari prețul.
+- "note": în ROMÂNĂ, o frază scurtă despre preț și ce să verifice înainte (ex. „Modele la fel se vând cu 40-60 €.”).
+Răspunde DOAR cu JSON:
+{{"title": "...", "text": "...", "zustand": "Gut", "price": 40, "ptype": "VB", "category": "...", "search": "...", "note": "..."}}"""
+
+REORG = """Ești un organizator profesionist al casei. Utilizatorul ține lucruri în mai multe locații (casa, beciul/Keller,
+o hală în altă localitate, garajul comun al blocului). Propune ce merită mutat, după CÂT DE DES e folosit fiecare lucru,
+după sezon și după condițiile fiecărei locații:
+- ce e folosit des (de mai multe ori în ultimele 6 luni), dar stă departe (hală, garaj, Keller) → mai aproape, acasă;
+- ce nu mai e folosit de mult (de peste un an) și stă acasă → Keller sau hală (lucrurile mari sau de sezon: hală);
+- ce e de sezon: când vine sezonul → acasă; când s-a terminat → înapoi;
+- nimic sensibil la frig sau umezeală în locuri reci sau umede (vezi condițiile); lucrurile din același set rămân împreună;
+- o cutie întreagă se mută ca un tot ("k": "box"), nu lucru cu lucru, când tot ce e în ea are același motiv.
+Cel mult 12 mutări, cele mai folositoare. Fără mutări fără un motiv clar din date: un lucru cu „ultima dată: necunoscut”
+nu se mută doar din cauza asta. "to" e id-ul unei locații, camere, zone, dulap, raft sau cutii din listele de mai jos.
+
+Locații:
+{sites}
+Sezon: {seasons}
+
+Lucruri (id | nume | unde e | cât e folosit | ultima dată | sezon | mărime):
+{items}
+
+Cutii:
+{boxes}
+
+Alte locuri:
+{places}
+
+Răspunde DOAR cu JSON:
+{{"moves": [{{"k": "item", "id": 12, "to": 3, "why": "motiv scurt, în română"}}], "tips": ["cel mult 3 sfaturi scurte"]}}"""

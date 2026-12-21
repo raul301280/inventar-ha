@@ -550,7 +550,8 @@ function vHome() {
       <div class="grid2"><a class="btn" href="#places">Locuri și cutii</a><a class="btn" href="#cars">Mașini și roți</a>
         <a class="btn" href="#acte">Acte și dosare</a><a class="btn" href="#stari">Stări: rezervă, de reparat</a>
         <button class="btn" data-act="findphoto">Unde îi e locul? (poză)</button><button class="btn" data-go="triage">Grămadă (o poză, multe lucruri)</button>
-        <button class="btn" data-act="plan">Plan de cutii</button><a class="btn" href="#notify">Mementouri pe telefon</a></div>
+        <button class="btn" data-act="plan">Plan de cutii</button><a class="btn" href="#notify">Mementouri pe telefon</a>
+        <a class="btn" href="#ordine">Ce nu mai folosești</a><a class="btn" href="#mutari">Ce merită mutat</a></div>
       ${sites().length ? `<div class="label">Vedere 3D</div><div class="chips">${sites().map(st => `<a class="chip" href="#view3d/${esc(st.id)}" style="text-decoration:none">${I.cube} ${esc(st.name)}</a>`).join('')}</div>` : ''}
       ${standalone() || onTailnet() ? '' : `<a class="card" href="#phone" style="text-decoration:none"><div class="thumb">${I.phone}</div><div class="col grow" style="gap:2px"><b>Pe telefon, și fără semnal</b><span class="muted small">Instalezi aplicația pe telefon, ca să meargă și în Keller sau la hală.</span></div></a>`}`;
   }
@@ -927,7 +928,212 @@ function vItem(id) {
       <button class="btn ${it.out_note ? 'pri' : ''}" data-act="i-out" data-id="${esc(it.id)}">${it.out_note ? 'L-am pus înapoi' : 'Am scos-o'}</button>
       <button class="btn danger" data-act="i-del" data-id="${esc(it.id)}">Șterge</button>
     </div>
+    ${useBlock(it)}
     ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div>${sibs.map(it => itemCard(it)).join('')}` : ''}`;
+}
+
+// ---------------- 1.3: what is not used any more, what to sell or give away, what to move ----------------
+// The app counts a thing as used when it is taken out or put back, when its way is opened („Cum ajungi”)
+// or when „L-am folosit” is pressed. At the start it knows nothing: the person says it, on the thing's page.
+const DAY = 86400;
+const FATE = { vand: 'De vândut', dau: 'De dat', arunc: 'De aruncat sau reciclat', pastrez: 'Îl păstrez' };
+// „de vândut” and „de aruncat” chosen as a condition before 1.3 count too
+const fateOf = it => it.fate || (it.cond === 'de vândut' ? 'vand' : it.cond === 'de aruncat' ? 'arunc' : '');
+const nowS = () => Date.now() / 1000;
+function agoText(ts) {
+  if (!ts) return '';
+  const d = Math.floor((nowS() - ts) / DAY);
+  if (d < 1) return 'azi'; if (d < 2) return 'ieri'; if (d < 31) return `acum ${nr(d, 'zi', 'zile')}`;
+  const m = Math.round(d / 30.4); if (m < 12) return `acum ${nr(m, 'lună', 'luni')}`;
+  const y = Math.floor(m / 12); return `acum ${nr(y, 'an', 'ani')}${m % 12 >= 6 ? ' și jumătate' : ''}`;
+}
+// which location is the house, the cellar, the hall and the garage: by their letter, or by their name
+function siteRole(st) {
+  if (!st) return '';
+  const n = norm(st.name), c = (st.code || '').toUpperCase();
+  return c === 'C' || /^(casa|acasa|home)/.test(n) ? 'casa' : c === 'K' || /keller|beci|pivnita/.test(n) ? 'keller'
+    : c === 'H' || /hala|halle/.test(n) ? 'hala' : /garaj|garage/.test(n) ? 'garaj' : '';
+}
+const siteBy = role => sites().find(st => siteRole(st) === role);
+const upOf = id => { const o = [], seen = new Set(); let l = loc(id); while (l && !seen.has(String(l.id))) { seen.add(String(l.id)); o.push(l); l = loc(l.parent_id); } return o; };
+const inCar = id => upOf(id).some(l => l.kind === 'car');
+const NOT_TRACKED = new Set(['act', 'lucrare', 'roti']);   // papers, jobs for a car and wheel sets have their own pages
+const realItem = it => !String(it.id).startsWith('tmp-');
+function unusedList(months) {
+  const now = nowS(), lim = now - months * 30.4 * DAY;
+  return S.items.filter(it => {
+    if (!realItem(it) || NOT_TRACKED.has(it.kind) || it.out_note || inCar(it.location_id)) return false;
+    const f = fateOf(it);
+    if (f && f !== 'pastrez') return false;
+    if (f === 'pastrez' && (it.fate_at || 0) > now - 365 * DAY) return false;   // "keep it": not asked again for a year
+    const last = it.used || it.created || now;
+    return last < (it.season ? Math.min(lim, now - 18 * 30.4 * DAY) : lim);    // seasonal things: a season may pass unused
+  }).sort((a, b) => (a.used || a.created) - (b.used || b.created));
+}
+// what is worth moving between the house, the cellar and the hall, from how often things are used and from the seasons
+function moveIdeas() {
+  const now = nowS(), home = siteBy('casa'), cellar = siteBy('keller'), hall = siteBy('hala');
+  if (!home) return [];
+  const off = JSON.parse(localStorage.getItem('moveOff') || '{}');
+  const free = (k, id) => !(off[k + ':' + id] > now - 90 * DAY);    // "Nu acum": not again for 90 days
+  const out = [], taken = new Set();
+  const add = (k, x, to, why) => { if (!to || taken.has(k + ':' + x.id) || !free(k, x.id) || x.trip_to) return; taken.add(k + ':' + x.id); out.push({ k, id: x.id, to: to.id, why }); };
+  const at = id => siteOf(id);
+  const boxes = S.locations.filter(l => l.kind === 'box' && !inCar(l.id));
+  const itemsIn = b => { const ids = new Set([String(b.id), ...descOf(b.id).map(x => String(x.id))]); return S.items.filter(i => ids.has(String(i.location_id))); };
+  // used often, but far away
+  for (const b of boxes) {
+    const st = at(b.id); if (!st || siteRole(st) === 'casa') continue;
+    const n = itemsIn(b).reduce((s, i) => s + (i.uses || 0), 0);
+    if (n >= 3) { add('loc', b, home, `Ai scos lucruri din ea de ${nr(n, 'dată', 'ori')} în ultimele 6 luni`); itemsIn(b).forEach(i => taken.add('item:' + i.id)); }
+  }
+  for (const it of S.items) {
+    if (!realItem(it) || NOT_TRACKED.has(it.kind) || inCar(it.location_id) || (it.uses || 0) < 2) continue;
+    const st = at(it.location_id); if (!st || siteRole(st) === 'casa') continue;
+    add('item', it, home, `L-ai folosit de ${nr(it.uses, 'dată', 'ori')} în ultimele 6 luni`);
+  }
+  // the seasons: on → home, over → back
+  const se = S.seasons || {};
+  for (const [k, v] of Object.entries(se.now || {})) for (const b of boxes.filter(b => b.season === k)) if (siteRole(at(b.id)) !== 'casa') add('loc', b, home, `Vine sezonul: ${v.label}`);
+  for (const [k, v] of Object.entries(se.ended || {})) for (const b of boxes.filter(b => b.season === k)) if (siteRole(at(b.id)) === 'casa') add('loc', b, hall || cellar, `S-a terminat sezonul: ${v.label}`);
+  // at home, but not used for more than a year
+  for (const it of S.items) {
+    if (!realItem(it) || NOT_TRACKED.has(it.kind) || !it.used || it.used > now - 365 * DAY || fateOf(it) && fateOf(it) !== 'pastrez') continue;
+    if (siteRole(at(it.location_id)) !== 'casa' || inCar(it.location_id)) continue;
+    add('item', it, cellar || hall, `Folosit ultima dată ${agoText(it.used)}`);
+  }
+  return out;
+}
+const ideaOf = m => m.k === 'item' ? itemOf(m.id) : loc(m.id);
+function ideaRow(m) {
+  const x = ideaOf(m); if (!x) return '';
+  const from = m.k === 'item' ? pathOf(x.location_id) : pathOf(x.parent_id), name = m.k === 'item' ? x.name : placeTitle(x);
+  return `<div class="card idea" style="cursor:default;align-items:flex-start"><div class="col grow" style="gap:4px;min-width:0">
+      <a href="#${m.k === 'item' ? 'item' : 'loc'}/${esc(x.id)}" style="color:inherit"><b>${m.k === 'loc' ? codeBadge(x) + ' ' : ''}${esc(name)}</b></a>
+      <div class="small">${esc(from || 'fără loc')} → <b>${esc(pathOf(m.to))}</b></div>
+      <div class="muted small">${m.src === 'ai' ? '<span class="pill">AI</span> ' : ''}${esc(m.why || '')}</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap"><button class="chip on" data-act="mv-trip" data-k="${m.k}" data-id="${esc(x.id)}" data-to="${esc(m.to)}">Pe lista de drum</button>
+        <button class="chip" data-act="mv-off" data-k="${m.k}" data-id="${esc(x.id)}">Nu acum</button></div></div></div>`;
+}
+function vMoves() {
+  const rules = moveIdeas(), seen = new Set(rules.map(m => m.k + ':' + m.id));
+  const off = JSON.parse(localStorage.getItem('moveOff') || '{}');
+  const ai = (S.reorg?.moves || []).filter(m => !seen.has(m.k + ':' + m.id) && !(off[m.k + ':' + m.id] > nowS() - 90 * DAY) && !ideaOf(m)?.trip_to).map(m => ({ ...m, src: 'ai' }));
+  const r = S.reorg || {};
+  return `<div class="row">${backBtn('#')}<h2 class="grow">Ce merită mutat</h2>${statusPill()}</div>
+    <div class="muted small">Ce folosești des și stă departe vine acasă. Ce stă degeaba acasă de peste un an merge în Keller sau la hală. Cutiile de sezon vin când începe sezonul și pleacă după. Nimic nu se mută singur: pui pe lista de drum și muți când ajungi acolo.</div>
+    ${rules.length || ai.length ? `<div class="cards">${[...rules, ...ai].map(ideaRow).join('')}</div>` : '<div class="muted">Acum nu e nimic de mutat. Propunerile apar pe măsură ce aplicația vede ce folosești.</div>'}
+    ${r.loading ? spinner('AI-ul se uită la tot inventarul…') : `<button class="btn" data-act="mv-ai">${r.moves ? 'Întreabă AI-ul din nou' : 'Cere și AI-ului propuneri'}</button>`}
+    ${r.error ? `<div class="muted small">${esc(r.error)}</div>` : ''}
+    ${r.moves && !r.moves.length && !r.loading ? '<div class="muted small">AI-ul n-a găsit nimic de mutat.</div>' : ''}
+    ${(r.tips || []).length ? `<div class="list">${r.tips.map(t => `<div class="small">${esc(t)}</div>`).join('')}</div>` : ''}`;
+}
+function vOrder() {
+  const months = +(localStorage.getItem('unusedMonths') || 12);
+  const by = f => S.items.filter(it => realItem(it) && fateOf(it) === f);
+  const sell = by('vand'), give = by('dau'), toss = by('arunc'), un = unusedList(months);
+  const line = (it, more) => `<div class="hist"><a class="col grow" style="gap:2px;min-width:0;color:inherit;text-decoration:none" href="#item/${esc(it.id)}"><b>${esc(it.name)}${it.qty > 1 ? ` <span class="muted">×${it.qty}</span>` : ''}</b>
+      <span class="muted small">${esc(pathOf(it.location_id) || 'fără loc')}${more ? ' · ' + more : ''}</span></a>`;
+  const sellRow = it => line(it, it.ad?.listed ? `anunț online din ${esc(new Date(it.ad.listed * 1000).toLocaleDateString('ro-RO'))}` : it.ad?.title ? 'anunț scris' : 'fără anunț')
+    + `<a class="chip on" href="#anunt/${esc(it.id)}">Anunț</a></div>`;
+  const goneRow = it => line(it, '') + `<button class="chip" data-act="o-gone" data-id="${esc(it.id)}">Nu-l mai am</button></div>`;
+  const unRow = it => line(it, it.used ? 'folosit ultima dată ' + esc(agoText(it.used)) : 'nefolosit de când e în inventar, ' + esc(agoText(it.created)))
+    + `<button class="chip" data-act="o-what" data-id="${esc(it.id)}">Ce fac?</button></div>`;
+  const span = [[6, '6 luni'], [12, '1 an'], [24, '2 ani']];
+  return `<div class="row">${backBtn('#')}<h2 class="grow">Ce nu mai folosești</h2>${statusPill()}</div>
+    <div class="muted small">Aplicația ține minte când folosești un lucru: când îl scoți sau îl pui înapoi, când deschizi „Cum ajungi” la el sau apeși „L-am folosit”. La început nu știe nimic, așa că la lucrurile vechi îi spui tu, din pagina lor.</div>
+    ${sell.length ? `<h2>De vândut</h2><div class="list">${sell.map(sellRow).join('')}</div>` : ''}
+    ${give.length ? `<h2>De dat</h2><div class="list">${give.map(goneRow).join('')}</div>` : ''}
+    ${toss.length ? `<h2>De aruncat sau reciclat</h2><div class="list">${toss.map(goneRow).join('')}</div>` : ''}
+    <h2>Nefolosite de ${span.find(s => s[0] === months)?.[1] || months + ' luni'}</h2>
+    <div class="seg" role="radiogroup" aria-label="De cât timp">${span.map(([m, t]) => `<button class="${m === months ? 'on' : ''}" data-act="o-span" data-id="${m}" role="radio" aria-checked="${m === months}">${t}</button>`).join('')}</div>
+    ${un.length ? `<div class="list">${un.slice(0, 80).map(unRow).join('')}</div>${un.length > 80 ? `<div class="muted small">și încă ${un.length - 80}</div>` : ''}`
+      : '<div class="muted">Nimic. Lucrurile apar aici când n-au mai fost folosite atâta timp.</div>'}
+    <a class="btn" href="#mutari">Ce merită mutat între casă, Keller și hală</a>`;
+}
+// on the thing's page: when it was last used, and what happens to it
+function useBlock(it) {
+  if (NOT_TRACKED.has(it.kind) || !realItem(it)) return '';
+  const f = fateOf(it);
+  return `<div class="use-row"><div class="grow small">Folosit ultima dată: <b>${it.used ? esc(agoText(it.used)) : 'nu știu'}</b>${it.uses ? ` <span class="muted">· de ${nr(it.uses, 'dată', 'ori')} în ultimele 6 luni</span>` : ''}</div>
+      <button class="chip" data-act="i-when" data-id="${esc(it.id)}">Când?</button><button class="chip on" data-act="i-used" data-id="${esc(it.id)}">L-am folosit</button></div>
+    ${f && f !== 'pastrez' ? `<div class="fate"><b>${esc(FATE[f])}</b>${f === 'vand' ? ` · <a href="#anunt/${esc(it.id)}">${it.ad?.title ? 'Anunțul pentru Kleinanzeigen' : 'Fă anunțul pentru Kleinanzeigen'}</a>` : ''}
+      <button class="chip" data-act="i-fate" data-id="${esc(it.id)}">Schimbă</button></div>`
+      : `<button class="btn" data-act="i-fate" data-id="${esc(it.id)}">Nu-l mai folosesc: îl vând, îl dau…</button>`}`;
+}
+const WHEN = [['0', 'Azi'], ['15', 'Luna asta'], ['180', 'Anul ăsta'], ['550', 'Acum 1–2 ani'], ['1100', 'De peste 2 ani'], ['x', 'Nu știu']];
+async function askWhen(it) {
+  const c = await choose(`Când ai folosit ultima dată „${it.name}”?`, WHEN); if (c == null) return;
+  await enqueue({ t: 'patch', id: it.id, data: { used: c === 'x' ? null : Math.round(nowS() - +c * DAY) } });
+}
+async function askFate(it) {
+  const f = fateOf(it);
+  const c = await choose(`Ce faci cu „${it.name}”?`, [['vand', 'Îl vând: fac anunț pe Kleinanzeigen'], ['dau', 'Îl dau cuiva'], ['arunc', 'Îl arunc sau îl reciclez'],
+    ['pastrez', 'Îl păstrez (nu mai întreb un an)'], ...(f && f !== 'pastrez' ? [['', 'Îl folosesc în continuare']] : []), ['used', 'L-am folosit de curând']]);
+  if (c == null) return;
+  if (c === 'used') return enqueue({ t: 'patch', id: it.id, data: { used: Math.round(nowS()) } });
+  // a condition "de vândut" / "de aruncat" from before is replaced by the decision
+  const data = { fate: c, ...(['de vândut', 'de aruncat'].includes(it.cond) ? { cond: '' } : {}) };
+  await enqueue({ t: 'patch', id: it.id, data });
+  if (c === 'vand') location.hash = '#anunt/' + it.id;
+  else toast(c === 'pastrez' ? 'Bine, nu mai întreb un an' : c ? `${FATE[c]}: e în „Ce nu mai folosești”` : 'Bine');
+}
+// opening the way to a thing counts as using it (once a day)
+function markUsed(id) {
+  const it = itemOf(id); if (!it || !realItem(it) || NOT_TRACKED.has(it.kind) || (it.used && it.used > nowS() - DAY)) return;
+  enqueue({ t: 'patch', id: it.id, data: { used: Math.round(nowS()) } }, () => {});
+}
+
+// ---- the ad for Kleinanzeigen ----
+const ZUSTAND = ['Neu', 'Sehr Gut', 'Gut', 'In Ordnung', 'Defekt'], PTYPES = [['VB', 'VB (de negociat)'], ['Festpreis', 'Preț fix'], ['Zu verschenken', 'Gratis (Zu verschenken)']];
+const adPhotos = it => [...(it.photo ? [it.photo] : []), ...(it.photos || []).map(p => p.file)].map(f => 'photos/' + f);
+const kaSearch = q => 'https://www.kleinanzeigen.de/s-' + encodeURIComponent(norm(q).replace(/[^a-z0-9ß]+/g, '-').replace(/^-|-$/g, '')) + '/k0';
+function vAd(id) {
+  const it = itemOf(id); if (!it) return `<div class="row">${backBtn('#ordine')}<h2>Obiectul nu mai e în inventar</h2></div>`;
+  const a = it.ad || {}, busy = S.adBusy === String(it.id), ph = adPhotos(it);
+  return `<div class="row">${backBtn('#item/' + it.id)}<h2 class="grow">Anunț: ${esc(it.name)}</h2>${statusPill()}</div>
+    ${ph.length ? `<div class="gal-row">${ph.map(u => `<img class="ad-ph" src="${esc(u)}" alt="">`).join('')}</div>` : '<div class="muted small">Nu are poze. Un anunț cu poze se vinde mult mai repede: adaugă din pagina lucrului.</div>'}
+    ${busy ? spinner('AI-ul se uită la poze și scrie anunțul în germană…') : ''}
+    ${!a.title ? (busy ? '' : `<div class="muted small">AI-ul se uită la poze și la ce știe aplicația despre el și scrie titlul și textul în germană, cu starea și un preț de pornire. Le poți schimba înainte să le copiezi.</div>
+      <button class="btn pri" data-act="ad-gen" data-id="${esc(it.id)}">Scrie anunțul cu AI</button>`) : `
+    <label class="f"><span>Titlu: <span id="ad-n">${a.title.length}</span> din cel mult 65 de caractere</span><input id="ad-title" maxlength="65" value="${esc(a.title)}"></label>
+    <label class="f">Text<textarea id="ad-text" rows="12" maxlength="4000">${esc(a.text || '')}</textarea></label>
+    <div class="row"><label class="f grow">Preț (€)<input id="ad-price" type="number" min="0" step="1" inputmode="numeric" value="${a.price ?? ''}"></label>
+      <label class="f grow">Preț<select id="ad-ptype">${PTYPES.map(([v, t]) => `<option value="${v}" ${a.ptype === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label></div>
+    <label class="f">Zustand (starea)<select id="ad-zustand"><option value="">—</option>${ZUSTAND.map(z => `<option ${a.zustand === z ? 'selected' : ''}>${z}</option>`).join('')}</select></label>
+    ${a.category ? `<div class="small">Categoria pe Kleinanzeigen: <b>${esc(a.category)}</b></div>` : ''}
+    ${a.note ? `<div class="hint">${esc(a.note)}</div>` : ''}
+    <div class="grid2"><button class="btn" data-act="ad-copy" data-k="title" data-id="${esc(it.id)}">Copiază titlul</button><button class="btn" data-act="ad-copy" data-k="text" data-id="${esc(it.id)}">Copiază textul</button>
+      ${ph.length ? `<button class="btn" data-act="ad-photos" data-id="${esc(it.id)}">${navigator.canShare ? 'Trimite pozele' : 'Salvează pozele'}</button>` : ''}
+      ${a.search ? `<a class="btn" href="${esc(kaSearch(a.search))}" target="_blank" rel="noopener">Prețuri la anunțuri asemănătoare</a>` : ''}
+      <a class="btn pri" href="https://www.kleinanzeigen.de/p-anzeige-aufgeben.html" target="_blank" rel="noopener" data-act="ad-open" data-id="${esc(it.id)}">Deschide Kleinanzeigen</a>
+      <button class="btn" data-act="ad-gen" data-id="${esc(it.id)}" ${busy ? 'disabled' : ''}>Scrie-l din nou</button></div>
+    <div class="muted small">Pe Kleinanzeigen alegi categoria, lipești titlul și textul, pui prețul și pozele. Pozele salvate pentru anunț le poți șterge după ce l-ai pus.</div>
+    <div class="label">După ce l-ai pus</div>
+    <div class="grid2"><button class="btn" data-act="ad-listed" data-id="${esc(it.id)}">${a.listed ? 'Online din ' + esc(new Date(a.listed * 1000).toLocaleDateString('ro-RO')) : 'L-am pus pe Kleinanzeigen'}</button>
+      <button class="btn pri" data-act="ad-sold" data-id="${esc(it.id)}">Vândut</button></div>`}`;
+}
+// what is typed on the ad's page, kept with the thing (it is also seen on the PC)
+async function saveAd(id, more = {}) {
+  const it = itemOf(id); if (!it?.ad || !$('#ad-title')) return;
+  const p = $('#ad-price').value.trim();
+  const ad = { ...it.ad, title: $('#ad-title').value.trim(), text: $('#ad-text').value, price: p === '' ? null : Math.round(+p), ptype: $('#ad-ptype').value, zustand: $('#ad-zustand').value, ...more };
+  if (JSON.stringify(ad) !== JSON.stringify(it.ad)) await enqueue({ t: 'patch', id: it.id, data: { ad } }, () => {});
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch {   // not on https: the old way
+    const ta = document.createElement('textarea'); ta.value = t; ta.style.cssText = 'position:fixed;opacity:0'; document.body.append(ta); ta.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch { } ta.remove(); return ok;
+  }
+}
+async function sharePhotos(it) {
+  const files = await Promise.all(adPhotos(it).map(async (u, i) => new File([await (await fetch(u)).blob()], `${norm(it.name).replace(/[^a-z0-9]+/g, '-').slice(0, 40) || 'poza'}-${i + 1}.jpg`, { type: 'image/jpeg' })));
+  if (navigator.canShare && navigator.canShare({ files })) {
+    try { await navigator.share({ files, title: it.ad?.title || it.name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  for (const f of files) { const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 10000); }
+  toast(`Am salvat ${nr(files.length, 'poză', 'poze')} în Descărcări`);
 }
 
 // ---------------- cars: TÜV, oil, km, tires ----------------
@@ -1721,7 +1927,7 @@ function vSettings() {
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.2.0</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.3.0</div>`;
 }
 
 // A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
@@ -1754,17 +1960,20 @@ function render() {
   else if (h.startsWith('#place/')) html = vPlace(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#product/')) html = vProduct(decodeURIComponent(h.slice(9)));
   else if (h.startsWith('#view3d/')) html = v3d(decodeURIComponent(h.slice(8)));
-  else if (h.startsWith('#route/')) html = vRoute(decodeURIComponent(h.slice(7)));
+  else if (h.startsWith('#route/')) { const rid = decodeURIComponent(h.slice(7)); markUsed(rid); html = vRoute(rid); }
   else if (h.startsWith('#marks/')) html = vMarks(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#task/')) { const [c, t] = h.slice(6).split('/'); html = vTask(decodeURIComponent(c), t === 'idee' ? 'idee' : 'problema'); }
   else if (h === '#acte' || h === '#acte/vechi') html = vDocs(h === '#acte/vechi' ? 'vechi' : '');
   else if (h === '#stari') html = vStates();
   else if (h === '#doclink') html = vDocLink();
+  else if (h === '#ordine') html = vOrder();
+  else if (h === '#mutari') html = vMoves();
+  else if (h.startsWith('#anunt/')) html = vAd(decodeURIComponent(h.slice(7)));
   else html = vHome();
   const focus = document.activeElement; const fid = focus?.id || null; const fact = focus?.dataset?.act; const fi = focus?.dataset?.i; const fb = focus?.dataset?.b;
   const pos = focus?.selectionStart;
   $('#view').innerHTML = html;
-  document.body.classList.toggle('wide', /^(#?$|#places$|#cars$|#trip$|#pick$|#loc\/|#view3d\/|#acte|#stari$|#doclink$)/.test(h));   // lists: two columns on a PC
+  document.body.classList.toggle('wide', /^(#?$|#places$|#cars$|#trip$|#pick$|#loc\/|#view3d\/|#acte|#stari$|#doclink$|#ordine$|#mutari$)/.test(h));   // lists: two columns on a PC
   $('#bar').style.display = ['#new', '#pick', '#scanres', '#triage', '#plan'].includes(h) || h.startsWith('#car-edit/') || h.startsWith('#place/') || h.startsWith('#task/') ? 'none' : '';
   // keep the cursor where it was while typing
   let el = null;
@@ -2284,6 +2493,7 @@ document.addEventListener('input', e => {
   if (t.id === 'pf-code' && S.placeDraft) S.placeDraft.autoCode = false;
   if (t.id === 'pr-name' && S.product) S.product.name = t.value;
   if (t.id === 'q3d') { S.q3d = t.value; render(); return; }
+  if (t.id === 'ad-title') { const n = $('#ad-n'); if (n) n.textContent = t.value.length; return; }
   if (t.id === 'docq') { S.docQ = t.value; render(); return; }
   if (t.id === 'dl-q' && S.docLink) { S.docLink.q = t.value; render(); return; }
   if (t.id?.startsWith('tk-') && S.task) { S.task[{ 'tk-name': 'name', 'tk-desc': 'desc', 'tk-parts': 'parts', 'tk-cost': 'cost', 'tk-due': 'due' }[t.id]] = t.value; }
@@ -2340,6 +2550,37 @@ document.addEventListener('click', async e => {
   const el = e.target.closest('[data-act]'); if (!el || el.tagName === 'INPUT') return;
   const a = el.dataset.act, id = el.dataset.id, i = el.dataset.i, b = el.dataset.b;
   switch (a) {
+    case 'i-used': { const it = itemOf(id); if (!it) break; await enqueue({ t: 'patch', id: it.id, data: { used: Math.round(nowS()) } }); toast('Notat: l-ai folosit azi'); break; }
+    case 'i-when': { const it = itemOf(id); if (it) await askWhen(it); break; }
+    case 'i-fate': case 'o-what': { const it = itemOf(id); if (it) await askFate(it); break; }
+    case 'o-span': localStorage.setItem('unusedMonths', id); render(); break;
+    case 'o-gone': { const it = itemOf(id); if (!it) break;
+      if (!await sure(`Ștergi „${it.name}” din inventar? Nu-l mai ai.`, 'Da, șterge-l')) break;
+      await enqueue({ t: 'del', id: it.id }); toast('Șters din inventar'); break; }
+    case 'mv-trip': { const to = +el.dataset.to || el.dataset.to;
+      if (el.dataset.k === 'item') await enqueue({ t: 'patch', id, data: { trip_to: to } }); else await enqueue({ t: 'loc', data: { id: +id || id, trip_to: to } });
+      toast(`Pe lista de drum: du în ${pathOf(to)}`); break; }
+    case 'mv-off': { const off = JSON.parse(localStorage.getItem('moveOff') || '{}'); off[el.dataset.k + ':' + id] = nowS(); localStorage.setItem('moveOff', JSON.stringify(off)); render(); break; }
+    case 'mv-ai': {
+      if (!online()) { toast('Propunerile AI-ului au nevoie de semnal'); break; }
+      S.reorg = { ...(S.reorg || {}), loading: true, error: '' }; render();
+      try { const r = await api('api/ai/reorg', { method: 'POST' }); S.reorg = { moves: r.moves || [], tips: r.tips || [] }; }
+      catch (err) { S.reorg = { error: err.message }; }
+      if (location.hash === '#mutari') render(); break; }
+    case 'ad-gen': { const it = itemOf(id); if (!it) break;
+      if (!online()) { toast('Anunțul îl scrie AI-ul: are nevoie de semnal'); break; }
+      if (!realItem(it)) { toast('Mai așteaptă puțin: lucrul încă se trimite'); break; }
+      S.adBusy = String(it.id); render();
+      try { const r = await api('api/ai/ad/' + it.id, { method: 'POST' }); const x = itemOf(it.id); if (x) x.ad = r.ad; } catch (err) { toast(err.message); }
+      S.adBusy = null; if (location.hash === '#anunt/' + it.id) render(); break; }
+    case 'ad-copy': { await saveAd(id); const ad = itemOf(id)?.ad; if (!ad) break; const title = el.dataset.k === 'title';
+      toast(await copyText(title ? ad.title : ad.text) ? (title ? 'Titlul e copiat' : 'Textul e copiat') : 'Nu pot copia aici: ține apăsat pe text și copiază-l'); break; }
+    case 'ad-photos': { await saveAd(id); const it = itemOf(id); if (it) await sharePhotos(it); break; }
+    case 'ad-open': saveAd(id); break;
+    case 'ad-listed': await saveAd(id, { listed: Math.round(nowS()) }); render(); toast('Notat: anunțul e online'); break;
+    case 'ad-sold': { const it = itemOf(id); if (!it) break; await saveAd(id);
+      if (!await sure(`Vândut! Scot „${it.name}” din inventar?`, 'Da, l-am vândut')) break;
+      await enqueue({ t: 'del', id: it.id }, () => {}); location.hash = '#ordine'; toast('Felicitări! L-am scos din inventar'); break; }
     case 'site': S.site = id ? +id || id : null; localStorage.setItem('site', JSON.stringify(S.site)); render(); break;
     case 'clearphoto': S.photoHits = null; render(); break;
     case 'ph-add': case 'ph-addelse': { const h = S.photoHits; if (!h) break;

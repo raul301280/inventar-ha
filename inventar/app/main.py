@@ -193,7 +193,9 @@ def snapshot(pid: str = ""):
         l["site_id"] = site["id"] if site else None
         l["season"] = seasons_mod.box_season(l) if l["kind"] == "box" else ""
     more = db.photos()
+    uses = db.use_counts(time.time() - 180 * 86400)   # taken out or used in the last half year
     for it in items:
+        it["uses"] = uses.get(it["id"], 0)
         it["path"] = db.path_of(it["location_id"], by_id) if it["location_id"] else ""
         site = db.site_of(it["location_id"], by_id)
         it["site_id"] = site["id"] if site else None
@@ -321,6 +323,7 @@ async def jarvis_sync_loop():
         return
     hdr = {"Authorization": f"Bearer {token}"}
     fails = 0
+    _sync_pending.set()   # once at start
     while True:
         await _sync_pending.wait()
         await asyncio.sleep(3)  # debounce bursts of edits
@@ -429,7 +432,59 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
         d["note"] = str(d["note"] or "").strip()[:500]
     if "ean" in d:
         d["ean"] = re.sub(r"\D", "", str(d["ean"] or ""))[:14]
+    if "used" in d:   # when it was last used; None = nobody knows
+        try:
+            u = float(d["used"]) if d["used"] not in (None, "") else None
+        except (TypeError, ValueError):
+            u = None
+        d["used"] = min(u, time.time() + 60) if u and u > 0 else None
+    if "fate" in d:
+        d["fate"] = d["fate"] if d["fate"] in FATES else ""
+        d["fate_at"] = time.time()
+    if "ad" in d:
+        d["ad"] = clean_ad(d["ad"])
     return d
+
+
+FATES = ("", "vand", "dau", "arunc", "pastrez")   # to sell, to give away, to throw away, to keep (not asked again for a year)
+ZUSTAND = ("Neu", "Sehr Gut", "Gut", "In Ordnung", "Defekt")   # the conditions Kleinanzeigen offers
+PRICE_TYPES = ("VB", "Festpreis", "Zu verschenken")
+
+
+_DANGLING = {"und", "mit", "für", "oder", "inkl", "inkl.", "ohne", "von", "&", "+", "-", "–", "/"}
+
+
+def ad_title(v, n: int = 65) -> str:
+    """At most n characters; a title that is too long is cut after a whole word, not inside one."""
+    s = " ".join(str(v or "").split())
+    if len(s) <= n:
+        return s
+    words = s[:n + 1].split(" ")[:-1] if " " in s[:n + 1] else [s[:n]]
+    while len(words) > 1 and words[-1].lower().strip(",;:") in _DANGLING:
+        words.pop()
+    t = " ".join(words).rstrip(" ,;:-–/")
+    return t if len(t) >= n // 2 else s[:n]
+
+
+def clean_ad(a) -> dict:
+    """A Kleinanzeigen ad: the title has at most 65 characters, the text 4000; prices in whole euros."""
+    a = a if isinstance(a, dict) else {}
+    one = lambda v, n: " ".join(str(v or "").split())[:n]
+    z = str(a.get("zustand") or "").strip().lower()
+    out = {"title": ad_title(a.get("title")), "text": str(a.get("text") or "").strip()[:4000],
+           "zustand": next((x for x in ZUSTAND if x.lower() == z), ""),
+           "ptype": a.get("ptype") if a.get("ptype") in PRICE_TYPES else "VB",
+           "category": one(a.get("category"), 80), "search": one(a.get("search"), 80), "note": one(a.get("note"), 240)}
+    try:
+        price = float(str(a.get("price")).replace("€", "").replace(",", ".").strip()) if a.get("price") not in (None, "") else None
+    except ValueError:
+        price = None
+    out["price"] = int(round(price)) if price is not None and 0 <= price < 1e7 and out["ptype"] != "Zu verschenken" else None
+    try:
+        out["listed"] = float(a["listed"]) if a.get("listed") else None   # when the ad went online
+    except (TypeError, ValueError):
+        out["listed"] = None
+    return out
 
 
 def clean_ai_item(x: dict) -> dict:
@@ -901,6 +956,106 @@ async def api_plan(request: Request, photos: list[UploadFile] = File(...)):
     res = await ask(ai_mod.PLAN.format(sites=ai_mod.sites_context(locs, cond), existing=existing),
                     [ai_jpeg(await p.read(), 1024) for p in photos[:12]])
     return res
+
+
+def item_facts(it: dict, by_id: dict) -> str:
+    """What the app knows about a thing, as lines for a prompt (no person's name, no place in the house)."""
+    k = kinds_mod.KINDS.get(it.get("kind") or "")
+    lines = [f"Nume: {it['name']}"]
+    if it.get("description"):
+        lines.append(f"Descriere: {it['description']}")
+    if it.get("tags"):
+        lines.append(f"Cuvinte: {it['tags']}")
+    if k:
+        lines.append(f"Tip: {k['label']}")
+        for f in k["fields"]:
+            v = (it.get("extra") or {}).get(f["k"])
+            if v in (None, "", False) or f.get("type") in ("car", "ref"):
+                continue
+            if f.get("type") == "select":
+                v = next((o[1] for o in f.get("options", []) if o[0] == v), v)
+            lines.append(f"{f['label']}: {'da' if v is True else v}")
+    if it.get("size"):
+        lines.append(f"Mărime: {it['size']}")
+    if it.get("qty", 1) > 1:
+        lines.append(f"Bucăți: {it['qty']}")
+    cond = it.get("cond") or ""
+    lines.append(f"Stare: {cond or 'funcționează'}" + (f" ({it['cond_note']})" if it.get("cond_note") else ""))
+    if it.get("bought") or it.get("price"):
+        lines.append("Cumpărat: " + ", ".join(x for x in (it.get("bought") or "", f"{it['price']} €" if it.get("price") else "",
+                                                           it.get("shop") or "") if x))
+    if it.get("warranty_until"):
+        lines.append(f"Garanție până pe: {it['warranty_until']}")
+    if it.get("set_name"):
+        mates = [x["name"] for x in db.items() if x["set_name"] == it["set_name"] and x["id"] != it["id"]]
+        if mates:
+            lines.append("Merge împreună cu (din același set): " + ", ".join(mates[:12]))
+    return "\n".join(lines)
+
+
+@app.post("/api/ai/ad/{iid}")
+async def api_ai_ad(iid: int, request: Request):
+    """Something to sell: the AI writes the Kleinanzeigen ad (title, text in German, condition, a price to start from).
+    The ad is kept with the thing, so it can be edited and copied later, also on the PC."""
+    it = db.item(iid)
+    if not it or it.get("deleted"):
+        raise HTTPException(404, "Obiectul nu există")
+    files = ([it["photo"]] if it.get("photo") else []) + [p["file"] for p in db.photos().get(iid, [])]
+    imgs = [ai_jpeg((PHOTOS / Path(f).name).read_bytes()) for f in files[:4] if (PHOTOS / Path(f).name).exists()]
+    _, _, by_id = scope(viewer(request))
+    ad = clean_ad(await ask(ai_mod.AD.format(facts=item_facts(it, by_id), photos=len(imgs)), imgs))
+    ad["listed"] = (it.get("ad") or {}).get("listed")
+    db.save_item({"id": iid, "ad": ad}, by=who(request))
+    return {"ad": ad}
+
+
+@app.post("/api/ai/reorg")
+async def api_ai_reorg(request: Request):
+    """What could move between home, the cellar, the hall and the garage, from how often things are used,
+    the seasons and the conditions of each place. Only suggestions: the app asks before anything moves."""
+    locs, items, by_id, path, cond, site = ctx(viewer(request))
+    if not any(l["kind"] == "site" for l in locs):
+        return {"moves": []}
+    uses = db.use_counts(time.time() - 180 * 86400)
+    now = time.time()
+    in_car = lambda lid: any(by_id.get(x, {}).get("kind") == "car" for x in db.chain(lid, by_id)) if lid else False
+    rows = []
+    for it in items:
+        if it.get("kind") in ("act", kinds_mod.TASK) or not it.get("location_id") or in_car(it["location_id"]):
+            continue
+        used = it.get("used")
+        when = "necunoscut" if not used else ("luna asta" if now - used < 31 * 86400 else f"acum {int((now - used) // (30 * 86400))} luni")
+        rows.append(f"- item {it['id']} | {it['name']} | {path(it['location_id'])} | folosit de {uses.get(it['id'], 0)} ori în 6 luni"
+                    f" | ultima dată: {when} | sezon: {seasons_mod.item_season(it) or '-'} | mărime: {it.get('size') or '-'}")
+        if len(rows) >= 300:
+            break
+    boxes = [f"- box {l['id']} | {path(l['id'])} | temă: {l.get('theme') or '-'} | sezon: {seasons_mod.box_season(l) or '-'}"
+             for l in locs if l["kind"] == "box"][:150]
+    places = [f"- place {l['id']} | {path(l['id'])} | {l['kind']}" for l in locs
+              if l["kind"] in ("site", "room", "zone", "cupboard", "shelf", "drawer") and not in_car(l["id"])][:150]
+    se = seasons_mod.state(dt.date.today(), _cal_events)
+    seasons_txt = "; ".join([f"acum: {v['label']} ({v['reason']})" for v in se["now"].values()]
+                            + [f"s-a terminat: {v['label']}" for v in se["ended"].values()]) or "niciun sezon acum"
+    res = await ask(ai_mod.REORG.format(sites=ai_mod.sites_context(locs, cond), seasons=seasons_txt,
+                                        items="\n".join(rows) or "(niciun lucru)", boxes="\n".join(boxes) or "(nicio cutie)",
+                                        places="\n".join(places)), [])
+    ok_items = {it["id"]: it for it in items}
+    ok_locs = {l["id"]: l for l in locs}
+    moves, seen = [], set()
+    for m in (res.get("moves") or [])[:15]:
+        try:
+            k, mid, to = ("item" if m.get("k") == "item" else "loc"), int(m.get("id")), int(m.get("to"))
+        except (TypeError, ValueError):
+            continue
+        src = ok_items.get(mid) if k == "item" else ok_locs.get(mid)
+        if not src or to not in ok_locs or (k, mid) in seen or ok_locs[to]["kind"] in ("car", "folder"):
+            continue
+        here = src["location_id"] if k == "item" else src["parent_id"]
+        if here == to or (k == "loc" and (to == mid or mid in db.chain(to, by_id))):
+            continue
+        seen.add((k, mid))
+        moves.append({"k": k, "id": mid, "to": to, "why": " ".join(str(m.get("why") or "").split())[:160]})
+    return {"moves": moves, "tips": [" ".join(str(t).split())[:200] for t in (res.get("tips") or [])[:3]]}
 
 
 # ---------------- reminders on the phone (Home Assistant companion app) ----------------

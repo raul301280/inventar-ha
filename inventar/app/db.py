@@ -113,6 +113,10 @@ class DB:
                 ("locations", "profile", "TEXT DEFAULT ''"),  # '' = everyone's (Comun), else whose (profiles.id)
                 ("locations", "level", "INTEGER"),          # on a shelf: 1 = the bottom shelf board
                 ("locations", "pos", "INTEGER"),            # on that board: 1 = leftmost
+                ("items", "used", "REAL"),                  # 1.3: when it was last used (taken out, put back, "L-am folosit")
+                ("items", "fate", "TEXT DEFAULT ''"),       # '' | vand (to sell) | dau (to give away) | arunc (to throw away) | pastrez (keep)
+                ("items", "fate_at", "REAL"),               # when that was decided ("pastrez" hides it from the unused list for a year)
+                ("items", "ad", "TEXT DEFAULT ''"),         # JSON: the Kleinanzeigen ad drafted for it
             ):
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
@@ -134,6 +138,11 @@ class DB:
                     if code:
                         c.execute("INSERT INTO locations(kind,name,code,updated) VALUES('site','Garaj',?,?)", (code, time.time()))
                 c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('seed_garaj','true')")
+            # 1.3: what was taken out or put back before 1.3 counts as used then
+            if not c.execute("SELECT 1 FROM settings WHERE key='mig_used'").fetchone():
+                c.execute("""UPDATE items SET used=(SELECT MAX(at) FROM history h WHERE h.item_id=items.id AND h.action IN ('out','back'))
+                             WHERE used IS NULL""")
+                c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('mig_used','true')")
 
     @contextmanager
     def conn(self):
@@ -150,13 +159,14 @@ class DB:
     @staticmethod
     def _row(r):
         d = dict(r)
-        if "extra" in d:
-            try:
-                d["extra"] = json.loads(d["extra"] or "{}")
-            except ValueError:
-                d["extra"] = {}
-            if not isinstance(d["extra"], dict):
-                d["extra"] = {}
+        for k in ("extra", "ad"):   # JSON columns
+            if k in d:
+                try:
+                    d[k] = json.loads(d[k] or "{}")
+                except ValueError:
+                    d[k] = {}
+                if not isinstance(d[k], dict):
+                    d[k] = {}
         return d
 
     def locations(self):
@@ -195,6 +205,16 @@ class DB:
             parts.append(label)
             lid = l["parent_id"]
         return " › ".join(reversed(parts))
+
+    @staticmethod
+    def chain(lid, locs):
+        """lid and the places it is in, up to its location (house, cellar, hall…)."""
+        out, seen = [], set()
+        while lid and lid in locs and lid not in seen:
+            seen.add(lid)
+            out.append(lid)
+            lid = locs[lid]["parent_id"]
+        return out
 
     def site_of(self, lid, locs=None):
         locs = locs or {l["id"]: l for l in self.locations()}
@@ -276,10 +296,11 @@ class DB:
     def save_item(self, data: dict, by: str = ""):
         fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name",
                   "price", "bought", "warranty_until", "shop", "receipt", "trip_to",
-                  "kind", "extra", "cond", "cond_note", "owner", "size", "expires", "note", "ean"]
+                  "kind", "extra", "cond", "cond_note", "owner", "size", "expires", "note", "ean", "used", "fate", "fate_at", "ad"]
         vals = {k: data[k] for k in fields if k in data}
-        if isinstance(vals.get("extra"), dict):
-            vals["extra"] = json.dumps(vals["extra"], ensure_ascii=False)
+        for k in ("extra", "ad"):
+            if isinstance(vals.get(k), dict):
+                vals[k] = json.dumps(vals[k], ensure_ascii=False)
         now = time.time()
         vals["updated"] = now
         with self.conn() as c:
@@ -297,10 +318,16 @@ class DB:
                     )
                 if old and "out_note" in vals and vals["out_note"] != old["out_note"]:
                     vals["last_moved"] = now
+                    vals["used"] = now   # taken out or put back: it is being used
                     c.execute(
                         "INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)",
                         (iid, "out" if vals["out_note"] else "back", vals["out_note"], by, now),
                     )
+                elif old and vals.get("used") and vals["used"] > (old["used"] or 0) + 3600:
+                    # "L-am folosit", the way to it opened, or "this month": a use, at the time it happened
+                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "use", "", by, vals["used"]))
+                if old and "fate" in vals and vals["fate"] != (old["fate"] or ""):
+                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "fate", vals["fate"], by, now))
                 sets = ",".join(f"{k}=?" for k in vals)
                 c.execute(f"UPDATE items SET {sets} WHERE id=?", (*vals.values(), iid))
                 return iid
@@ -445,6 +472,12 @@ class DB:
     def corrections(self, limit=40):
         with self.conn() as c:
             return [dict(r) for r in c.execute("SELECT * FROM corrections ORDER BY at DESC LIMIT ?", (limit,))]
+
+    def use_counts(self, since: float) -> dict:
+        """item id → how many times it was taken out or used since then."""
+        with self.conn() as c:
+            return {r[0]: r[1] for r in c.execute(
+                "SELECT item_id, COUNT(*) FROM history WHERE action IN ('out','use') AND at>=? GROUP BY item_id", (since,))}
 
     def history(self, item_id=None, limit=200):
         with self.conn() as c:

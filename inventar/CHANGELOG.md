@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.3.0
+
+- „Ce nu mai folosești”: aplicația ține minte când folosești un lucru (când îl
+  scoți și îl pui înapoi, când deschizi „Cum ajungi” la el sau apeși „L-am
+  folosit”) și îți arată ce n-ai mai folosit de 6 luni, un an sau 2 ani. La
+  lucrurile vechi spui tu cam când l-ai folosit („Când?”). Lucrurile de sezon
+  apar abia după 18 luni.
+- „Nu-l mai folosesc”: îl vând, îl dau, îl arunc sau îl păstrez (cel păstrat nu
+  mai apare un an). Liste „De vândut”, „De dat” și „De aruncat”; „Nu-l mai am” îl
+  scoate din inventar.
+- Anunț pentru Kleinanzeigen: AI-ul se uită la poze și la ce știe aplicația
+  despre lucru și scrie titlul (cel mult 65 de caractere) și textul în germană,
+  cu starea (Zustand) și un preț de pornire. Le schimbi, le copiezi, trimiți
+  pozele și deschizi Kleinanzeigen; „Prețuri la anunțuri asemănătoare” caută
+  modele la fel. Fără nume, adresă sau telefon în anunț. „L-am pus pe
+  Kleinanzeigen” și „Vândut”.
+- „Ce merită mutat” între casă, Keller, hală și garaj: ce folosești des și stă
+  departe vine acasă, ce stă degeaba acasă de peste un an pleacă, cutiile de
+  sezon vin când începe sezonul și pleacă după. „Pe lista de drum” sau „Nu
+  acum”. „Cere și AI-ului propuneri”: AI-ul se uită la tot inventarul și la cât e
+  folosit fiecare lucru; propunerile fără sens nu apar.
+- Pe pagina fiecărui lucru: când l-ai folosit ultima dată și de câte ori în
+  ultimele 6 luni.
+
 ## 1.2.0
 
 - Dulapuri cu rafturi și sertare, rafturi cu niveluri: le creezi dintr-o dată

@@ -119,6 +119,32 @@ La fiecare obiect poți fotografia bonul: AI-ul citește magazinul, data și pre
 iar garanția se pune singură la 2 ani. Din Setări scoți lista pentru asigurare,
 cu valori, și „Tabel pentru Excel”, cu tot inventarul.
 
+## Ce nu mai folosești și ce merită mutat
+
+Aplicația ține minte când folosești un lucru: când îl scoți și îl pui înapoi,
+când deschizi „Cum ajungi” la el sau apeși „L-am folosit” pe pagina lui. Acolo
+vezi și când l-ai folosit ultima dată și de câte ori în ultimele 6 luni. La
+început nu știe nimic, așa că la lucrurile vechi apeși „Când?” și alegi cam când
+(azi, luna asta, anul ăsta, acum 1–2 ani, de peste 2 ani).
+
+- **Ce nu mai folosești** (pe prima pagină): ce n-ai mai folosit de 6 luni, un an
+  sau 2 ani. Lucrurile de sezon apar abia după 18 luni. La fiecare alegi: îl vând,
+  îl dau, îl arunc sau îl păstrez (cel păstrat nu mai apare un an).
+- **Anunț pe Kleinanzeigen:** la „Îl vând”, AI-ul se uită la poze și la ce știe
+  aplicația (marcă, stare, ce lipsește, accesorii, bon) și scrie în germană
+  titlul (cel mult 65 de caractere, singurul în care caută Kleinanzeigen),
+  textul, starea (Zustand) și un preț de pornire, VB sau preț fix. Le schimbi,
+  apeși „Copiază titlul”, „Copiază textul” și „Trimite pozele”, apoi „Deschide
+  Kleinanzeigen” și le lipești acolo. „Prețuri la anunțuri asemănătoare” caută
+  modele la fel. Anunțul nu conține nume, adresă, telefon sau e-mail. După ce l-ai
+  pus, apeși „L-am pus pe Kleinanzeigen”, iar când l-ai vândut, „Vândut”.
+- **Ce merită mutat** (pe prima pagină): ce folosești des și stă la hală sau în
+  Keller vine acasă; ce stă degeaba acasă de peste un an merge în Keller sau la
+  hală; cutiile de sezon vin când începe sezonul și pleacă după. „Pe lista de
+  drum” îl pune pe lista de drum, „Nu acum” îl ascunde 3 luni. „Cere și AI-ului
+  propuneri”: AI-ul se uită la tot inventarul și la cât e folosit fiecare lucru.
+  Nimic nu se mută singur.
+
 ## Locuri: dulapuri, rafturi, sertare, zone
 
 În „Locuri și cutii” fiecare locație (Casă, Keller, Hală, Garaj) are locurile ei,
