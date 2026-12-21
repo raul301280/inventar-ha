@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.1
+
+- După o actualizare, aplicația se încarcă singură în versiunea nouă. Înainte,
+  browserul de pe PC sau telefon putea rula încă ore întregi versiunea veche
+  păstrată în memoria lui. O pagină lăsată deschisă trece la versiunea nouă la
+  următorul ecran, niciodată în mijlocul unui formular.
+- Pe un PC fără cameră (sau când browserul nu dă voie la cameră), „+ Set de
+  roți”, „Adaugă” și celelalte îți dau de ales: o poză din calculator sau „Fără
+  poză: scriu eu datele”. Înainte se deschidea direct fereastra de fișiere sau
+  nu se întâmpla nimic.
+- Poza mașinii: pe pagina mașinii („Poza mașinii”, apoi „Altă poză”) și în
+  lista „Mașini și roți”.
+
 ## 1.3.0
 
 - „Ce nu mai folosești”: aplicația ține minte când folosești un lucru (când îl

@@ -325,3 +325,9 @@ button.hist{width:100%;border:0;border-bottom:1px solid var(--row);background:no
 #ad-text{font:inherit;line-height:1.45;resize:vertical;min-height:220px}
 .card.idea .chip{padding:6px 12px;font-size:13px}
 .card.idea a{text-decoration:none}
+/* 1.3.1: the car's photo */
+.car-hero{position:relative;border-radius:18px;overflow:hidden;background:var(--soft);max-width:640px}
+.car-hero img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover}
+.car-hero .chip{position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,.55);color:#fff;border-color:transparent;backdrop-filter:blur(4px)}
+.car-hero .chip svg{color:#fff}
+button.thumb{border:1.5px dashed color-mix(in srgb,var(--acc) 45%,transparent);cursor:pointer;padding:0;font:inherit}

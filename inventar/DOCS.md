@@ -221,9 +221,12 @@ când în când, aplicația estimează când vine schimbul de ulei.
 - **Despre mașină:** anul fabricației, când ai cumpărat-o, de la cine, câți
   proprietari au fost înainte, prețul și km de atunci. Aplicația arată vechimea,
   de cât timp o ai și câți km ai făcut cu ea.
-- **Roți:** un set se adaugă și fără poză: dimensiune, jante, dacă trebuie alte
-  piulițe sau șuruburi, antifurt, cuplu, presiune, profil, fulgul de zăpadă
-  (3PMSF). La schimb îți amintește ce să verifici.
+- **Poza mașinii:** „Poza mașinii” pe pagina ei (pe PC, o poză din calculator);
+  apare sus pe pagină și în listă. „Altă poză” o schimbă.
+- **Roți:** un set se adaugă și fără poză („Fără poză: scriu eu datele”):
+  dimensiune, jante, dacă trebuie alte piulițe sau șuruburi, antifurt, cuplu,
+  presiune, profil, fulgul de zăpadă (3PMSF). La schimb îți amintește ce să
+  verifici.
 - **Întreținere:** pe lângă uleiul de motor, ulei la cutia de viteze, filtre,
   lichid de frână, distribuție…, fiecare din câți în câți km sau luni.
 - **De rezolvat și idei:** probleme (de exemplu „refac iluminatul”) și idei pe
@@ -246,6 +249,12 @@ Aplicația ține la zi lista `todo.unde_sunt_lucrurile`. Scriptul existent
 „Unde găsesc ceva” caută în ea, deci „Jarvis, unde e bormașina?” merge fără
 alte setări. Aplicația schimbă doar intrările scrise de ea (cele care au în
 descriere „inventar:”), nu și pe cele puse de tine de mână.
+
+## Actualizări
+
+După „Actualizează” în Home Assistant, aplicația se încarcă singură în versiunea
+nouă (o pagină deja deschisă trece la ea la următorul ecran). Versiunea se vede
+jos pe pagina de setări a aplicației.
 
 ## Siguranță
 
