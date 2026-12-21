@@ -61,9 +61,10 @@ Le tipărești în trei feluri:
   pe telefon sau pe PC, pe o adresă cu https (adresa de telefon prin Tailscale
   sau Home Assistant prin Nabu Casa). Prima dată alegi imprimanta din listă; apoi
   se leagă singură. Merge și fără semnal. Etichete recomandate: 50 × 30 mm.
-- **NIIMBOT prin Home Assistant:** instalezi din HACS integrarea „Niimbot” și
-  adaugi imprimanta; Home Assistant tipărește prin Bluetooth-ul lui. Trebuie
-  semnal. Merge și din aplicația Home Assistant de pe telefon.
+- **NIIMBOT prin Home Assistant:** instalezi integrarea „Niimbot” din
+  Setări › Marketplace (fostul HACS) și adaugi imprimanta; Home Assistant
+  tipărește prin Bluetooth-ul lui. Trebuie semnal. Merge și din aplicația Home
+  Assistant de pe telefon.
 - **Imprimanta de etichete a PC-ului** (Brother, Dymo și altele): se deschide
   fereastra de tipărire cu pagina de mărimea etichetei; tipărești la 100 %.
 - **Foaie A4 la imprimanta obișnuită:** alegi formatul foii, poziția primei
@@ -80,6 +81,11 @@ aplicația spune ce produs e (din Open Food Facts, Open Products Facts, Open
 Beauty Facts sau UPCitemdb), dacă îl ai deja și unde. Îl adaugi cu o atingere,
 cu poza produsului. Codul rămâne la obiect, deci data viitoare îl găsește direct.
 
+În aplicația Home Assistant de pe telefon, „Scanează” deschide scanerul de coduri
+al aplicației, care merge și acasă, pe adresa http. „Scriu codul” din scaner te
+lasă să scrii codul de mână. În Chrome, camera merge doar pe o adresă https
+(Nabu Casa sau Tailscale).
+
 ## Aspect
 
 În Setări alegi „Modern 3D” sau „Clasic” și culorile: ca telefonul, luminos sau
@@ -93,7 +99,7 @@ două coloane.
 | Setare | Ce face |
 | --- | --- |
 | AI | `ha` folosește entitatea AI Task din Home Assistant (recomandat). `gemini` folosește API-ul Gemini cu cheia ta. |
-| Entitate AI Task | De exemplu `ai_task.google_ai_task`. |
+| Entitate AI Task | De exemplu `ai_task.google_ai_task`. Când AI-ul e aglomerat, aplicația reîncearcă singură de 3 ori, apoi încearcă celelalte entități AI Task din Home Assistant (de exemplu una de rezervă, cu alt model Gemini, sau Claude prin integrarea „Anthropic”). Un AI care nu poate răspunde deloc (model retras, fără credit) trece imediat la următorul. |
 | Lista lui Jarvis | Lista în care caută scriptul „Unde găsesc ceva”. Fiecare obiect e copiat acolo ca „obiect → loc”. Gol = oprit. |
 | Acces de pe telefon | Pornește adresa privată pentru telefon, prin Tailscale. |
 | Liste de cumpărături | Unde caută „Ai deja”. Gol = listele cu „shopping”, „cumpărături” sau „Einkauf” în nume (de exemplu lista Alexa). |

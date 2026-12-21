@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.3.2
+
+- „Scanează” în aplicația Home Assistant de pe telefon deschide scanerul de
+  coduri al aplicației: citește eticheta QR a cutiei și codul de bare al unui
+  produs, și acasă, pe adresa http, unde pagina nu primește cameră. Înainte apărea
+  doar fereastra în care scrii codul. „Scriu codul” e și în scaner.
+- Pe telefon aplicația nu mai întreabă înainte dacă există cameră (unele
+  telefoane răspundeau „nu” până la prima folosire): pornește direct camera.
+- Când Google AI e aglomerat (eroarea 503, „high demand”) sau Home Assistant
+  tocmai repornește, aplicația așteaptă puțin și reîncearcă singură de 3 ori,
+  apoi încearcă și celelalte entități AI Task din Home Assistant, dacă ai una de
+  rezervă (alt model Gemini sau Claude). Un AI care nu poate răspunde deloc (un
+  model pe care Google nu-l mai dă, un cont Claude fără credit) predă imediat
+  următorului, fără încercări degeaba.
+- Dacă tot nu merge, vezi un mesaj clar în română, fără coduri, care spune dacă
+  e vorba de Google sau de Claude și ce e de schimbat, și butonul
+  „Încearcă din nou” (la obiect nou, la grămadă și la verificarea unei cutii sau
+  a unui raft). Ce ai scris între timp rămâne.
+- Integrarea Niimbot se instalează acum din Setări › Marketplace (fostul HACS):
+  textele spun așa.
+- Cu AI = gemini, modelul implicit e gemini-flash-latest, cu gemini-flash-lite-latest
+  ca rezervă (gemini-2.5-flash nu mai e dat conturilor noi).
+
 ## 1.3.1
 
 - După o actualizare, aplicația se încarcă singură în versiunea nouă. Înainte,

@@ -63,7 +63,7 @@ ai = ai_mod.AI(
     backend=OPT.get("ai_backend", os.environ.get("AI_BACKEND", "ha")),
     ai_task_entity=OPT.get("ai_task_entity", "ai_task.google_ai_task"),
     gemini_key=OPT.get("gemini_api_key", os.environ.get("GEMINI_API_KEY", "")),
-    gemini_model=OPT.get("gemini_model", "gemini-2.5-flash"),
+    gemini_model=OPT.get("gemini_model") or ai_mod.GEMINI_MODEL,
 )
 JARVIS_TODO = OPT.get("jarvis_todo", "todo.unde_sunt_lucrurile")
 SHOP_LISTS = OPT.get("liste_cumparaturi", "")  # comma separated todo entities; empty = find them by name
@@ -230,14 +230,21 @@ def tags_str(t):
 
 
 async def ask(prompt, images):
+    """The AI's answer, or an error the person can read: Romanian, without codes or JSON (those go to the log).
+    Busy (Google overloaded, Home Assistant restarting) comes with Retry-After, so the page offers to try again."""
     if not ai.available:
-        raise HTTPException(503, "AI indisponibil (verifică setările aplicației)")
+        raise HTTPException(503, "AI-ul nu e pus la punct: verifică setările aplicației (ai_backend).")
     try:
         return await ai.ask(prompt, images)
+    except ai_mod.AIBusy as e:
+        print("AI busy, gave up:", ai_mod.one_line(e), flush=True)
+        raise HTTPException(503, e.human, headers={"Retry-After": "60"})
     except ai_mod.AIError as e:
-        raise HTTPException(502, str(e))
+        print("AI error:", ai_mod.one_line(e), flush=True)
+        raise HTTPException(502, e.human)
     except httpx.HTTPError as e:
-        raise HTTPException(502, f"AI: {e}")
+        print("AI error:", repr(e), flush=True)
+        raise HTTPException(502, "AI-ul n-a putut răspunde acum. Mai încearcă o dată.")
 
 
 # ---------------- Home Assistant: calendars (seasons) and shopping lists ----------------
@@ -712,7 +719,7 @@ async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
             db.save_item(upd, by="AI")
             changed()
     except Exception as e:  # a missing search word is no reason to fail anything
-        print("enrich error:", iid, e, flush=True)
+        print("enrich error:", iid, ai_mod.one_line(e), flush=True)
 
 
 @app.patch("/api/items/{iid}")
@@ -1580,7 +1587,7 @@ def export_csv(request: Request):
 
 # ---------------- files & PWA ----------------
 
-# ---------------- label printer through Home Assistant (NIIMBOT integration from HACS) ----------------
+# ---------------- label printer through Home Assistant (NIIMBOT integration from the Marketplace, formerly HACS) ----------------
 # The app draws the label itself (the same picture as over Bluetooth); Home Assistant only sends it to the printer.
 
 _niimbot = {"t": 0.0, "ok": False}
@@ -1620,7 +1627,7 @@ async def api_print_ha(request: Request):
     if len(raw) > 2_000_000 or not (10 <= w <= 1600 and 10 <= h <= 1600):
         raise HTTPException(400, "Eticheta are o mărime greșită")
     if not await niimbot_in_ha():
-        raise HTTPException(409, "În Home Assistant nu e instalată integrarea Niimbot (din HACS).")
+        raise HTTPException(409, "În Home Assistant nu e instalată integrarea Niimbot (din Marketplace).")
     data = {"payload": [{"type": "dlimg", "x": 0, "y": 0, "url": m.group(0), "xsize": w, "ysize": h, "mode": "fill"}],
             "width": w, "height": h}
     density, copies = d.get("density"), d.get("copies")
@@ -1633,7 +1640,7 @@ async def api_print_ha(request: Request):
     except httpx.HTTPStatusError as e:
         if e.response.status_code in (400, 404) and "not found" in e.response.text.lower():
             _niimbot.update(t=0.0, ok=False)   # removed meanwhile: look again next time
-            raise HTTPException(409, "În Home Assistant nu e instalată integrarea Niimbot (din HACS).")
+            raise HTTPException(409, "În Home Assistant nu e instalată integrarea Niimbot (din Marketplace).")
         raise HTTPException(502, f"Home Assistant nu a tipărit: {e.response.text[:200]}")
     except Exception as e:
         raise HTTPException(502, f"Imprimanta nu a răspuns: {e}")
