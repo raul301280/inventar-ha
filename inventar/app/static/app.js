@@ -109,10 +109,15 @@ async function api(path, opts = {}) {
   if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch { } const e = new Error(d); e.status = r.status; throw e; }
   return r.json();
 }
+// the version this page runs (index.html says it); the server sends its own with every snapshot
+const APP_V = document.querySelector('meta[name="app-v"]')?.content || '';
+function newVersion(v) {
+  if (v && APP_V && v !== APP_V && sessionStorage.getItem('reloadFor') !== v) S.reloadFor = v;
+}
 async function loadSnapshot() {
   try {
     const s = await api('api/snapshot');
-    useSnapshot(s); setOnline(true);
+    useSnapshot(s); setOnline(true); newVersion(s.v);
     await idb.set('snapshot', s);
     await reapplyQueue();
   } catch (e) {
@@ -239,6 +244,8 @@ const blobToDataUrl = b => new Promise(res => { const r = new FileReader(); r.on
 
 // ---------------- camera (in-app: nothing is saved to the phone's gallery) ----------------
 const canStream = () => window.isSecureContext && navigator.mediaDevices?.getUserMedia;
+const desk = () => matchMedia('(hover: hover) and (pointer: fine)').matches;   // a PC with a mouse
+async function hasCam() { try { return (await navigator.mediaDevices.enumerateDevices()).some(d => d.kind === 'videoinput'); } catch { return true; } }
 function pickFiles({ accept = 'image/*', multiple = false, capture = true }) {
   return new Promise(res => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; if (capture) i.capture = 'environment';
@@ -258,15 +265,19 @@ const CODE_FORMATS = ['qr_code', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'
    to the previous one; returns [[photo, page2…], …]), qr / code (reads a code). o.skip: a button that returns 'skip'. */
 async function camera(mode, msg, o = {}) {
   const reading = mode === 'qr' || mode === 'code', burst = mode === 'burst';
-  if (!canStream()) {
+  // no camera to stream from (a PC without one, the browser said no): a photo from the computer or the phone's own camera app,
+  // and the choice to go on without a photo; a sheet first when the click that opened this may be too old for a file window
+  const noCam = async late => {
     if (reading) { const c = (await ask(CODE_ASK[mode]))?.trim(); return c || null; }
-    if (o.skip) { const c = await choose(msg || 'Poză', [['photo', 'Aleg o poză'], ['skip', o.skip]]); if (!c) return null; if (c === 'skip') return 'skip'; }
-    const f = await pickFiles({ multiple: mode === 'frames' || burst }); if (!f.length) return null;
+    const pick = desk() ? 'Aleg o poză din calculator' : 'Fac o poză';
+    if (o.skip || late) { const c = await choose(msg || 'Poză', [['photo', pick], ...(o.skip ? [['skip', o.skip]] : [])]); if (!c) return null; if (c === 'skip') return 'skip'; }
+    const f = await pickFiles({ multiple: mode === 'frames' || burst, capture: !desk() }); if (!f.length) return null;
     return burst ? f.map(x => [x]) : mode === 'frames' ? f : f[0];
-  }
+  };
+  if (!canStream() || !(await hasCam())) return noCam(false);
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
-  catch { toast('Nu am acces la cameră'); return null; }
+  catch { toast('Nu am acces la cameră', 2500); return noCam(true); }
   const ov = document.createElement('div'); ov.className = 'cam';
   ov.innerHTML = `<video autoplay playsinline muted></video><div class="msg">${esc(msg || '')}</div>
     <div class="ctl"><button class="btn" data-x="close">${burst ? 'Gata' : 'Închide'}</button>${reading ? '<button class="btn" data-x="type">Scriu codul</button>' : '<button class="shutter" data-x="shot" aria-label="Fotografiază"></button>'}${reading ? '<span style="width:88px"></span>'
@@ -1202,7 +1213,7 @@ function carLines(c, links) {
 function vCars() {
   const cs = cars();
   return `<div class="row">${backBtn()}<h2 class="grow">Mașini și roți</h2>${statusPill()}</div>
-    ${cs.map(c => `<a class="card" href="#loc/${esc(c.id)}" style="text-decoration:none;align-items:flex-start"><div class="thumb">${I.car}</div>
+    ${cs.map(c => `<a class="card" href="#loc/${esc(c.id)}" style="text-decoration:none;align-items:flex-start">${placeIcon(c)}
       <div class="col grow" style="gap:4px"><b>${esc(carName(c))}</b><div class="kv">${carLines(c)}</div></div></a>`).join('') || '<div class="muted">Nicio mașină încă. Adaugi mașina, apoi termenele (TÜV, ulei) și seturile de roți.</div>'}
     <a class="btn pri" href="#car-edit/new">+ Mașină</a>`;
 }
@@ -1259,9 +1270,12 @@ function vCar(c) {
   const total = hist.filter(e => e.cost).reduce((a, e) => a + +e.cost, 0), docs = carDocs(c);
   const warns = tireSets(c).flatMap(t => tireWarn(t).map(w => `<div class="warnline"><b>${esc(t.name)}</b>: ${esc(w)}</div>`)).join('');
   const svcs = x.services || [];
+  const ph = c._photo || (c.photo ? 'photos/' + c.photo : '');
   return `<div class="row">${backBtn('#cars')}<div class="grow"></div>${statusPill()}</div>
-    <div class="row"><div class="thumb">${I.car}</div><div class="col" style="gap:2px"><h1 style="font-size:22px">${esc(c.name)}</h1>
-      <span class="muted small">${esc(x.plate || 'Mașină')}</span></div></div>
+    ${ph ? `<div class="car-hero"><img src="${esc(ph)}" alt=""><button class="chip" data-act="l-photo" data-id="${esc(c.id)}">${I.cam} Altă poză</button></div>` : ''}
+    <div class="row">${ph ? `<div class="thumb">${I.car}</div>` : `<button class="thumb" data-act="l-photo" data-id="${esc(c.id)}" aria-label="Poza mașinii">${I.car}</button>`}<div class="col grow" style="gap:2px"><h1 style="font-size:22px">${esc(c.name)}</h1>
+      <span class="muted small">${esc(x.plate || 'Mașină')}</span></div>
+      ${ph ? '' : `<button class="chip" data-act="l-photo" data-id="${esc(c.id)}">${I.cam} Poza mașinii</button>`}</div>
     ${rs.map(r => remCard({ ...r, title: r.title.replace(' · ' + carName(c), '') })).join('')}
     <div class="card kv" style="cursor:default">${carLines(c, true)}</div>
     ${warns}
@@ -1927,7 +1941,7 @@ function vSettings() {
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.3.0</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.3.1</div>`;
 }
 
 // A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
@@ -1984,6 +1998,10 @@ function render() {
 // a new screen slides in (only when the screen changes, not on every redraw)
 let enterT = null;
 window.addEventListener('hashchange', () => {
+  // Home Assistant has a newer version of the app: load it now, between two screens, not in the middle of a form
+  if (S.reloadFor && !S.queue && !/^#(new|place\/|car-edit\/|anunt\/|pick$)/.test(location.hash)) {
+    sessionStorage.setItem('reloadFor', S.reloadFor); location.reload(); return;
+  }
   if (S.placeDraft && !/^#(place\/|pick$)/.test(location.hash)) S.placeDraft = null;
   document.body.classList.add('enter'); clearTimeout(enterT); enterT = setTimeout(() => document.body.classList.remove('enter'), 600);
   render(); scrollTo(0, 0);
@@ -2694,7 +2712,7 @@ document.addEventListener('click', async e => {
     case 'dictate': dictate(document.getElementById(el.dataset.for), el); break;
     case 'pr-add': addProduct(); break;
     case 'pr-search': { const n = ($('#pr-name')?.value || S.product?.data?.product?.name || '').trim(); if (!n) break; S.q = n; S.photoHits = null; location.hash = ''; break; }
-    case 'l-photo': { const ph = await camera('photo', 'Fotografiază locul întreg (ex. dulapul deschis, tot raftul)'); if (ph) { await enqueue({ t: 'loc', data: { id }, blob: ph, thumbUrl: await blobToDataUrl(await shrink(ph, 1200, 0.75)) }); toast('Poza se trimite'); } break; }
+    case 'l-photo': { const ph = await camera('photo', loc(id)?.kind === 'car' ? 'Fotografiază mașina, din față sau dintr-o parte' : 'Fotografiază locul întreg (ex. dulapul deschis, tot raftul)'); if (ph) { await enqueue({ t: 'loc', data: { id }, blob: ph, thumbUrl: await blobToDataUrl(await shrink(ph, 1200, 0.75)) }); toast('Poza se trimite'); } break; }
     case 'l-nfc': { toast('Apropie telefonul de tag-ul NFC…', 6000); try { const sn = await readNfc(); await enqueue({ t: 'loc', data: { id, nfc: sn } }); toast('Tag legat'); } catch (err) { toast('NFC: ' + err.message); } break; }
     case 'newsite': S.placeDraft = { id: null, kind: 'site', name: '', code: '', conditions: '', back: '#places', after: () => { location.hash = '#places'; } }; if (location.hash === '#place/new') render(); else location.hash = '#place/new'; break;
     case 'i-savetext': await saveItemForm(id); toast('Salvat'); break;

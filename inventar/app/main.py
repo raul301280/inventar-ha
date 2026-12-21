@@ -1,6 +1,7 @@
 """Inventar – home storage inventory. FastAPI backend + static PWA."""
 import asyncio
 import base64
+import hashlib
 import csv
 import datetime as dt
 import html as html_mod
@@ -33,6 +34,20 @@ DATA = Path(os.environ.get("DATA_DIR", "/data"))
 PHOTOS = DATA / "photos"
 PHOTOS.mkdir(parents=True, exist_ok=True)
 STATIC = Path(__file__).parent / "static"
+
+
+def _asset_version() -> str:
+    """A short hash of the app's own files. index.html asks for app.js?v=<hash>, so after an update the browser
+    cannot keep running the old code from its cache; an open page compares it with the server's and reloads."""
+    h = hashlib.sha1()
+    for n in ("app.js", "style.css", "print.js", "vendor/qrcode.js", "vendor/niimbot.js", "index.html"):
+        f = STATIC / n
+        if f.exists():
+            h.update(f.read_bytes())
+    return h.hexdigest()[:10]
+
+
+ASSET_V = _asset_version()
 
 
 def load_options():
@@ -207,7 +222,7 @@ def snapshot(pid: str = ""):
             "seasons": seasons_mod.state(dt.date.today(), _cal_events),
             "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
             "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people,
-            "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid}
+            "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid, "v": ASSET_V}
 
 
 def tags_str(t):
@@ -1638,12 +1653,30 @@ def sw():
     return FileResponse(STATIC / "sw.js", media_type="application/javascript", headers={"Cache-Control": "no-cache"})
 
 
+def _index_html() -> str:
+    page = (STATIC / "index.html").read_text(encoding="utf-8")
+    for n in ("style.css", "app.js", "print.js"):
+        page = page.replace(f'"{n}"', f'"{n}?v={ASSET_V}"')
+    return page.replace("<head>", f'<head>\n<meta name="app-v" content="{ASSET_V}">', 1)
+
+
 @app.get("/")
+@app.get("/index.html")
 def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    return HTMLResponse(_index_html(), headers={"Cache-Control": "no-cache"})
 
 
-app.mount("/", StaticFiles(directory=STATIC), name="static")
+class AppFiles(StaticFiles):
+    """The app's files: the browser asks the server each time (a cheap 304 when nothing changed), so an update
+    is seen at once instead of hours later, when the browser's own guess of how long to keep them runs out."""
+
+    async def get_response(self, path, scope):
+        r = await super().get_response(path, scope)
+        r.headers.setdefault("Cache-Control", "no-cache")
+        return r
+
+
+app.mount("/", AppFiles(directory=STATIC), name="static")
 
 
 @app.exception_handler(Exception)
