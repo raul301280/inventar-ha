@@ -106,7 +106,7 @@ async function api(path, opts = {}) {
   const headers = new Headers(opts.headers || {});
   if (S.profile && !S.ingress) headers.set('X-Inv-Profile', S.profile);
   const r = await fetch(path, { ...opts, headers });
-  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch { } const e = new Error(d); e.status = r.status; throw e; }
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch { } const e = new Error(d); e.status = r.status; e.busy = r.headers.has('Retry-After'); throw e; }
   return r.json();
 }
 // the version this page runs (index.html says it); the server sends its own with every snapshot
@@ -245,7 +245,40 @@ const blobToDataUrl = b => new Promise(res => { const r = new FileReader(); r.on
 // ---------------- camera (in-app: nothing is saved to the phone's gallery) ----------------
 const canStream = () => window.isSecureContext && navigator.mediaDevices?.getUserMedia;
 const desk = () => matchMedia('(hover: hover) and (pointer: fine)').matches;   // a PC with a mouse
+// asked only on a PC: a phone's web view may list no camera before it is allowed to use one
 async function hasCam() { try { return (await navigator.mediaDevices.enumerateDevices()).some(d => d.kind === 'videoinput'); } catch { return true; } }
+/* The Home Assistant phone app (Android, iPhone) has a barcode scanner of its own, which works over http too, where the
+   web view gives a page no camera. This page is a frame of Home Assistant's own page, on the same address, so it asks
+   that page to open the scanner, as Home Assistant does for its QR codes. Returns undefined when there is no such app. */
+function haScanner() {
+  try {
+    if (window.top === window) return null;
+    const ext = window.top.document.querySelector('home-assistant')?.hass?.auth?.external;
+    return ext && ext.config?.hasBarCodeScanner && typeof ext.fireMessage === 'function' ? ext : null;
+  } catch { return null; }   // another address: not Home Assistant's page
+}
+function nativeScan(mode, msg) {
+  const ext = haScanner(); if (!ext) return undefined;
+  const top = window.top;
+  return new Promise(resolve => {
+    const prev = top.externalBus;   // Home Assistant's own handler: everything else still goes there
+    let done = false;
+    const finish = v => { if (done) return; done = true; clearTimeout(limit); removeEventListener('pagehide', gone); if (top.externalBus === mine) top.externalBus = prev; resolve(v); };
+    const send = m => { try { ext.fireMessage(m); } catch { } };
+    const mine = m => {
+      if (!m || m.type !== 'command' || !/^bar_code\/(scan_result|aborted)$/.test(m.command)) return prev ? prev(m) : undefined;
+      send({ id: m.id, type: 'result', success: true, result: null });
+      if (m.command === 'bar_code/aborted') return finish(m.payload?.reason === 'alternative_options' ? { type: true } : null);
+      const raw = String(m.payload?.rawValue || '').trim(); if (!raw) return;
+      if (mode === 'qr' && m.payload?.format && m.payload.format !== 'qr_code') { send({ type: 'bar_code/notify', payload: { message: 'Ăsta e codul de bare al unui produs. Caută eticheta QR a cutiei.' } }); return; }
+      send({ type: 'bar_code/close' }); finish({ code: raw });
+    };
+    const gone = () => { send({ type: 'bar_code/close' }); finish(null); };   // this page goes away: close the scanner too
+    const limit = setTimeout(gone, 5 * 60 * 1000);
+    top.externalBus = mine; addEventListener('pagehide', gone);
+    send({ type: 'bar_code/scan', payload: { title: mode === 'qr' ? 'Eticheta cutiei' : 'Scanează', description: msg || '', alternative_option_label: 'Scriu codul' } });
+  });
+}
 function pickFiles({ accept = 'image/*', multiple = false, capture = true }) {
   return new Promise(res => {
     const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; if (capture) i.capture = 'environment';
@@ -260,6 +293,8 @@ function onLeave(fn) {
   addEventListener('hashchange', h); return () => removeEventListener('hashchange', h);
 }
 const CODE_ASK = { qr: 'Codul cutiei (ex. K-03):', code: 'Codul cutiei (ex. K-03) sau cifrele codului de bare:' };
+// why there is no camera to read codes with, when the reason is the http address
+const NO_CAM_HTTP = 'Pe adresa http a Home Assistant telefonul nu dă camera paginii. Scanează din aplicația Home Assistant actualizată sau deschide Inventar pe adresa https (Nabu Casa ori Tailscale).';
 const CODE_FORMATS = ['qr_code', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128'];
 /* mode: photo (one), frames (a short film: a frame a second), burst (one photo per thing, „+ Pagină” adds a page
    to the previous one; returns [[photo, page2…], …]), qr / code (reads a code). o.skip: a button that returns 'skip'. */
@@ -268,13 +303,17 @@ async function camera(mode, msg, o = {}) {
   // no camera to stream from (a PC without one, the browser said no): a photo from the computer or the phone's own camera app,
   // and the choice to go on without a photo; a sheet first when the click that opened this may be too old for a file window
   const noCam = async late => {
-    if (reading) { const c = (await ask(CODE_ASK[mode]))?.trim(); return c || null; }
+    if (reading) { const c = (await ask(CODE_ASK[mode], '', window.isSecureContext ? {} : { text: NO_CAM_HTTP }))?.trim(); return c || null; }
     const pick = desk() ? 'Aleg o poză din calculator' : 'Fac o poză';
     if (o.skip || late) { const c = await choose(msg || 'Poză', [['photo', pick], ...(o.skip ? [['skip', o.skip]] : [])]); if (!c) return null; if (c === 'skip') return 'skip'; }
     const f = await pickFiles({ multiple: mode === 'frames' || burst, capture: !desk() }); if (!f.length) return null;
     return burst ? f.map(x => [x]) : mode === 'frames' ? f : f[0];
   };
-  if (!canStream() || !(await hasCam())) return noCam(false);
+  if (reading) {   // in the Home Assistant phone app: its own scanner
+    const n = await nativeScan(mode, msg);
+    if (n !== undefined) return n?.type ? (((await ask(CODE_ASK[mode])) || '').trim() || null) : n ? n.code : null;
+  }
+  if (!canStream() || (desk() && !(await hasCam()))) return noCam(false);
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
   catch { toast('Nu am acces la cameră', 2500); return noCam(true); }
@@ -621,7 +660,7 @@ function vNew() {
   return `<div class="row">${backBtn('#')}<h2 class="grow">Obiect nou</h2>${statusPill()}</div>
     ${p.thumbUrl ? `<img class="big-photo" src="${esc(p.thumbUrl)}" alt="">` : `<button class="photo-add" data-act="p-photo">${I.cam}<span>Adaugă o poză (opțional)</span></button>`}
     ${p.loading ? spinner('AI-ul se uită la poză…') : ''}
-    ${p.error ? `<div class="muted">${esc(p.error)}</div>` : ''}
+    ${retryBox(p, 'p-retry')}
     ${p.same_id && itemOf(p.same_id) && !p.sameSeen ? `<div class="sugg" style="border-color:var(--warn)"><b>Pare că îl ai deja</b>${itemCard(itemOf(p.same_id))}
       <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div></div>` : ''}
     <label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : 'ex. Bormașină Bosch'}"></label>
@@ -667,7 +706,7 @@ function vTriage() {
     <div class="muted small">${t.mode === 'here' ? (t.here ? `Rămân în <b>${esc(pathOf(t.here))}</b>. Le notez acolo; ce era trecut în altă parte se mută aici. <button class="chip" data-act="t-here">Alt loc</button>` : '<button class="chip on" data-act="t-here">Alege unde sunt</button>')
       : t.mode === 'ai' ? 'Fiecare grup e un loc: du lucrurile acolo. Sub fiecare lucru, ce zice AI-ul.' : 'Alegi tu locul: tot deodată („Toate într-un loc”) sau pe rând („Unde?”).'}</div>
     ${t.loading ? spinner(t.mode === 'ai' ? 'AI-ul recunoaște lucrurile și le împarte pe locuri…' : 'AI-ul recunoaște lucrurile…') : ''}
-    ${t.error ? `<div class="muted">${esc(t.error)}</div>` : ''}
+    ${retryBox(t, 't-retry')}
     ${order.map(block).join('')}
     ${t.loading ? '' : `<button class="chip" data-act="t-addrow" style="align-self:flex-start">+ Adaug eu ceva</button>`}
     ${!t.loading && t.items.length ? `${homeless ? '<div class="muted small">Mai trebuie ales unde stă cutia nouă.</div>' : ''}${nowhere ? `<div class="muted small">Mai alege locul pentru ${nowhere === 1 ? 'un lucru' : nowhere + ' lucruri'}.</div>` : ''}
@@ -681,7 +720,7 @@ function vScanRes() {
   const rows = (arr, b) => arr.map((x, i) => `<div><input type="checkbox" data-act="s-chk" data-b="${b}" data-i="${i}" ${x.on ? 'checked' : ''} aria-label="Adaugă"><input class="grow" style="font:inherit;border:0;padding:6px;min-width:0" data-act="s-name" data-b="${b}" data-i="${i}" value="${esc(x.name)}" aria-label="Nume"><input type="number" min="1" style="width:56px;font:inherit;padding:6px" data-act="s-qty" data-b="${b}" data-i="${i}" value="${x.qty || 1}" aria-label="Bucăți"></div>`).join('');
   return `<div class="row">${backBtn(l0 ? '#loc/' + l0.id : '#')}<h2 class="grow">${single ? 'Verificare: ' + esc(placeTitle(l0) || 'loc') : 'Ce am văzut pe raft'}</h2>${statusPill()}</div>
     ${sc.loading ? spinner('AI-ul compară ce vede cu inventarul…') : ''}
-    ${sc.error ? `<div class="muted">${esc(sc.error)}</div>` : ''}
+    ${retryBox(sc, 's-retry')}
     ${sc.boxes.map((b, bi) => { const l = b.location_id && loc(b.location_id); return `<div class="sugg">
       <div class="row">${l ? codeBadge(l) : `<span class="code" style="background:#6B7178">${esc(b.code || 'NOUĂ')}</span>`}<b class="grow">${l ? esc(placeTitle(l)) : 'Cutie încă neînregistrată (o creez)'}</b></div>
       ${b.seen.length ? `<div class="small">Văzute, totul în regulă: ${b.seen.map(itemName).map(esc).join(', ')}</div>` : ''}
@@ -1941,7 +1980,7 @@ function vSettings() {
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.3.1</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.3.2</div>`;
 }
 
 // A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
@@ -2029,9 +2068,30 @@ async function startAdd(target, preset) {
       if (preset?.kind && !r.kind) r.kind = preset.kind;
       Object.assign(S.pending, r); S.pending.ai_top = r.suggestions?.[0]?.location_id || null;
     }
-    catch (e) { S.pending.error = e.status ? 'AI: ' + e.message : 'Fără semnal: alege tu locul, AI-ul nu e disponibil acum.'; if (!e.status) setOnline(false); offlineSuggest(); }
+    catch (e) { aiFailed(S.pending, e); offlineSuggest(); }
     S.pending.loading = false; if (location.hash === '#new') render();
   }
+}
+/* The AI could not answer (Google busy, Home Assistant restarting…): the server's own words, no codes, and what to do
+   meanwhile; o.retry = the same photo can be sent again („Încearcă din nou”). Without signal: offline, as before. */
+function aiFailed(o, e, meanwhile = 'Între timp poți scrie tu numele și alege locul.') {
+  o.retry = !!e.status; if (!e.status) setOnline(false);
+  o.error = (e.status ? e.message : 'Fără semnal: AI-ul nu e disponibil acum.') + (meanwhile ? ' ' + meanwhile : '');
+}
+const retryBox = (o, act) => o.error ? `<div class="sugg" style="border-color:var(--warn)"><div class="small">${esc(o.error)}</div>${o.retry && !o.loading ? `<button class="btn" data-act="${act}">Încearcă din nou</button>` : ''}</div>` : '';
+// „Încearcă din nou” on the new item: the same photo again; what was typed meanwhile stays, the AI fills only what is empty
+async function retryIdentify() {
+  const p = S.pending; if (!p?.blob || p.loading) return;
+  p.loading = true; p.error = ''; p.retry = false; render();
+  try {
+    const r = await aiIdentify(p.blob); if (S.pending !== p) return;
+    for (const k of ['name', 'description', 'set', 'size', 'expires', 'tags', 'ean', 'category']) if (!p[k] && r[k]) p[k] = r[k];
+    if (r.kind && (!p.kind || p.kind === r.kind)) { p.kind = r.kind; p.extra = { ...(r.extra || {}), ...(p.extra || {}) }; }
+    if (r.same_id && !p.same_id) p.same_id = r.same_id;
+    if (r.new_box && !p.new_box) p.new_box = r.new_box;
+    if (!p.target && r.suggestions?.length) { p.suggestions = r.suggestions; p.ai_top = r.suggestions[0].location_id; }
+  } catch (e) { if (S.pending !== p) return; aiFailed(p, e); }
+  p.loading = false; if (location.hash === '#new') render();
 }
 // a new set of wheels: on the car, or where the car's other wheels are kept
 function tireSuggest(c) {
@@ -2052,7 +2112,7 @@ async function addPendingPhoto() {
     for (const k of ['name', 'description', 'size', 'expires', 'tags']) if (!p[k] && r[k]) p[k] = r[k];
     if (r.kind && (!p.kind || p.kind === r.kind)) { p.kind = r.kind; p.extra = { ...(r.extra || {}), ...p.extra }; }
     if (!p.target && !p.manual) { p.suggestions = r.suggestions || p.suggestions; p.ai_top = r.suggestions?.[0]?.location_id || null; }
-  } catch (e) { if (!e.status) setOnline(false); }
+  } catch (e) { if (S.pending === p) aiFailed(p, e, ''); }
   p.loading = false; if (location.hash === '#new') render();
 }
 function offlineSuggest() {
@@ -2124,20 +2184,32 @@ async function startFrames(locationId, mode) {
   if (!shots || !shots.length || !shots[0]) return;
   const blobs = await Promise.all(shots.map(f => shrink(f, 1024, 0.75)));
   const single = !!locationId;
-  S.scan = { mode: single ? 'box' : 'shelf', boxes: single ? [{ location_id: locationId, seen: [], unseen: [], new: [], gone: {} }] : [], unassigned: [], unassignedLoc: null, loading: online() };
+  S.scan = { mode: single ? 'box' : 'shelf', boxes: single ? [{ location_id: locationId, seen: [], unseen: [], new: [], gone: {} }] : [], unassigned: [], unassignedLoc: null, loading: online(), blobs, loc: locationId };
   location.hash = '#scanres'; render();
   if (!online()) {
     S.scan.error = 'Fără semnal: AI-ul nu poate citi acum. Scrie tu ce e nou, sau încearcă din nou când ai net.';
     if (!single) S.scan.unassigned = [{ name: '', qty: 1, on: true }];
     render(); return;
   }
+  await readScan(S.scan);
+}
+async function readScan(sc) {
   try {
-    const r = await aiScan(blobs, locationId);
-    S.scan.boxes = r.boxes.map(b => ({ ...b, new: b.new.map(x => ({ ...x, on: true })), gone: {} }));
-    S.scan.unassigned = r.unassigned.map(x => ({ ...x, on: true }));
-    if (!S.scan.boxes.length && !S.scan.unassigned.length) S.scan.error = 'N-am putut citi nimic. Încearcă mai aproape, cu etichetele la vedere.';
-  } catch (e) { S.scan.error = e.message; if (!e.status) setOnline(false); }
-  S.scan.loading = false; render();
+    const r = await aiScan(sc.blobs, sc.loc); if (S.scan !== sc) return;
+    sc.boxes = r.boxes.map(b => ({ ...b, new: b.new.map(x => ({ ...x, on: true })), gone: {} }));
+    sc.unassigned = r.unassigned.map(x => ({ ...x, on: true }));
+    if (!sc.boxes.length && !sc.unassigned.length) sc.error = 'N-am putut citi nimic. Încearcă mai aproape, cu etichetele la vedere.';
+  } catch (e) {
+    if (S.scan !== sc) return;
+    aiFailed(sc, e, ''); if (!e.status) sc.error = 'Fără semnal: AI-ul nu poate citi acum. Scrie tu ce e nou, sau încearcă din nou când ai net.';
+    if (sc.mode === 'box' && !sc.boxes.length) sc.boxes = [{ location_id: sc.loc, seen: [], unseen: [], new: [], gone: {} }];
+  }
+  sc.loading = false; if (location.hash === '#scanres') render();
+}
+async function retryScan() {
+  const sc = S.scan; if (!sc?.blobs || sc.loading) return;
+  sc.loading = true; sc.error = ''; sc.retry = false; render();
+  await readScan(sc);
 }
 async function saveScan() {
   const sc = S.scan; let added = 0, gone = 0;
@@ -2173,22 +2245,33 @@ function applyTriageMode(t) {
 const pickHere = t => openPicker({ back: '#triage', title: 'Unde sunt acum lucrurile din poză?', allowSite: true, onOk: lid => { t.here = lid; applyTriageMode(t); location.hash = '#triage'; } });
 async function startTriage() {
   const blob = await camera('photo', 'Fotografiază toată grămada, să se vadă fiecare lucru'); if (!blob) return;
-  const job = online() ? shrink(blob, 1600, 0.85).then(b => aiTriage([b])).then(r => ({ r }), e => ({ e })) : null;
+  const big = online() ? shrink(blob, 1600, 0.85) : null;
+  const job = big ? big.then(b => aiTriage([b])).then(r => ({ r }), e => ({ e })) : null;
   const mode = await choose('Ce faci cu lucrurile din poză?', TRIAGE_MODES.map(([v, l]) => [v, l])); if (!mode) return;
-  const t = S.triage = { mode, thumbUrl: await blobToDataUrl(await shrink(blob, 720, 0.7)), items: [], new_boxes: [], loading: !!job, here: null };
+  const t = S.triage = { mode, thumbUrl: await blobToDataUrl(await shrink(blob, 720, 0.7)), items: [], new_boxes: [], loading: !!job, here: null, big };
   if (mode === 'here') pickHere(t); else { location.hash = '#triage'; render(); }
   if (!job) {
     t.error = 'Fără semnal, AI-ul nu poate recunoaște lucrurile. Scrie-le tu mai jos, sau fă poza din nou când ai net.';
     t.items = [{ name: '', qty: 1, on: true }]; applyTriageMode(t); if (location.hash === '#triage') render(); return;
   }
   const { r, e } = await job; if (S.triage !== t) return;
-  if (e) { t.error = e.message; if (!e.status) setOnline(false); }
-  else {
-    t.items = r.items.map(x => ({ ...x, on: true, ai_location_id: x.location_id, ai_new_box: x.new_box }));
+  triageRead(t, r, e);
+}
+function triageRead(t, r, e) {
+  if (e) aiFailed(t, e, 'Între timp poți scrie tu lucrurile cu „+ Adaug eu ceva”.');
+  else {   // what was typed meanwhile stays, after what the AI saw
+    const typed = t.items.filter(x => x.name.trim());
+    t.items = [...r.items.map(x => ({ ...x, on: true, ai_location_id: x.location_id, ai_new_box: x.new_box })), ...typed];
     t.new_boxes = r.new_boxes; applyTriageMode(t);
     if (!t.items.length) t.error = 'N-am recunoscut nimic. Încearcă o poză mai de aproape, cu lucrurile întinse pe masă.';
   }
   t.loading = false; if (location.hash === '#triage') render();
+}
+async function retryTriage() {
+  const t = S.triage; if (!t?.big || t.loading) return;
+  t.loading = true; t.error = ''; t.retry = false; render();
+  let r, e; try { r = await aiTriage([await t.big]); } catch (x) { e = x; }
+  if (S.triage === t) triageRead(t, r, e);
 }
 async function saveTriage() {
   const t = S.triage; const chosen = t.items.filter(x => x.on && x.name.trim());
@@ -2508,6 +2591,7 @@ document.addEventListener('input', e => {
   if (t.id === 'p-desc' && S.pending) S.pending.description = t.value;
   if (t.id === 'p-set' && S.pending) S.pending.set = t.value;
   if (t.id === 'p-note' && S.pending) S.pending.note = t.value;
+  if (t.id === 'p-qty' && S.pending) S.pending.qty = +t.value || 1;
   if (t.id === 'pf-code' && S.placeDraft) S.placeDraft.autoCode = false;
   if (t.id === 'pr-name' && S.product) S.product.name = t.value;
   if (t.id === 'q3d') { S.q3d = t.value; render(); return; }
@@ -2612,6 +2696,9 @@ document.addEventListener('click', async e => {
     case 'p-target': S.pending.target = id; render(); break;
     case 'p-newbox': { const nb = S.pending.new_box; const parent = loc(nb.parent_id) ? nb.parent_id : (S.site || await askSite()); if (!parent) break; const t = await createBox({ theme: nb.theme, size: nb.size || 'M', parent_id: parent }); S.pending.target = t; render(); break; }
     case 'p-save': savePending(); break;
+    case 'p-retry': retryIdentify(); break;
+    case 't-retry': retryTriage(); break;
+    case 's-retry': retryScan(); break;
     case 'pick': openPicker({ back: '#new', title: 'Unde pui obiectul?', onOk: lid => { S.pending.target = lid; location.hash = '#new'; } }); break;
     case 'pk-sel': S.picker.sel = id; render(); break;
     case 'pk-ok': { const lid = S.picker.sel; touchRecent(lid); S.picker.onOk(lid); break; }

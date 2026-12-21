@@ -10,7 +10,7 @@ configuration:
     description: "Only for AI = gemini."
   gemini_model:
     name: Gemini model
-    description: "Only for AI = gemini. Default gemini-2.5-flash."
+    description: "Only for AI = gemini. Default gemini-flash-latest; gemini-flash-lite-latest is the backup."
   jarvis_todo:
     name: Jarvis list
     description: "The to-do list that the script \"Unde găsesc ceva\" searches. Every item of the inventory is copied there, so Jarvis can answer where it is. Leave empty to turn this off."

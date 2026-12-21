@@ -4,10 +4,12 @@
              /media/inventar/tmp and passed as media-source attachments. No extra API key needed.
 * "gemini" – direct call to the Gemini API with an API key from the app options.
 """
+import asyncio
 import base64
 import json
 import os
 import re
+import time
 import uuid
 from pathlib import Path
 
@@ -19,7 +21,82 @@ MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", "/media"))
 
 
 class AIError(Exception):
-    pass
+    """str(e) is for the log; e.human is what the person reads (Romanian, no codes, no JSON). e.fix: a setting has to
+    change (a model no longer offered, no access, no credit), so trying again does not help."""
+
+    def __init__(self, detail, human="AI-ul n-a putut răspunde acum. Mai încearcă o dată.", fix=False):
+        super().__init__(detail)
+        self.human = human
+        self.fix = fix
+
+
+class AIBusy(AIError):
+    """Not the person's fault and worth trying again: the AI's model is overloaded (Google or Claude), the account's
+    limit per minute is reached, or Home Assistant is restarting."""
+
+
+# What Google says when its model is overloaded (HTTP 503 "high demand", UNAVAILABLE) or a request ran out of time,
+# and when the limit of the account is reached (429 RESOURCE_EXHAUSTED); Claude (Anthropic) says 529 overloaded_error and
+# 429 rate_limit_error. Home Assistant passes it on inside a 500.
+_QUOTA = re.compile(r'RESOURCE_EXHAUSTED|\\?"code\\?":\s*429|(?i:quota|rate.?limit)')
+_BUSY = re.compile(r'UNAVAILABLE|DEADLINE_EXCEEDED|\\?"code\\?":\s*50[034]|(?i:high demand|overloaded|try again later)')
+# A model that is retired or not given to new users ("models/gemini-2.5-flash is no longer available to new users")
+_GONE = re.compile(r'NOT_FOUND|not_found_error|(?i:no longer available|is not found for api|not supported for generatecontent)')
+_CREDIT = re.compile(r'(?i)credit balance is too low')
+BUSY_TEXT = "{who} e foarte aglomerat acum (nu e de la tine)."
+QUOTA_TEXT = "{who} a atins pentru moment limita de cereri a contului."
+GONE_TEXT = "Modelul ales pentru {who} nu mai e oferit. Alege altul în Home Assistant, la Setări › Dispozitive și servicii."
+GONE_GEMINI = "Modelul Gemini din setările aplicației nu mai e oferit de Google. Scrie altul la „gemini_model” sau lasă câmpul gol."
+CREDIT_TEXT = "Contul de Claude nu mai are credit pentru API. Încarcă pe platform.claude.com."
+DOWN_TEXT = "Home Assistant nu răspunde acum (poate tocmai repornește)."
+SLOW_TEXT = "AI-ul răspunde prea greu acum."
+# seconds to wait before each try with the AI from the options; each backup gets the first two
+TRIES = (0, 2, 6)
+GEMINI_MODEL = "gemini-flash-latest"
+GEMINI_BACKUPS = ("gemini-flash-lite-latest", "gemini-flash-latest")
+
+
+def one_line(e, n=300):
+    """An error for the log: one line, not too long."""
+    return " ".join(str(e).split())[:n]
+
+
+def _message(text):
+    """The message inside Home Assistant's error answer ({"message": "..."}), or the text itself."""
+    try:
+        m = json.loads(text).get("message")
+        return m if isinstance(m, str) else text
+    except (ValueError, AttributeError):
+        return text or ""
+
+
+def _who(where, msg):
+    """Whose AI it is, for the person: Home Assistant's message names the integration."""
+    if where == "Gemini" or re.search(r"Google|Gemini", msg):
+        return "Google AI"
+    return "Claude" if re.search(r"Anthropic|Claude", msg) else "AI-ul"
+
+
+def _failure(where, status, text):
+    """The error for an answer that is not a success: AIBusy when trying again makes sense."""
+    msg = _message(text)
+    detail = f"{where}: {status} {msg[:400]}"
+    who = _who(where, msg)
+    if status == 429 or _QUOTA.search(msg):
+        return AIBusy(detail, QUOTA_TEXT.format(who=who))
+    if _BUSY.search(msg) or (where == "Gemini" and status in (500, 503, 504)):
+        return AIBusy(detail, BUSY_TEXT.format(who=who))
+    if _GONE.search(msg):
+        return AIError(detail, GONE_GEMINI if where == "Gemini" else GONE_TEXT.format(who=who), fix=True)
+    if _CREDIT.search(msg):
+        return AIError(detail, CREDIT_TEXT, fix=True)
+    if status in (502, 503, 504):   # the Supervisor's proxy: Home Assistant itself is not there
+        return AIBusy(detail, DOWN_TEXT)
+    if status in (401, 403):
+        return AIError(detail, "Aplicația nu are voie să folosească AI-ul (cheia sau accesul la Home Assistant).", fix=True)
+    if status == 400 and re.search(r"(?i)not found|missing|unknown|not .*available", msg):
+        return AIError(detail, "Nu găsesc AI-ul din Home Assistant. Verifică „ai_task_entity” în setările aplicației.", fix=True)
+    return AIError(detail)   # the default text; the details go to the log
 
 
 def _parse_json(text):
@@ -30,34 +107,84 @@ def _parse_json(text):
         text = m.group(1)
     start = min([i for i in (text.find("{"), text.find("[")) if i >= 0], default=-1)
     if start < 0:
-        raise AIError(f"Răspuns AI fără JSON: {text[:200]}")
+        raise AIError(f"Răspuns AI fără JSON: {text[:200]}", "AI-ul a răspuns altceva decât trebuia. Mai încearcă o dată.")
     try:
         return json.loads(text[start:])
     except json.JSONDecodeError:
         # trim trailing chatter after the last closing bracket
         end = max(text.rfind("}"), text.rfind("]"))
-        return json.loads(text[start : end + 1])
+        try:
+            return json.loads(text[start : end + 1])
+        except json.JSONDecodeError as e:
+            raise AIError(f"JSON AI stricat: {e}: {text[:200]}", "Răspunsul AI-ului a ieșit tăiat. Mai încearcă o dată.")
 
 
 class AI:
-    def __init__(self, backend="ha", ai_task_entity="ai_task.google_ai_task", gemini_key="", gemini_model="gemini-2.5-flash"):
+    def __init__(self, backend="ha", ai_task_entity="ai_task.google_ai_task", gemini_key="", gemini_model=GEMINI_MODEL):
         self.backend = backend
         self.entity = ai_task_entity
         self.gemini_key = gemini_key
-        self.gemini_model = gemini_model
+        self.gemini_model = gemini_model or GEMINI_MODEL
+        self._others, self._others_t = [], -1e9
 
     @property
     def available(self):
         return bool(self.gemini_key) if self.backend == "gemini" else bool(HA_TOKEN)
 
-    async def ask(self, prompt: str, images: list[bytes]):
+    async def _targets(self):
+        """The AI from the options first, then the backups: the other AI tasks of Home Assistant (e.g. a second
+        Google AI Task with another model) or, with an API key, other Gemini models."""
         if self.backend == "gemini":
-            text = await self._gemini(prompt, images)
-        else:
-            text = await self._ha(prompt, images)
-        return _parse_json(text)
+            return [self.gemini_model] + [m for m in GEMINI_BACKUPS if m != self.gemini_model]
+        if time.monotonic() - self._others_t > 300:
+            try:
+                async with httpx.AsyncClient(timeout=10) as c:
+                    r = await c.get(f"{HA_URL}/api/states", headers={"Authorization": f"Bearer {HA_TOKEN}"})
+                r.raise_for_status()
+                self._others = sorted(s["entity_id"] for s in r.json()
+                                      if s["entity_id"].startswith("ai_task.") and s["entity_id"] != self.entity
+                                      and s.get("state") != "unavailable")
+                self._others_t = time.monotonic()
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                pass
+        return [self.entity] + self._others
 
-    async def _ha(self, prompt, images):
+    async def ask(self, prompt: str, images: list[bytes]):
+        """The model's answer as JSON. When the AI is busy (or Home Assistant is restarting) it waits a little and
+        tries again, then tries the backups, before it gives up. An answer that is not JSON is asked for once more.
+        An AI that cannot answer at all (a model no longer offered, no access, no credit) hands over to the next one."""
+        busy, failed, tries = None, [], 0
+        targets = await self._targets()
+        for n, target in enumerate(targets):
+            unusable = False
+            for wait in TRIES if n == 0 else TRIES[:2]:
+                if wait:
+                    await asyncio.sleep(wait)
+                tries += 1
+                try:
+                    if self.backend == "gemini":
+                        text = await self._gemini(prompt, images, target)
+                    else:
+                        text = await self._ha(prompt, images, target)
+                    return _parse_json(text)
+                except AIBusy as e:
+                    print(f"AI busy ({target}, try {tries}):", one_line(e), flush=True)
+                    busy = e
+                except AIError as e:
+                    print(f"AI failed ({target}, try {tries}):", one_line(e), flush=True)
+                    if unusable or str(e).startswith(("Home Assistant", "Gemini")):
+                        failed.append((n, e))
+                        break   # this one cannot answer: the next one may
+                    unusable = True   # not JSON or cut short: once more
+        if busy:
+            backup = ", și cu AI-ul de rezervă" if len(targets) > 1 else ""
+            busy.human = f"{busy.human} Am încercat de {tries} ori{backup}. Mai încearcă peste un minut."
+            if failed and failed[0][0] == 0 and failed[0][1].fix:   # the main AI is not only busy: a setting is wrong
+                busy.human += " " + failed[0][1].human
+            raise busy
+        raise failed[0][1]
+
+    async def _ha(self, prompt, images, entity=None):
         tmp = MEDIA_DIR / "inventar" / "tmp"
         tmp.mkdir(parents=True, exist_ok=True)
         files, attachments = [], []
@@ -75,19 +202,24 @@ class AI:
                 )
             body = {
                 "task_name": "inventar",
-                "entity_id": self.entity,
+                "entity_id": entity or self.entity,
                 "instructions": prompt,
             }
             if attachments:  # a question about words only (an item added by voice) has no photo
                 body["attachments"] = attachments
-            async with httpx.AsyncClient(timeout=90) as c:
-                r = await c.post(
-                    f"{HA_URL}/api/services/ai_task/generate_data?return_response",
-                    headers={"Authorization": f"Bearer {HA_TOKEN}"},
-                    json=body,
-                )
+            try:
+                async with httpx.AsyncClient(timeout=90) as c:
+                    r = await c.post(
+                        f"{HA_URL}/api/services/ai_task/generate_data?return_response",
+                        headers={"Authorization": f"Bearer {HA_TOKEN}"},
+                        json=body,
+                    )
+            except httpx.TimeoutException as e:
+                raise AIBusy(f"Home Assistant AI Task: timeout {e!r}", SLOW_TEXT)
+            except httpx.HTTPError as e:
+                raise AIBusy(f"Home Assistant AI Task: {e!r}", DOWN_TEXT)
             if r.status_code >= 400:
-                raise AIError(f"Home Assistant AI Task: {r.status_code} {r.text[:300]}")
+                raise _failure("Home Assistant AI Task", r.status_code, r.text)
             data = r.json()
             resp = data.get("service_response", data)
             return resp.get("data", resp)
@@ -95,19 +227,24 @@ class AI:
             for p in files:
                 p.unlink(missing_ok=True)
 
-    async def _gemini(self, prompt, images):
+    async def _gemini(self, prompt, images, model=None):
         parts = [{"text": prompt}] + [
             {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(i).decode()}} for i in images
         ]
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.gemini_model}:generateContent"
-        async with httpx.AsyncClient(timeout=90) as c:
-            r = await c.post(
-                url,
-                headers={"x-goog-api-key": self.gemini_key},
-                json={"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}},
-            )
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model or self.gemini_model}:generateContent"
+        try:
+            async with httpx.AsyncClient(timeout=90) as c:
+                r = await c.post(
+                    url,
+                    headers={"x-goog-api-key": self.gemini_key},
+                    json={"contents": [{"parts": parts}], "generationConfig": {"responseMimeType": "application/json"}},
+                )
+        except httpx.TimeoutException as e:
+            raise AIBusy(f"Gemini: timeout {e!r}", SLOW_TEXT)
+        except httpx.HTTPError as e:
+            raise AIBusy(f"Gemini: {e!r}", "Nu pot ajunge la Google AI acum (internetul Home Assistant-ului?).")
         if r.status_code >= 400:
-            raise AIError(f"Gemini: {r.status_code} {r.text[:300]}")
+            raise _failure("Gemini", r.status_code, r.text)
         return r.json()["candidates"][0]["content"]["parts"][0]["text"]
 
 

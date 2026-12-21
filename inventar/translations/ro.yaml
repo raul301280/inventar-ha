@@ -10,7 +10,7 @@ configuration:
     description: "Doar pentru AI = gemini."
   gemini_model:
     name: Model Gemini
-    description: "Doar pentru AI = gemini. Implicit gemini-2.5-flash."
+    description: "Doar pentru AI = gemini. Implicit gemini-flash-latest; gemini-flash-lite-latest e rezerva."
   jarvis_todo:
     name: Lista lui Jarvis
     description: "Lista în care caută scriptul „Unde găsesc ceva”. Fiecare obiect din inventar e copiat acolo, ca Jarvis să știe unde e. Gol = oprit."

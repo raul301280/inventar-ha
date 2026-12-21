@@ -2,7 +2,7 @@
 /* Labels for a label printer (NIIMBOT B1 and the like, labels 20-50 mm wide).
    The label is drawn here, so it works without signal too, and printed
    - 'bt': straight from Chrome over Bluetooth, on the phone or the PC (no Home Assistant needed);
-   - 'ha': through Home Assistant (the "Niimbot" integration from HACS; the Pi's Bluetooth talks to the printer);
+   - 'ha': through Home Assistant (the "Niimbot" integration from the Marketplace, formerly HACS; the Pi's Bluetooth talks to the printer);
    - 'pc': on any label printer installed on the computer (print dialog, one page = one label);
    - 'a4': on a sheet of A4 labels for the ink printer (the /labels page). */
 const InvPrint = (() => {
@@ -200,7 +200,7 @@ const InvPrint = (() => {
       if (c.method === 'bt') hint.textContent = hasBt()
         ? 'Pornește imprimanta. Prima dată alegi imprimanta din listă; apoi se leagă singură. Merge și fără semnal.'
         : 'Aici nu se poate prin Bluetooth (de exemplu în aplicația Home Assistant). Deschide aplicația în Chrome, pe adresa cu https, sau alege „prin Home Assistant”.';
-      else if (c.method === 'ha') { hint.textContent = 'Home Assistant trimite eticheta prin Bluetooth-ul lui. Trebuie semnal.'; if (!(await haAvailable())) hint.textContent = 'Integrarea Niimbot nu e instalată încă în Home Assistant (HACS › „Niimbot”). Până atunci alege Bluetooth direct.'; }
+      else if (c.method === 'ha') { hint.textContent = 'Home Assistant trimite eticheta prin Bluetooth-ul lui. Trebuie semnal.'; if (!(await haAvailable())) hint.textContent = 'Integrarea Niimbot nu e instalată încă în Home Assistant (Setări › Marketplace › „Niimbot”). Până atunci alege Bluetooth direct.'; }
       else if (c.method === 'pc') hint.textContent = 'Se deschide fereastra de tipărire: alege imprimanta de etichete; mărimea paginii e cea a etichetei, la 100 %.';
       else hint.textContent = 'Foaia A4 se deschide într-o filă nouă: alegi formatul foii, poziția primei etichete libere și tipărești la 100 %.';
     };
