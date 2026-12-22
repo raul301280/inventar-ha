@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.0
+
+- Coș de gunoi: ce ștergi stă 30 de zile acolo și îl poți pune la loc;
+  „Anulează” imediat după ștergere, și fără semnal.
+- Același lucru în mai multe locuri, cu bucăți, mutat doar o parte sau adunat.
+- Împrumuturi: cui ai dat ceva și până când, cu memento.
+- Favorite (stea) pentru fiecare profil.
+- Stoc minim: când scade sub el, lucrul intră pe lista de cumpărături.
+- „Toate obiectele, într-un tabel”, cu sortare.
+- Cod de bare găsit: „E acesta?” cu poza, descrierea și linkul produsului; se
+  adaugă doar după „Da”, și la un lucru pe care îl ai deja.
+- Etichete citite cu camera telefonului: aplicația Home Assistant se deschide
+  direct la dulapul, raftul sau cutia de pe etichetă. Setare nouă: ce conține
+  codul QR (link de etichetă, adresa HA sau doar codul).
+- Etichetă înăuntru la sertar sau raft: „Cod nou și etichetă” dintr-o atingere.
+- Medicamente: fel nou, data de expirare și pentru ce e citite de pe cutie,
+  codul pătrat DataMatrix, „L-am deschis azi” și memento.
+- Actele mașinii: talon față și verso, cartea mașinii și asigurarea, cu poze
+  care nu trec prin AI și telefonul de asistență.
+
 ## 1.4.1
 
 - Roțile la mașină: când adaugi al doilea set (de exemplu de iarnă și de vară),

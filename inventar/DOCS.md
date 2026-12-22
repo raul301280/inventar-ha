@@ -74,6 +74,25 @@ Le tipărești în trei feluri:
 „Etichete noi, goale” scoate coduri nefolosite, care continuă de unde ai rămas.
 O etichetă nouă scanată prima dată deschide formularul cutiei, cu codul completat.
 
+**Etichetă înăuntru, la sertar sau raft:** pe pagina sertarului, „⋯ Mai mult ›
+Cod nou și etichetă, de lipit înăuntru” îi dă următorul cod liber și deschide
+tipărirea. Când deschizi sertarul, scanezi eticheta din el, fără s-o cauți pe
+cea a dulapului.
+
+**Cu camera telefonului:** în Setări › „Codul QR de pe etichete”:
+
+- **Camera telefonului** (implicit): codul QR e un link de etichetă Home
+  Assistant. Deschizi camera, apeși pe link și aplicația Home Assistant se
+  deschide direct la locul de pe etichetă. Prima dată îți cere permisiunea
+  „Afișare peste alte aplicații”. Fără aplicația Home Assistant, linkul nu
+  deschide Inventarul: folosești „Scanează”.
+- **Adresa HA:** linkul duce la adresa ta de Home Assistant (de exemplu Nabu
+  Casa) și se deschide în browser, pe orice telefon sau PC cu cont.
+- **Doar codul:** ca până acum (INV:C-01), cel mai mic cod QR.
+
+Se schimbă doar etichetele tipărite de acum încolo. Etichetele vechi merg mai
+departe cu „Scanează”.
+
 ## Codul de bare al unui produs
 
 Cu „Scanează” citești și codul de bare de pe un produs sau de pe cutia lui:
@@ -232,6 +251,16 @@ lipsește** (de exemplu „acumulatorul e defect”), **al cui e**, **mărime** 
 Într-o cutie sau husă, „Stare la fiecare” le schimbă pe rând; pagina „Stări”
 le arată pe toate.
 
+## Medicamente
+
+Felul „Medicamente” ține pentru ce e (scris în română), substanța și doza, lotul
+și cât e bun după deschidere. Faci o poză la cutie și AI-ul citește numele, data
+de expirare („Verwendbar bis”), cât ține după deschidere și scrie pentru ce e.
+Nu dă sfaturi de dozare. Codul pătrat de pe cutie (DataMatrix) are data exactă
+de expirare și lotul: îl citești cu „Scanează”. „L-am deschis azi” notează ziua,
+iar aplicația îți amintește când nu mai e bun. Un medicament expirat nu se
+aruncă în chiuvetă sau la WC: întrebi la farmacie unde îl duci.
+
 ## Mașini și roți
 
 În „Mașini și roți” adaugi fiecare mașină: numărul, luna TÜV-ului, ultimul schimb
@@ -257,6 +286,12 @@ când în când, aplicația estimează când vine schimbul de ulei.
 - **Istoric și facturi:** tot ce s-a făcut, cu costuri. Atingi o lucrare ca să-i
   adaugi factura: o fotografiezi și alegi dosarul, sau alegi un act pus deja.
   La „Acte și facturi” vezi toate actele mașinii și în ce dosar stă fiecare.
+- **Actele mașinii:** talonul (față și verso), cartea mașinii și asigurarea, cu
+  poze și locul unde le ții. Pozele lor stau doar în Home Assistant: AI-ul nu
+  le vede. La asigurare pui firma, până când e valabilă și telefonul de
+  asistență, care se poate suna direct de pe pagina mașinii.
+- **Seturi de roți:** când adaugi al doilea set, aplicația te întreabă care e
+  montat și unde stă celălalt.
 
 ## Mementouri pe telefon
 

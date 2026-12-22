@@ -68,6 +68,20 @@ KINDS = {
             {"k": "frost", "label": "Se strică dacă îngheață (pe bază de apă, silicon, adeziv)", "type": "check"},
         ],
     },
+    # 1.5: medicines. The box says until when it is good (EXP, „Verwendbar bis”) and often how long after opening
+    # (drops, syrups, creams); the AI reads both and says in Romanian what it is for. „L-am deschis azi” starts the
+    # count; the reminder comes for whichever ends first. The square code on the box (DataMatrix) has the exact date.
+    "medicament": {
+        "label": "Medicamente",
+        "size_hint": "20 comprimate, 100 ml",
+        "fields": [
+            {"k": "for", "label": "Pentru ce e", "placeholder": "dureri de cap, febră"},
+            {"k": "substance", "label": "Substanța activă și doza", "placeholder": "paracetamol 500 mg"},
+            {"k": "opened", "label": "Deschis pe", "type": "date"},
+            {"k": "pao_days", "label": "Bun după deschidere (zile)", "type": "number", "step": "1", "placeholder": "28; 6 luni = 180"},
+            {"k": "lot", "label": "Lot (Ch.-B.)", "placeholder": "AB1234"},
+        ],
+    },
     "sport": {
         "label": "Sport, pescuit, camping",
         "size_hint": "38, 4 persoane",
@@ -84,6 +98,7 @@ KINDS = {
         "fields": [
             {"k": "doctype", "label": "Ce fel de act", "type": "select",
              "options": [["factura", "factură"], ["bon", "bon, chitanță"], ["contract", "contract"], ["asigurare", "asigurare"],
+                         ["talon", "talon (partea I, Fahrzeugschein)"], ["carte", "cartea mașinii (partea a II-a, Fahrzeugbrief)"],
                          ["scrisoare", "scrisoare"], ["banca", "bancă, extras de cont"], ["taxe", "taxe, impozite"],
                          ["salariu", "salariu, pensie"], ["medical", "medical"], ["oficial", "act oficial, certificat, diplomă"],
                          ["garantie", "garanție, manual"], ["altul", "altul"]]},
@@ -95,6 +110,9 @@ KINDS = {
             {"k": "keep", "label": "Se păstrează", "type": "select",
              "options": [["2", "2 ani"], ["3", "3 ani"], ["4", "4 ani"], ["10", "10 ani"], ["mereu", "pentru totdeauna"]]},
             {"k": "car", "label": "Pentru mașina", "type": "car"},
+            {"k": "phone", "label": "Telefon (asistență, daune)", "placeholder": "+49 …"},
+            # 1.5: the car's papers (talon, insurance) stay only in Home Assistant: no AI reads their photos
+            {"k": "no_ai", "label": "Fără AI: pozele nu pleacă din Home Assistant", "type": "check", "ai": False},
         ],
     },
     # not a thing on a shelf: a job for a car (a problem to fix, an idea for later), with its text and photos.
