@@ -248,7 +248,7 @@ def words(item) -> str:
         parts.append(KINDS[kind]["label"])
         for f in KINDS[kind]["fields"]:
             v = x.get(f["k"])
-            if v in (None, "", False) or f.get("type") in ("car", "ref", "date", "number"):
+            if v in (None, "", False) or f.get("type") in ("car", "ref", "date", "number", "packs"):
                 continue
             if f.get("type") == "select":
                 v = next((o[1] for o in f["options"] if o[0] == v), v)
@@ -259,6 +259,8 @@ def words(item) -> str:
         parts += ["anvelope", "cauciucuri", "Reifen", "Räder"]
     elif kind == "filament":
         parts += ["filament", "3D"]
+    elif kind == "medicament":   # 1.5.4: „am pastile pentru…”, „ceva pentru…”
+        parts += ["medicament", "pastile", "tablete", "Medikament", "Tabletten"]
     elif kind == "act":
         parts += ["act", "document", "hârtie", "Dokument", "Unterlagen"]
         if x.get("date"):

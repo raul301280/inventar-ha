@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.4
+
+- Jarvis află dacă un lucru mai e bun: în lista lui scrie după loc „expiră pe
+  31.05.2027” sau „a expirat pe 30.11.2026”, iar la medicamentele ținute pe
+  cutii, câte cutii și pastile sunt. Textul se schimbă singur după miezul nopții.
+- Jarvis găsește medicamentele și după „pastile”, „tablete” sau „medicament”,
+  pe lângă ce scrie la „pentru ce e”.
+- Lista cutiilor nu mai ajunge ca text printre cuvintele de căutare.
+
 ## 1.5.3
 
 - Medicamente pe cutii: fiecare cutie are câte pastile mai are, câte are una

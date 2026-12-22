@@ -367,6 +367,12 @@ Aplicația ține la zi lista `todo.unde_sunt_lucrurile`. Scriptul existent
 alte setări. Aplicația schimbă doar intrările scrise de ea (cele care au în
 descriere „inventar:”), nu și pe cele puse de tine de mână.
 
+La ce are o dată de expirare, Jarvis află și dacă mai e bun: după loc scrie
+„expiră pe 31.05.2027” sau „a expirat pe 30.11.2026”, iar la medicamentele
+ținute pe cutii, câte cutii și pastile ai. Textul se schimbă singur după
+miezul nopții. Medicamentele se găsesc și după „pentru ce e”, deci merge și
+„Jarvis, am ceva pentru dureri de gât?”.
+
 ## Actualizări
 
 După „Actualizează” în Home Assistant, aplicația se încarcă singură în versiunea

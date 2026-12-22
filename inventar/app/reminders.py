@@ -341,6 +341,43 @@ def expiry(it):
     return exp
 
 
+def shelf_note(it, today):
+    """For Jarvis, after the place: whether it is still good („expiră pe 31.05.2027”, „a expirat pe 30.11.2026”) and,
+    for a medicine kept by its boxes, how many boxes and pills there are. Empty when there is nothing to say."""
+    x = it.get("extra") or {}
+    packs = x.get("packs") if it.get("kind") == "medicament" and isinstance(x.get("packs"), list) else None
+    if packs is None:
+        exp = expiry(it)
+        return "" if not exp else f"a expirat pe {fmt_date(exp)}" if exp < today else f"expiră pe {fmt_date(exp)}"
+    days = _num(x.get("pao_days"))
+
+    def end(p):   # a box's last good day: its own date, or opened + the days it keeps after opening, the earlier one
+        e, o = _date(p.get("exp")), _date(p.get("opened"))
+        if o and days:
+            a = o + dt.timedelta(days=int(days))
+            e = min(e, a) if e else a
+        return e
+
+    left = [p for p in packs if isinstance(p, dict) and not (_num(p.get("n")) is not None and _num(p.get("n")) <= 0)]
+    if not left:
+        return "nicio cutie cu pastile"
+    head = plural(len(left), "cutie", "cutii")
+    ns = [_num(p.get("n")) for p in left]
+    if all(n is not None for n in ns):
+        head += ", " + plural(int(sum(ns)), "pastilă", "pastile")
+    ends = [end(p) for p in left]
+    gone, good = sorted(e for e in ends if e and e < today), sorted(e for e in ends if e and e >= today)
+    later = " sau mai târziu" if len(set(good)) > 1 else ""
+    if gone and good:
+        return (f"{head}; {'o cutie a' if len(gone) == 1 else plural(len(gone), 'cutie', 'cutii') + ' au'} expirat, "
+                f"{'cealaltă' if len(good) == 1 else 'celelalte'} expiră pe {fmt_date(good[0])}{later}")
+    if gone:
+        return f"{head}; a expirat pe {fmt_date(gone[-1])}" if len(gone) == 1 else f"{head}; au expirat toate, ultima pe {fmt_date(gone[-1])}"
+    if good:
+        return f"{head}; {'prima ' if later else ''}expiră pe {fmt_date(good[0])}"
+    return head
+
+
 def item_reminders(it, today, path_of, cond_of):
     out, link = [], f"#item/{it['id']}"
     where = path_of(it.get("location_id")) or "fără loc"
