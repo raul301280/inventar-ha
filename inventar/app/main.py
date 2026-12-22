@@ -230,7 +230,8 @@ def snapshot(pid: str = ""):
             "seasons": seasons_mod.state(dt.date.today(), _cal_events),
             "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
             "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people,
-            "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid, "v": ASSET_V}
+            "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid, "v": ASSET_V,
+            "next_codes": db.next_codes()}
 
 
 def tags_str(t):
@@ -541,6 +542,14 @@ async def api_share(request: Request):
     return snapshot(pid)
 
 
+@app.post("/api/codes/printed")
+async def api_codes_printed(request: Request):
+    """1.5.6: blank labels were printed. Their numbers are taken now, so a new box never gets one of them."""
+    codes = (await request.json()).get("codes") or []
+    db.reserve_codes([str(x) for x in codes if x][:500])
+    return {"next_codes": db.next_codes()}
+
+
 @app.get("/api/phone")
 def api_phone():
     """State of the phone address (Tailscale), with the links the user still has to open."""
@@ -723,9 +732,10 @@ async def api_save_location(request: Request):
     for k in ("level", "pos"):
         if k in data:
             data[k] = int(data[k]) if str(data[k]).isdigit() and 0 < int(data[k]) < 100 else None
-    lid = db.save_location(data)
+    notes = []   # 1.5.6: the code sent was taken meanwhile: the place got another one, and the phone says so
+    lid = db.save_location(data, notes)
     changed()
-    return {"id": lid, "snapshot": snapshot(viewer(request))}
+    return {"id": lid, "note": " ".join(notes), "snapshot": snapshot(viewer(request))}
 
 
 @app.post("/api/locations/{lid}/photo")
@@ -1133,7 +1143,7 @@ async def api_triage(request: Request, photos: list[UploadFile] = File(...), sit
 
 
 @app.post("/api/ai/scan")
-async def api_scan(request: Request, photos: list[UploadFile] = File(...), location_id: int | None = Form(None),
+async def api_ai_scan(request: Request, photos: list[UploadFile] = File(...), location_id: int | None = Form(None),
                    site_id: int | None = Form(None)):
     """Photos of one box (location_id) → what is still there, what is new.
     Frames of a whole shelf (no location_id) → the same per box, by reading the codes on the labels."""
@@ -1540,7 +1550,7 @@ async def ha_address() -> str:
 
 
 @app.get("/api/qr")
-async def api_qr():
+async def api_qr_info():
     await app_path()
     base = db.setting("qr_base") or ""
     return {"mode": db.setting("qr_mode") or "tag", "base": base, "suggest": base or await ha_address(), "example": qr_data("C-01")}
@@ -1556,7 +1566,7 @@ async def api_qr_set(request: Request):
             raise HTTPException(400, "Scrie doar adresa, ca https://exemplu.ui.nabu.casa")
         db.set_setting("qr_base", base)
     db.set_setting("qr_mode", mode)
-    return await api_qr()
+    return await api_qr_info()
 
 
 def notify_key(r, pid=""):

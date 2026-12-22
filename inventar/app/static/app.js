@@ -143,7 +143,7 @@ function useSnapshot(s) {
   if (s.qr_pre != null) self.invQrPre = s.qr_pre;   // what the QR on a label holds before the code (print.js)
   Object.assign(S, { locations: s.locations, items: s.items, ai: s.ai, seasons: s.seasons, reminders: s.reminders || [],
     kinds: s.kinds || {}, conditions: s.conditions || S.conditions, people: s.people || [], profiles: s.profiles || [], meProfile: s.me || '',
-    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '' });
+    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '', nextCodes: s.next_codes || {} });
 }
 // pages that open in a new tab (labels, insurance list, table) can't send the header: they get ?p=
 function pageUrl(path, q = {}) {
@@ -187,6 +187,8 @@ function applyLocal(op) {
     if (it) { if (!it.photo && !it._thumb) it._thumb = op.thumbUrl; else (it._photos ||= []).push(op.thumbUrl); }
   } else if (op.t === 'bulk') {
     d.items.forEach(x => { if (!S.items.find(i => i.client_id === x.client_id)) S.items.unshift({ ...x, id: 'tmp-' + x.client_id, location_id: x.location_id || d.location_id, created: Date.now() / 1000 }); });
+  } else if (op.t === 'codes') {   // 1.5.6: blank labels printed: a new box never gets one of their numbers
+    for (const c of d.codes || []) { const m = String(c).match(/^([A-Z]{1,3})-(\d{1,4})$/i); if (m) { const k = m[1].toUpperCase(); S.nextCodes = { ...S.nextCodes, [k]: Math.max(S.nextCodes?.[k] || 1, +m[2] + 1) }; } }
   }
 }
 
@@ -225,6 +227,8 @@ async function flush() {
         if (String(d.id).startsWith('tmp-')) d.id = undefined;
         const r = await api('api/locations', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
         if (tmp) idmap[tmp] = r.id;
+        // 1.5.6: its code was taken meanwhile (another phone, or someone's own place): it got the next free one
+        if (r.note) { const lid = r.id; r.note.includes('tipărește') ? toastAction(r.note, 'Tipărește eticheta', () => printPlaces([lid]), 15000) : toast(r.note, 8000); }
         if (op.blob) { const fd = new FormData(); fd.append('photo', op.blob, 'p.jpg'); await api(`api/locations/${r.id}/photo`, { method: 'POST', body: fd }); }
       } else if (op.t === 'rcpt') {
         const id = fix(op.id); if (String(id).startsWith('tmp-')) continue;
@@ -237,6 +241,8 @@ async function flush() {
         const fd = new FormData(); fd.append('photo', op.blob, 'p.jpg');
         try { await api(`api/items/${id}/photo`, { method: 'POST', body: fd }); }
         catch (e) { if (e.status !== 404) throw e; }   // the item was deleted meanwhile: drop the photo
+      } else if (op.t === 'codes') {
+        await api('api/codes/printed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
       } else if (op.t === 'bulk') {
         d.items = d.items.map(x => ({ ...x, location_id: fix(x.location_id || d.location_id), suggested_location_id: fix(x.suggested_location_id), ...(x.extra?.car != null ? { extra: { ...x.extra, car: fix(x.extra.car) } } : {}) }));
         await api('api/items/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
@@ -2535,14 +2541,18 @@ function printPlaces(ids) {
 function blankLabels(siteId, n) {
   const st = loc(siteId); if (!st?.code) return [];
   const used = new Set(S.locations.map(l => (l.code || '').toUpperCase()));
-  const from = +(localStorage.getItem('printed-' + st.code) || 0);
+  // 1.5.6: after the highest number ever given or printed, on any phone: a number never comes back
+  const from = Math.max(+(localStorage.getItem('printed-' + st.code) || 0), (S.nextCodes?.[st.code.toUpperCase()] || 1) - 1);
   const out = [];
   for (let i = from + 1; out.length < n && i < 10000; i++) { const c = `${st.code}-${String(i).padStart(2, '0')}`; if (!used.has(c)) out.push({ code: c, title: '', sub: st.name }); }
   return out;
 }
 function printBlank() {
   const ss = sites().filter(x => x.code); if (!ss.length) return toast('Adaugă întâi o locație');
-  const done = ls => ls.forEach(l => { const [p, n] = l.code.split('-'); if (+n > +(localStorage.getItem('printed-' + p) || 0)) localStorage.setItem('printed-' + p, String(+n)); });
+  const done = ls => {
+    ls.forEach(l => { const [p, n] = l.code.split('-'); if (+n > +(localStorage.getItem('printed-' + p) || 0)) localStorage.setItem('printed-' + p, String(+n)); });
+    if (ls.length) enqueue({ t: 'codes', data: { codes: ls.map(l => l.code) } }, () => {});   // the other phones skip them too
+  };
   InvPrint.open(null, { blank: { sites: ss, site: siteOf(S.site)?.id || ss[0].id, make: blankLabels }, done, sheet: ls => pageUrl('labels', { codes: ls.map(l => l.code).join(',') }) });
 }
 
@@ -3112,8 +3122,9 @@ async function createBox({ theme, size = 'M', parent_id = null, code = null }) {
   return tmp;
 }
 const askSite = () => choose('În ce locație stă cutia nouă?', sites().map(s => [s.id, s.name]));
+// 1.5.6: counted from the server's next number too, which also knows the bin and the places of others this phone does not see
 function nextCode(parentId) {
-  const p = (siteOf(parentId) || {}).code || 'X'; let n = 0;
+  const p = (siteOf(parentId) || {}).code || 'X'; let n = (S.nextCodes?.[p.toUpperCase()] || 1) - 1;
   S.locations.forEach(l => { const m = (l.code || '').match(new RegExp('^' + p + '-(\\d+)$')); if (m) n = Math.max(n, +m[1]); });
   return `${p}-${String(n + 1).padStart(2, '0')}`;
 }
