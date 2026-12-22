@@ -1675,7 +1675,17 @@ async function carKm(c, km) {
 async function swapTires(c) {
   const sets = tireSets(c);
   const on = sets.filter(t => String(t.location_id) === String(c.id)), off = sets.filter(t => String(t.location_id) !== String(c.id));
-  if (!off.length) return toast(sets.length ? 'Nu e niciun set depozitat pentru mașina asta' : 'Adaugă întâi seturile de roți („+ Set de roți”)', 4000);
+  if (!sets.length) return toast('Adaugă întâi seturile de roți („+ Set de roți”)', 4000);
+  if (!off.length && on.length > 1) {   // 1.4.1: all the sets show as mounted (added before with the car as their place): put it right first
+    const keep = await choose(`La ${c.name} toate seturile apar pe mașină. Care sunt montate acum?`, on.map(t => [String(t.id), t.name])); if (!keep) return;
+    const rest = on.filter(t => String(t.id) !== keep);
+    return openPicker({ back: '#loc/' + c.id, title: `Unde stau ${setNames(rest)}?`, allowSite: true, exclude: [c.id], onOk: async lid => {
+      for (const t of rest) await enqueue({ t: 'patch', id: t.id, data: { location_id: lid } }, () => {});
+      location.hash = '#loc/' + c.id; render();
+      toast(`Pe mașină: ${itemOf(keep)?.name}. ${rest.map(t => t.name).join(', ')} → ${pathOf(lid)}. Când le schimbi, apeși „Roți schimbate”.`, 7000);
+    } });
+  }
+  if (!off.length) return toast('Nu e niciun set depozitat pentru mașina asta: adaugă-l cu „+ Set de roți”', 4000);
   const m = new Date().getMonth() + 1; const want = m >= 8 || m <= 2 ? 'iarna' : 'vara';
   const put = off.find(t => t.extra?.season === want) || off.find(t => t.extra?.season === 'all') || off[0];
   const store = put.location_id, x0 = c.extra || {};
@@ -2188,7 +2198,7 @@ function vSettings() {
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.4.0</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.4.1</div>`;
 }
 
 // A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
@@ -2309,10 +2319,15 @@ async function retryIdentify() {
 }
 // a new set of wheels: on the car, or where the car's other wheels are kept
 function tireSuggest(c) {
-  const out = c ? [{ location_id: c.id, reason: 'Sunt pe mașină acum' }] : [];
-  tireSets(c || {}).forEach(t => { if (t.location_id && String(t.location_id) !== String(c?.id) && !out.some(o => String(o.location_id) === String(t.location_id))) out.push({ location_id: t.location_id, reason: 'Acolo stau celelalte roți' }); });
+  // a set is already on the car: the new one most likely waits in storage, next to the others
+  const sets = tireSets(c || {}), onCar = !!c && sets.some(t => String(t.location_id) === String(c.id)), out = [];
+  sets.forEach(t => { if (t.location_id && String(t.location_id) !== String(c?.id) && !out.some(o => String(o.location_id) === String(t.location_id))) out.push({ location_id: t.location_id, reason: 'Acolo stau celelalte roți' }); });
+  if (c) out[onCar ? 'push' : 'unshift']({ location_id: c.id, reason: onCar ? 'Pe mașină, în locul celor de acum' : 'Sunt pe mașină acum' });
   return out;
 }
+// a car has one set on it: the sets that show as mounted, beyond one, are asked about (which one is on, where the others are)
+const mountedSets = c => c ? tireSets(c).filter(t => String(t.location_id) === String(c.id)) : [];
+const setNames = ts => ts.map(t => '„' + t.name + '”').join(', ');
 // a photo added on the form of something typed by hand: the AI fills only what is still empty
 async function addPendingPhoto() {
   const p = S.pending; if (!p) return;
@@ -2336,17 +2351,33 @@ function offlineSuggest() {
   S.pending.suggestions = pool.sort((a, b) => rank(a) - rank(b)).slice(0, 3).map(l => ({ location_id: l.id, reason: 'Folosită recent aici' }));
 }
 async function savePending() {
-  const p = S.pending; const target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
+  const p = S.pending; let target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
   Object.assign(p.extra ||= {}, readKind('p')); Object.assign(p, readCommon('p'));
   const season = { vara: 'de vară', iarna: 'de iarnă', all: 'pentru toate anotimpurile' }[p.extra?.season];
-  const name = $('#p-name').value.trim() || (p.kind === 'roti' ? ['Roți', season, p.size].filter(Boolean).join(' ') : 'Obiect fără nume');
+  p.name = $('#p-name').value.trim();   // kept if a question below goes back to the form
+  const name = p.name || (p.kind === 'roti' ? ['Roți', season, p.size].filter(Boolean).join(' ') : 'Obiect fără nume');
   const data = { client_id: uid(), name, description: $('#p-desc').value.trim(), qty: +$('#p-qty').value || 1, tags: p.tags || '', set_name: $('#p-set').value.trim(), location_id: target,
     kind: p.kind || '', extra: p.extra || {}, cond: p.cond || '', cond_note: p.cond_note || '', owner: p.owner || '', size: p.size || '', expires: p.expires || '',
     note: ($('#p-note')?.value || '').trim(), ean: String(p.ean || '').replace(/\D/g, '') };
   if (p.ai_top) data.suggested_location_id = p.ai_top;
-  await enqueue({ t: 'item', data, blob: p.blob, thumbUrl: p.thumbUrl });
-  touchRecent(target); S.pending = null; toast(`Salvat în ${loc(target)?.code || loc(target)?.name}`);
-  location.hash = '#loc/' + target;
+  const done = async lid => {
+    data.location_id = lid;
+    await enqueue({ t: 'item', data, blob: p.blob, thumbUrl: p.thumbUrl });
+    touchRecent(lid); S.pending = null; toast(`Salvat în ${loc(lid)?.code || loc(lid)?.name}`);
+    location.hash = '#loc/' + lid;
+  };
+  // 1.4.1: a second set of wheels put on a car that already has one: which of them is on it now
+  const car = p.kind === 'roti' && loc(data.extra?.car), on = car && String(target) === String(car.id) ? mountedSets(car) : [];
+  if (on.length) {
+    const a = await choose(`Pe ${car.name} sunt deja ${setNames(on)}. Care roți sunt montate acum?`,
+      [['new', `„${name}”: pe celelalte le-am dat jos`], ['old', `Cele de acum: „${name}” stau depozitate`]]); if (!a) return;
+    if (a === 'old') return openPicker({ back: '#new', title: `Unde stau „${name}”?`, allowSite: true, exclude: [car.id], onOk: lid => done(lid) });
+    return openPicker({ back: '#new', title: `Unde stau acum ${setNames(on)}?`, allowSite: true, exclude: [car.id], onOk: async lid => {
+      for (const t of on) await enqueue({ t: 'patch', id: t.id, data: { location_id: lid } }, () => {});
+      await done(car.id);
+    } });
+  }
+  await done(target);
 }
 function openPicker(opts) { S.picker = { sel: null, ...opts }; location.hash = '#pick'; render(); }
 /* a cupboard, a box or a folder moves with everything in it (it is a tree); then the form opens with the new place

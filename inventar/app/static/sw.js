@@ -1,5 +1,5 @@
 // Offline: app shell is cached; photos/thumbnails are cached as they are seen; API is network-first.
-const V = 'inv-v10';
+const V = 'inv-v10b';
 const SHELL = ['./', 'index.html', 'app.js', 'print.js', 'style.css', 'manifest.json', 'icon.svg', 'vendor/qrcode.js', 'vendor/niimbot.js'];
 
 self.addEventListener('install', e => {
