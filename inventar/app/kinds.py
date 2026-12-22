@@ -73,6 +73,8 @@ KINDS = {
     # 1.5: medicines. The box says until when it is good (EXP, „Verwendbar bis”) and often how long after opening
     # (drops, syrups, creams); the AI reads both and says in Romanian what it is for. „L-am deschis azi” starts the
     # count; the reminder comes for whichever ends first. The square code on the box (DataMatrix) has the exact date.
+    # 1.5.2: several boxes of the same medicine, each with its own date, pills left and the day it was opened ("packs");
+    # the item's count, expiry and opening day follow them (see clean_item).
     "medicament": {
         "label": "Medicamente",
         "size_hint": "20 comprimate, 100 ml",
@@ -82,6 +84,8 @@ KINDS = {
             {"k": "opened", "label": "Deschis pe", "type": "date"},
             {"k": "pao_days", "label": "Bun după deschidere (zile)", "type": "number", "step": "1", "placeholder": "28; 6 luni = 180"},
             {"k": "lot", "label": "Lot (Ch.-B.)", "placeholder": "AB1234"},
+            {"k": "pack", "label": "Pastile într-o cutie plină", "type": "number", "step": "1", "placeholder": "20"},
+            {"k": "packs", "label": "Cutii", "type": "packs", "ai": False},
         ],
     },
     "sport": {
@@ -164,6 +168,34 @@ def _date(v):
         return ""
 
 
+def clean_packs(v) -> list:
+    """A medicine's boxes: pills left (n) and when full (of), expiry, opening day, batch and serial (from the square code)."""
+    out = []
+    for p in (v if isinstance(v, list) else [])[:60]:
+        if not isinstance(p, dict):
+            continue
+        q = {}
+        for k in ("n", "of"):
+            try:
+                x = int(float(str(p.get(k)).replace(",", "."))) if p.get(k) not in (None, "") else None
+            except ValueError:
+                x = None
+            if x is not None and 0 <= x <= 100000:
+                q[k] = x
+        if "n" in q and "of" in q and q["n"] > q["of"]:
+            q["of"] = q["n"]
+        for k in ("exp", "opened"):
+            d = _date(p.get(k))
+            if d:
+                q[k] = d
+        for k in ("lot", "sn"):
+            t = str(p.get(k) or "").strip()[:40]
+            if t:
+                q[k] = t
+        out.append(q)
+    return out
+
+
 def clean(kind, extra):
     """Keep only a known kind and the fields that belong to it, with the right types."""
     kind = kind if kind in KINDS else ""
@@ -197,6 +229,8 @@ def clean(kind, extra):
                 v = low.get(v.lower(), "")
             if not v:
                 continue
+        elif t == "packs":   # 1.5.2: a medicine's boxes; an empty list = none left
+            v = clean_packs(v)
         elif t in ("car", "ref"):   # the id of a car, or of another item (a temporary id until it syncs)
             v = int(v) if str(v).isdigit() else str(v)[:40]
         else:

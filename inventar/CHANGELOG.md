@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.5.2
+
+- „Forma dulapului”: un dulap desenat din față, pe coloane, cu uși (și sertarele
+  sau rafturile din spatele lor), sertare și vitrine. Scrii cum arată și apeși
+  „Desenează-l”: îl desenează telefonul, și fără semnal, fără AI. Mai poți face o
+  poză din față („Din poză”) sau îl faci de mână, din câteva atingeri. La AI
+  ajung doar poza sau, dacă apeși „Întreabă AI-ul”, textul. „Creează ușile și
+  sertarele” le face pe toate deodată, cu nume ca „Ușa de sus din stânga”.
+- Felurile noi de loc „Ușă” și „Vitrină”.
+- Pe pagina dulapului atingi pe desen o ușă, un sertar sau vitrina și vezi ce e
+  înăuntru. Pe pagina unui lucru și la „Cum ajungi”, ușa sau sertarul lui e
+  colorat pe desen.
+- „Etichete pentru uși și sertare”: câte o etichetă pentru fiecare, de lipit
+  înăuntru, toate deodată, și pentru sertarele din spatele ușilor.
+- „Schimbă forma” o modifică oricând; ce are lucruri în el nu se șterge.
+- Medicament scanat: buton mare „Prospect și detalii pe internet ↗”, care caută
+  după nume sau după numărul PZN, chiar dacă produsul nu e în nicio bază de date.
+  Codul pătrat de pe cutiile din Germania (PZN) e recunoscut, cu data de
+  expirare, lotul și seria.
+- „Caută codul … pe internet ↗” apare și la produsele găsite, iar un cod
+  negăsit e căutat din nou după o zi.
+- Medicamente: câmpul „Pastile într-o cutie plină”.
+- Mesajele cu buton (de exemplu „Anulează”) se citesc din nou bine în aspectul 3D.
+
 ## 1.5.1
 
 - Pagina mașinii are lista „Seturi de roți”: unde e fiecare set (pe mașină sau

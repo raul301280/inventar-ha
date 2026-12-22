@@ -550,6 +550,17 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
         d["kind"], d["extra"] = kinds_mod.clean(kind, extra)
     if "expires" in d:
         d["expires"] = kinds_mod._date(d["expires"])
+    packs = d.get("extra", {}).get("packs") if d.get("kind") == "medicament" else None
+    if isinstance(packs, list):   # 1.5.2: a medicine's boxes decide how many there are, when the first expires, when it was opened
+        d["qty"] = len(packs)
+        exps = sorted(p["exp"] for p in packs if p.get("exp"))
+        if exps or not packs:
+            d["expires"] = exps[0] if exps else ""
+        opened = sorted(p["opened"] for p in packs if p.get("opened"))
+        if opened:
+            d["extra"]["opened"] = opened[0]
+        else:
+            d["extra"].pop("opened", None)
     for k in ("cond", "owner", "size"):
         if k in d:
             d[k] = str(d[k] or "").strip()[:60]
@@ -647,12 +658,13 @@ def clean_ai_item(x: dict) -> dict:
     return x
 
 
-PLACE_KINDS = {"site", "room", "zone", "cupboard", "shelf", "drawer", "box", "folder", "car"}
+PLACE_KINDS = {"site", "room", "zone", "cupboard", "shelf", "drawer", "box", "folder", "car", "door", "vitrine"}   # 1.5.2: door, vitrine
 
 
 def clean_place_extra(new, old) -> dict:
     """What a place keeps besides its columns: a bag or a case instead of a box ("form"), how a cupboard or a rack counts
     its shelves and drawers ("order": from the top or from the bottom), where exactly it stands, in words ("spot"),
+    where it is on the front of its cupboard ("col", "row"),
     and where each of its shelves, drawers or boxes is on its photo ("marks": child id → [x %, y %]).
     Only the keys sent change."""
     out = dict(old) if isinstance(old, dict) else {}
@@ -663,6 +675,12 @@ def clean_place_extra(new, old) -> dict:
         out["order"] = "bottom" if new["order"] == "bottom" else "top"
     if "spot" in new:   # where exactly, in words: "în spate, lângă ușa mare"
         out["spot"] = " ".join(str(new["spot"] or "").split())[:80]
+    for k in ("col", "row"):   # 1.5.2: where a door, a drawer or a vitrine is on the front of a cupboard (column, from the top)
+        if k in new:
+            try:
+                out[k] = int(new[k]) if 0 < int(new[k]) <= 20 else ""
+            except (TypeError, ValueError):
+                out[k] = ""
     if "marks" in new:
         marks = {}
         for k, v in (new["marks"].items() if isinstance(new["marks"], dict) else []):
@@ -1236,6 +1254,47 @@ async def api_car_talon(cid: int):
     return {"tech": tech}
 
 
+FRONT_KINDS = ("door", "drawer", "vitrine")
+
+
+def clean_front(res) -> list:
+    """The columns of a cupboard as the AI read them: [[{"k": door|drawer|vitrine, "drawers": n, "shelves": n}]]."""
+    cols = res.get("cols") if isinstance(res, dict) else res
+    out = []
+    for col in (cols if isinstance(cols, list) else [])[:8]:
+        row = []
+        for f in (col if isinstance(col, list) else [])[:10]:
+            if not isinstance(f, dict) or f.get("k") not in FRONT_KINDS:
+                continue
+            g = {"k": f["k"]}
+            if f["k"] != "drawer":
+                for n in ("drawers", "shelves"):
+                    try:
+                        v = int(f.get(n) or 0)
+                    except (TypeError, ValueError):
+                        v = 0
+                    if 0 < v <= 12:
+                        g[n] = v
+            row.append(g)
+        if row:
+            out.append(row)
+    return out
+
+
+@app.post("/api/front/read")
+async def api_front_read(text: str = Form(""), photo: UploadFile | None = File(None)):
+    """1.5.2: how a cupboard looks from the front (columns of doors, drawers, a vitrine), from what the person wrote or
+    from a photo, on the person's request. Nothing is saved here: the app draws it and creates the places after „Creează”."""
+    text = " ".join(str(text or "").split())[:800]
+    imgs = [ai_jpeg(await photo.read(), 1600)] if photo is not None else []
+    if not text and not imgs:
+        raise HTTPException(400, "Scrie cum arată dulapul sau fă o poză")
+    cols = clean_front(await ask(ai_mod.FRONT.format(text=text or "(nimic scris: citește din poză)"), imgs))
+    if not cols:
+        raise HTTPException(422, "Nu am înțeles cum arată. Spune-o pe coloane, de la stânga la dreapta, și în fiecare ce e de sus în jos.")
+    return {"cols": cols}
+
+
 @app.post("/api/ai/ad/{iid}")
 async def api_ai_ad(iid: int, request: Request):
     """Something to sell: the AI writes the Kleinanzeigen ad (title, text in German, condition, a price to start from).
@@ -1277,7 +1336,7 @@ async def api_ai_reorg(request: Request):
     boxes = [f"- box {l['id']} | {path(l['id'])} | temă: {l.get('theme') or '-'} | sezon: {seasons_mod.box_season(l) or '-'}"
              for l in locs if l["kind"] == "box"][:150]
     places = [f"- place {l['id']} | {path(l['id'])} | {l['kind']}" for l in locs
-              if l["kind"] in ("site", "room", "zone", "cupboard", "shelf", "drawer") and not in_car(l["id"])][:150]
+              if l["kind"] in ("site", "room", "zone", "cupboard", "shelf", "drawer", "door", "vitrine") and not in_car(l["id"])][:150]
     se = seasons_mod.state(dt.date.today(), _cal_events)
     seasons_txt = "; ".join([f"acum: {v['label']} ({v['reason']})" for v in se["now"].values()]
                             + [f"s-a terminat: {v['label']}" for v in se["ended"].values()]) or "niciun sezon acum"
@@ -1939,14 +1998,18 @@ async def fetch_image(url: str) -> bytes | None:
 
 async def lookup_barcode(code):
     """Public product databases, first answer wins; remembered, and a code nobody knows is asked again after a week."""
+    if re.fullmatch(r"4150\d{9}", code):   # 1.5.2: a German pharmacy number (PZN): in no public product database
+        return None
     known = db.barcode(code)
-    if known and (known["name"] or time.time() - known["at"] < 7 * 86400):
+    if known and (known["name"] or time.time() - known["at"] < 86400):   # unknown: asked again the next day
         return known if known["name"] else None
     async with httpx.AsyncClient(timeout=6, headers=UA, follow_redirects=True) as c:
         for src in BARCODE_SOURCES:
             label, url, page = (src.split("|", 2) + [""])[:3]
             try:
                 r = await c.get(url.format(code=code))
+                if r.status_code not in (200, 404):
+                    print("barcode", label, r.status_code, flush=True)
                 if r.status_code == 200:
                     got = _product(r.json())
                     if got:
