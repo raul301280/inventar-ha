@@ -94,6 +94,15 @@ poziția le scrii în formularul cutiei): tragi cu degetul sau cu mouse-ul ca s�
 rotești, căutarea aprinde cutia, o atingere o deschide. Pe PC listele stau pe
 două coloane.
 
+**Unde sunt butoanele.** Pe pagina unui loc, sus: Editează, Mută, Etichetă, 3D
+și „⋯ Mai mult” (lucruri pe rând, poză la loc, poze la rafturi, verifică cu o
+poză, filmează, marchează plin, lista de drum, eticheta A4, NFC, Șterge). Sub
+ele, „Adaugă aici”: cu poză, vocal, cutie sau loc. Pe pagina unui lucru: Cum
+ajungi, Mută, Am scos-o și „⋯ Mai mult” (lista de drum, când l-ai folosit,
+Șterge), iar dedesubt „Nu-l mai folosești? Vând / Dau / Arunc”. În „Locuri și
+cutii” săgeata din stânga deschide un loc. Un lucru fără poză primește o iconiță
+după ce e (vin, baterii, cabluri, scule, haine…).
+
 ## Setări
 
 | Setare | Ce face |
@@ -158,9 +167,11 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
 
 - **Dulap sau raft cu niveluri:** la „Loc nou” alegi Dulap (sau Raft) și scrii
   câte rafturi și sertare are; se fac singure, numărate de sus (dulap) sau de jos
-  (raft). Apoi „Poză la loc” pentru tot dulapul și „Poze la rafturi, pe rând”;
-  cu „Arată pe poză unde e fiecare” atingi pe poză raftul sau sertarul.
-- **Încă un raft:** „+ Raft” (sau „+ Sertar”, „+ Nivel”) pe pagina dulapului.
+  (raft). Apoi, din „⋯ Mai mult”, „Poză la loc” pentru tot dulapul și „Poze la
+  rafturi, pe rând”; cu „Arată pe poză unde e fiecare” atingi pe poză raftul sau
+  sertarul.
+- **Încă un raft:** „+ Raft” (sau „+ Sertar”, „+ Nivel”), lângă „Rafturi și
+  sertare” pe pagina dulapului.
   Dacă lipsește unul la mijloc (de ex. ai șters Raftul 3), te întreabă dacă îl
   pui la loc sau adaugi unul nou după ultimul. La „Editează” schimbi al câtelea
   raft e: dacă numărul e luat, le renumerotează pe celelalte sau le schimbă între
@@ -168,14 +179,15 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
 - **Zonă:** pentru ce nu încape în cutii (cort, mese, scaune), la hală sau în
   garaj. **Plasă/sac** pentru textile, **Husă/geantă** pentru undițe sau scule,
   **Dosar** pentru acte.
-- **Cutii în cutii:** orice loc poate sta în altul. „Mută mai multe” mută
-  dintr-o dată lucrurile și cutiile bifate.
+- **Cutii în cutii:** orice loc poate sta în altul: „Cutie, loc” la „Adaugă
+  aici”. „Mută mai multe” (în „⋯ Mai mult”) mută dintr-o dată lucrurile și
+  cutiile bifate.
 - **Mutat:** „Mută” pe pagina unui dulap, a unei cutii sau a unui dosar: alegi
   unde, apoi îi poți da alt nume și scrii unde exact stă acolo. Tot ce e în el
   merge cu el; codul de pe etichetă rămâne. Dacă îl duci abia mai târziu, pune-l
   „Pe lista de drum”.
-- **Șters:** „Șterge” întreabă ce faci cu ce e înăuntru: urcă un nivel sau se
-  șterge tot.
+- **Șters:** „⋯ Mai mult” › „Șterge” întreabă ce faci cu ce e înăuntru: urcă un
+  nivel sau se șterge tot.
 - **Cum ajungi:** pe pagina unui lucru, drumul pas cu pas, cu pozele și semnul
   pe raft. Vocal: „bateriile sunt în dulapul din living, în raftul al 3-lea”.
 
@@ -189,7 +201,7 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
 
 ## Acte și dosare
 
-Dulapul cu acte: dulap › sertar › dosar. În dosar apeși „Acte pe rând, cu poze”
+Dulapul cu acte: dulap › sertar › dosar. În dosar apeși „Acte pe rând”
 și fotografiezi fiecare act (mai multe pagini cu „+ Pagină”). AI-ul citește de
 la cine e, data, suma, numărul și cât se păstrează după regulile din Germania
 pentru persoane private: 2 ani (facturi de la meșteri, bonuri, garanții),
