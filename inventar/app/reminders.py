@@ -325,12 +325,18 @@ def tire_reminders(s, today):
 # ---------------- things ----------------
 
 def expiry(it):
-    """The day an item expires: its own date, or opened + "good for N months after opening"."""
+    """The day an item expires: its own date, or opened + "good for N months after opening" (sprays, paints) or
+    "N days after opening" (medicines), whichever comes first."""
     exp = _date(it.get("expires"))
     x = it.get("extra") or {}
     opened, pao = _date(x.get("opened")), _num(x.get("pao"))
+    after = None
     if opened and pao and it.get("kind") == "chimice":
         after = add_months(opened, int(pao))
+    days = _num(x.get("pao_days"))
+    if opened and days and it.get("kind") == "medicament":
+        after = opened + dt.timedelta(days=int(days))
+    if after:
         exp = min(exp, after) if exp else after
     return exp
 
@@ -347,6 +353,8 @@ def item_reminders(it, today, path_of, cond_of):
                 text = f"A expirat pe {fmt_date(exp)}. E în {where}."
                 if it.get("kind") == "chimice":
                     text += " Se duce la centrul de colectare (Wertstoffhof), nu la gunoi."
+                if it.get("kind") == "medicament":
+                    text += " Nu se aruncă în chiuvetă sau la WC: întreabă la farmacie unde îl duci."
             else:
                 text = f"Expiră pe {fmt_date(exp)}, {when(exp, today)}. E în {where}."
             out.append(_r(f"exp:{it['id']}", lv, it["name"], text, link, exp))
@@ -366,6 +374,42 @@ def item_reminders(it, today, path_of, cond_of):
             winter = today.year if today.month >= 10 else today.year - 1
             out.append(_r(f"frost:{it['id']}:{winter}", "soon", f"Îngheț · {it['name']}",
                           f"E în {where} ({cond}) și se strică dacă îngheață. Mut-o la cald peste iarnă.", link))
+    return out
+
+
+def loan_reminders(it, today):
+    """1.5: something lent (it comes back) or borrowed (it goes back) by a day: 3 days before, and when it is late."""
+    ln = it.get("loan") or {}
+    due = _date(ln.get("due"))
+    if not ln.get("to") or not due:
+        return []
+    lv = _level((due - today).days, soon=3, later=0)
+    if not lv:
+        return []
+    back = ln.get("dir") == "in"
+    title = f"{'De dat înapoi' if back else 'Împrumutat'} · {it['name']}"
+    who = f"{'De la' if back else 'La'} {ln['to']}"
+    text = (f"{who}; termenul a trecut {when(due, today)} ({fmt_date(due)})." if lv == "overdue"
+            else f"{who}; termenul e {when(due, today)}, pe {fmt_date(due)}.")
+    return [_r(f"loan:{it['id']}:{due.isoformat()}", lv, title, text, f"#item/{it['id']}", due)]
+
+
+def stock_reminders(items):
+    """1.5: below its minimum, all its places together (it goes on the shopping list by itself)."""
+    groups = {}
+    for it in items:
+        if it.get("kind") != "lucrare":
+            groups.setdefault(it.get("grp") or f"id{it['id']}", []).append(it)
+    out = []
+    for k, its in groups.items():
+        mins = [i["min_qty"] for i in its if i.get("min_qty")]
+        if not mins:
+            continue
+        total, m = sum(int(i.get("qty") or 0) for i in its), max(mins)
+        if total < m:
+            listed = " E pe lista de cumpărături." if any(i.get("restock") for i in its) else ""
+            out.append(_r(f"stock:{k}", "later", f"Stoc mic · {its[0]['name']}", f"Mai ai {total} din minim {m}.{listed}",
+                          f"#item/{its[0]['id']}", notify=False))
     return out
 
 
@@ -390,10 +434,12 @@ def compute(locations, items, today: dt.date, path_of, cond_of):
             if ku and ku < today:
                 old_docs.append(it)
         out += item_reminders(it, today, path_of, cond_of)
+        out += loan_reminders(it, today)
         x = it.get("extra") or {}
         if it.get("kind") == "filament" and x.get("opened") and not x.get("dry") and any(
                 w in norm(cond_of(it.get("location_id"))) for w in HUMID):
             humid.append(it)
+    out += stock_reminders(items)
     if humid:
         n = len(humid)
         out.append(_r("humid:filament", "later", "Filament în loc umed",

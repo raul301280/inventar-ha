@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -65,6 +66,22 @@ CREATE TABLE IF NOT EXISTS photos (           -- more photos of an item; items.p
     created  REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS photos_item ON photos(item_id);
+CREATE TABLE IF NOT EXISTS trash (            -- 1.5: one entry per delete, kept 30 days, to put back as it was
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    key      TEXT UNIQUE,                     -- chosen by the phone with the delete, so "Anulează" also works offline
+    what     TEXT NOT NULL,                   -- item | place
+    title    TEXT DEFAULT '',
+    space    TEXT DEFAULT '',                 -- whose place it was in ('' = Comun): only they see it in the bin
+    data     TEXT NOT NULL,                   -- JSON: the ids to put back and where things were moved from
+    by       TEXT DEFAULT '',
+    at       REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS favorites (        -- 1.5: each person's favourite things and places, on the first page
+    profile  TEXT NOT NULL,                   -- the profile id ('' = nobody in particular)
+    ref      TEXT NOT NULL,                   -- i:<item id> | l:<place id>
+    at       REAL NOT NULL,
+    PRIMARY KEY (profile, ref)
+);
 CREATE TABLE IF NOT EXISTS profiles (         -- people with their own inventory (a Home Assistant user)
     id       TEXT PRIMARY KEY,                -- the Home Assistant user id
     name     TEXT NOT NULL,
@@ -117,6 +134,13 @@ class DB:
                 ("items", "fate", "TEXT DEFAULT ''"),       # '' | vand (to sell) | dau (to give away) | arunc (to throw away) | pastrez (keep)
                 ("items", "fate_at", "REAL"),               # when that was decided ("pastrez" hides it from the unused list for a year)
                 ("items", "ad", "TEXT DEFAULT ''"),         # JSON: the Kleinanzeigen ad drafted for it
+                ("locations", "deleted", "REAL"),           # 1.5: in the bin since then (gone for good after 30 days)
+                ("items", "grp", "TEXT DEFAULT ''"),        # 1.5: the same thing in several places shares this key
+                ("items", "min_qty", "INTEGER"),            # 1.5: below this many (all places together): on the shopping list
+                ("items", "restock", "REAL"),               # 1.5: when it was put on the shopping list (until there are enough)
+                ("barcodes", "info", "TEXT DEFAULT ''"),     # 1.5: a short description from the database (size, model, kind)
+                ("barcodes", "link", "TEXT DEFAULT ''"),     # 1.5: the product's page on that database
+                ("items", "loan", "TEXT DEFAULT ''"),       # 1.5: JSON {to, dir: out (lent) | in (borrowed), since, due}
             ):
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
@@ -159,7 +183,7 @@ class DB:
     @staticmethod
     def _row(r):
         d = dict(r)
-        for k in ("extra", "ad"):   # JSON columns
+        for k in ("extra", "ad", "loan"):   # JSON columns
             if k in d:
                 try:
                     d[k] = json.loads(d[k] or "{}")
@@ -171,7 +195,7 @@ class DB:
 
     def locations(self):
         with self.conn() as c:
-            return [self._row(r) for r in c.execute("SELECT * FROM locations ORDER BY kind, code, name")]
+            return [self._row(r) for r in c.execute("SELECT * FROM locations WHERE deleted IS NULL ORDER BY kind, code, name")]
 
     def items(self):
         with self.conn() as c:
@@ -185,7 +209,7 @@ class DB:
     def location_by_code(self, code):
         with self.conn() as c:
             r = c.execute(
-                "SELECT * FROM locations WHERE upper(code)=upper(?) OR nfc=?", (code, code)
+                "SELECT * FROM locations WHERE deleted IS NULL AND (upper(code)=upper(?) OR nfc=?)", (code, code)
             ).fetchone()
             return self._row(r) if r else None
 
@@ -237,6 +261,8 @@ class DB:
         if vals.get("code") == "":
             vals["code"] = None
         with self.conn() as c:
+            if vals.get("code"):   # a code typed again that a place in the bin still holds goes to the new place
+                c.execute("UPDATE locations SET code=NULL WHERE deleted IS NOT NULL AND upper(code)=upper(?)", (vals["code"],))
             if data.get("id"):
                 sets = ",".join(f"{k}=?" for k in vals)
                 c.execute(f"UPDATE locations SET {sets} WHERE id=?", (*vals.values(), data["id"]))
@@ -258,47 +284,60 @@ class DB:
                 n = max(n, int(code[len(prefix) + 1 :]))
         return f"{prefix}-{n + 1:02d}"
 
-    def delete_location(self, lid, contents="none", by=""):
+    def delete_location(self, lid, contents="none", by="", key=None, title="", space=""):
         """What was inside: "none" stays without a place (a car's tires), "up" goes one level up, into the place
         that held it (a box taken off a shelf leaves its things on the shelf), "all" is deleted with it: the places
-        inside and the things in them (kept as deleted, like any deleted thing). Returns the deleted place ids."""
+        inside and the things in them. 1.5: nothing is gone for good yet. The place (and with "all" everything in it)
+        goes into the bin for 30 days, with what is needed to put it all back as it was. Returns the deleted place ids."""
         now = time.time()
         with self.conn() as c:
-            row = c.execute("SELECT parent_id FROM locations WHERE id=?", (lid,)).fetchone()
+            row = c.execute("SELECT parent_id, kind FROM locations WHERE id=? AND deleted IS NULL", (lid,)).fetchone()
             if row is None:
                 return []
             gone = [lid]
+            data = {"kind": row["kind"]}
             if contents == "all":
                 kids = {}
-                for r in c.execute("SELECT id, parent_id FROM locations"):
+                for r in c.execute("SELECT id, parent_id FROM locations WHERE deleted IS NULL"):
                     kids.setdefault(r["parent_id"], []).append(r["id"])
                 i = 0
                 while i < len(gone):
                     gone += [k for k in kids.get(gone[i], []) if k not in gone]
                     i += 1
                 q = ",".join("?" * len(gone))
-                for r in c.execute(f"SELECT id FROM items WHERE deleted IS NULL AND location_id IN ({q})", gone).fetchall():
-                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (r["id"], "delete", "cu locul", by, now))
-                c.execute(f"UPDATE items SET deleted=?, updated=? WHERE deleted IS NULL AND location_id IN ({q})", (now, now, *gone))
+                ids = [r["id"] for r in c.execute(f"SELECT id FROM items WHERE deleted IS NULL AND location_id IN ({q})", gone).fetchall()]
+                for iid in ids:
+                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "delete", "cu locul", by, now))
+                if ids:
+                    c.execute(f"UPDATE items SET deleted=?, updated=? WHERE id IN ({','.join('?' * len(ids))})", (now, now, *ids))
+                data["items"] = ids
             else:
                 to = row["parent_id"] if contents == "up" else None
-                for r in c.execute("SELECT id FROM items WHERE deleted IS NULL AND location_id=?", (lid,)).fetchall():
-                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (r["id"], "move", f"{lid}->{to}", by, now))
-                c.execute("UPDATE items SET location_id=?, updated=?, last_moved=? WHERE location_id=?", (to, now, now, lid))
-                c.execute("UPDATE locations SET parent_id=?, updated=? WHERE parent_id=?", (to, now, lid))
+                moved = [r["id"] for r in c.execute("SELECT id FROM items WHERE deleted IS NULL AND location_id=?", (lid,)).fetchall()]
+                for iid in moved:
+                    c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "move", f"{lid}->{to}", by, now))
+                c.execute("UPDATE items SET location_id=?, updated=?, last_moved=? WHERE location_id=? AND deleted IS NULL", (to, now, now, lid))
+                kids = [r["id"] for r in c.execute("SELECT id FROM locations WHERE parent_id=? AND deleted IS NULL", (lid,)).fetchall()]
+                c.execute("UPDATE locations SET parent_id=?, updated=? WHERE parent_id=? AND deleted IS NULL", (to, now, lid))
+                data.update(moved_items=moved, moved_locs=kids, to=to)
             q = ",".join("?" * len(gone))
+            data["trip_items"] = [[r["id"], r["trip_to"]] for r in c.execute(f"SELECT id, trip_to FROM items WHERE trip_to IN ({q})", gone)]
+            data["trip_locs"] = [[r["id"], r["trip_to"]] for r in c.execute(f"SELECT id, trip_to FROM locations WHERE trip_to IN ({q})", gone)]
             c.execute(f"UPDATE items SET trip_to=NULL WHERE trip_to IN ({q})", gone)
             c.execute(f"UPDATE locations SET trip_to=NULL WHERE trip_to IN ({q})", gone)
-            for g in reversed(gone):   # the innermost first
-                c.execute("DELETE FROM locations WHERE id=?", (g,))
+            c.execute(f"UPDATE locations SET deleted=?, updated=? WHERE id IN ({q})", (now, now, *gone))
+            data["locs"] = gone
+            c.execute("INSERT OR IGNORE INTO trash(key,what,title,space,data,by,at) VALUES(?,?,?,?,?,?,?)",
+                      (key or uuid.uuid4().hex, "place", title, space, json.dumps(data), by, now))
             return gone
 
     def save_item(self, data: dict, by: str = ""):
         fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name",
                   "price", "bought", "warranty_until", "shop", "receipt", "trip_to",
-                  "kind", "extra", "cond", "cond_note", "owner", "size", "expires", "note", "ean", "used", "fate", "fate_at", "ad"]
+                  "kind", "extra", "cond", "cond_note", "owner", "size", "expires", "note", "ean", "used", "fate", "fate_at", "ad",
+                  "grp", "min_qty", "restock", "loan"]
         vals = {k: data[k] for k in fields if k in data}
-        for k in ("extra", "ad"):
+        for k in ("extra", "ad", "loan"):
             if isinstance(vals.get(k), dict):
                 vals[k] = json.dumps(vals[k], ensure_ascii=False)
         now = time.time()
@@ -339,15 +378,155 @@ class DB:
             c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "add", "", by, now))
             return iid
 
-    def delete_item(self, iid, by=""):
+    def delete_item(self, iid, by="", key=None, title="", space="", trash=True):
+        """Into the bin (30 days). trash=False: not a real delete (two places of the same thing merged into one,
+        or "Anulează" right after adding it): nothing to show in the bin. A delete sent twice counts once."""
         now = time.time()
         with self.conn() as c:
+            r = c.execute("SELECT name, deleted FROM items WHERE id=?", (iid,)).fetchone()
+            if r is None or r["deleted"]:
+                return False
             c.execute("UPDATE items SET deleted=?, updated=? WHERE id=?", (now, now, iid))
-            c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "delete", "", by, now))
+            c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "delete" if trash else "merge", "", by, now))
+            if trash:
+                c.execute("INSERT OR IGNORE INTO trash(key,what,title,space,data,by,at) VALUES(?,?,?,?,?,?,?)",
+                          (key or uuid.uuid4().hex, "item", title or r["name"], space, json.dumps({"items": [iid]}), by, now))
+            return True
 
     def restore_item(self, iid):
         with self.conn() as c:
             c.execute("UPDATE items SET deleted=NULL, updated=? WHERE id=?", (time.time(), iid))
+            c.execute("DELETE FROM trash WHERE what='item' AND data=?", (json.dumps({"items": [iid]}),))
+
+    # ---------- the bin (1.5) ----------
+    def trash(self):
+        """What is in the bin, newest first, with enough to show it: how many things and places, the first thing."""
+        with self.conn() as c:
+            rows = c.execute("SELECT * FROM trash ORDER BY at DESC").fetchall()
+            out = []
+            for t in rows:
+                d = json.loads(t["data"] or "{}")
+                items, locs = d.get("items") or [], d.get("locs") or []
+                first = c.execute("SELECT * FROM items WHERE id=?", (items[0],)).fetchone() if items and t["what"] == "item" else None
+                out.append({"key": t["key"], "what": t["what"], "title": t["title"], "space": t["space"], "by": t["by"], "at": t["at"],
+                            "kind": d.get("kind", ""), "items": len(items), "places": len(locs),
+                            "moved": len(d.get("moved_items") or []) + len(d.get("moved_locs") or []),
+                            "first": self._row(first) if first and t["what"] == "item" else None})
+            return out
+
+    def restore(self, key):
+        """Puts back what one delete took away: the places and things, the things that were moved one level up when
+        their place was deleted (if they are still where they went), and their spots on the trip list. Something whose
+        place was deleted meanwhile goes into the nearest place above it that still exists. Returns the entry or None."""
+        now = time.time()
+        with self.conn() as c:
+            t = c.execute("SELECT * FROM trash WHERE key=?", (key,)).fetchone()
+            if not t:
+                return None
+            d = json.loads(t["data"] or "{}")
+            locs, items = d.get("locs") or [], d.get("items") or []
+            for lid in locs:
+                c.execute("UPDATE locations SET deleted=NULL, updated=? WHERE id=?", (now, lid))
+                r = c.execute("SELECT kind, code, parent_id FROM locations WHERE id=?", (lid,)).fetchone()
+                if r and r["kind"] == "box" and not r["code"]:   # its code went to a new box meanwhile
+                    c.execute("UPDATE locations SET code=? WHERE id=?", (self._next_code(c, r["parent_id"]), lid))
+            for iid in items:
+                c.execute("UPDATE items SET deleted=NULL, updated=? WHERE id=?", (now, iid))
+                c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "restore", "", t["by"], now))
+            top, to = (locs[0] if locs else None), d.get("to")
+            for iid in d.get("moved_items") or []:
+                c.execute("UPDATE items SET location_id=?, updated=?, last_moved=? WHERE id=? AND location_id IS ? AND deleted IS NULL",
+                          (top, now, now, iid, to))
+            for lid in d.get("moved_locs") or []:
+                c.execute("UPDATE locations SET parent_id=?, updated=? WHERE id=? AND parent_id IS ? AND deleted IS NULL", (top, now, lid, to))
+            for iid, tt in d.get("trip_items") or []:
+                c.execute("UPDATE items SET trip_to=? WHERE id=? AND trip_to IS NULL", (tt, iid))
+            for lid, tt in d.get("trip_locs") or []:
+                c.execute("UPDATE locations SET trip_to=? WHERE id=? AND trip_to IS NULL", (tt, lid))
+            places = {r["id"]: (r["parent_id"], r["deleted"]) for r in c.execute("SELECT id, parent_id, deleted FROM locations")}
+
+            def alive(lid):
+                seen = set()
+                while lid in places and places[lid][1] is not None and lid not in seen:
+                    seen.add(lid)
+                    lid = places[lid][0]
+                return lid if lid in places and places[lid][1] is None else None
+            for lid in locs:
+                p = places.get(lid, (None, None))[0]
+                if p is not None and alive(p) != p:
+                    c.execute("UPDATE locations SET parent_id=? WHERE id=?", (alive(p), lid))
+            for iid in items:
+                r = c.execute("SELECT location_id FROM items WHERE id=?", (iid,)).fetchone()
+                if r and r["location_id"] is not None and alive(r["location_id"]) != r["location_id"]:
+                    c.execute("UPDATE items SET location_id=? WHERE id=?", (alive(r["location_id"]), iid))
+            c.execute("DELETE FROM trash WHERE key=?", (key,))
+            return dict(t)
+
+    def purge(self, older_than=None, keys=None):
+        """Gone for good: the bin entries with these keys, or those older than that time; with older_than also what was
+        deleted before the bin existed (1.4 and older) and merged duplicates. Returns the photo files no longer used."""
+        with self.conn() as c:
+            if keys is not None:
+                rows = [r for k in keys for r in c.execute("SELECT * FROM trash WHERE key=?", (k,)).fetchall()]
+            else:
+                rows = c.execute("SELECT * FROM trash WHERE at < ?", (older_than,)).fetchall()
+            item_ids, loc_ids = set(), set()
+            for t in rows:
+                d = json.loads(t["data"] or "{}")
+                item_ids |= set(d.get("items") or [])
+                loc_ids |= set(d.get("locs") or [])
+                c.execute("DELETE FROM trash WHERE id=?", (t["id"],))
+            if older_than is not None:
+                kept = set()
+                for t in c.execute("SELECT data FROM trash"):
+                    kept |= set(json.loads(t["data"] or "{}").get("items") or [])
+                item_ids |= {r["id"] for r in c.execute("SELECT id FROM items WHERE deleted IS NOT NULL AND deleted < ?", (older_than,))
+                             if r["id"] not in kept}
+            files = []
+            for iid in item_ids:
+                r = c.execute("SELECT photo, thumb, receipt FROM items WHERE id=? AND deleted IS NOT NULL", (iid,)).fetchone()
+                if not r:
+                    continue
+                files += [r["photo"], r["thumb"], r["receipt"]]
+                for p in c.execute("SELECT file, thumb FROM photos WHERE item_id=?", (iid,)).fetchall():
+                    files += [p["file"], p["thumb"]]
+                c.execute("DELETE FROM photos WHERE item_id=?", (iid,))
+                c.execute("DELETE FROM items WHERE id=?", (iid,))
+                c.execute("DELETE FROM favorites WHERE ref=?", (f"i:{iid}",))
+            for lid in loc_ids:
+                r = c.execute("SELECT photo FROM locations WHERE id=? AND deleted IS NOT NULL", (lid,)).fetchone()
+                if not r:
+                    continue
+                files.append(r["photo"])
+                c.execute("DELETE FROM locations WHERE id=?", (lid,))
+                c.execute("DELETE FROM favorites WHERE ref=?", (f"l:{lid}",))
+            files = {f for f in files if f}
+            if files:   # a file still used by something else stays
+                used = set()
+                for q in ("SELECT photo, thumb, receipt FROM items", "SELECT file, thumb FROM photos", "SELECT photo FROM locations"):
+                    for r in c.execute(q):
+                        used |= {v for v in r if v}
+                files -= used
+            return sorted(files)
+
+    # ---------- the same thing in several places (1.5) ----------
+    def group(self, grp):
+        if not grp:
+            return []
+        with self.conn() as c:
+            return [self._row(r) for r in c.execute("SELECT * FROM items WHERE grp=? AND deleted IS NULL ORDER BY id", (grp,))]
+
+    # ---------- favourites (1.5) ----------
+    def favorites(self, profile):
+        with self.conn() as c:
+            return [r["ref"] for r in c.execute("SELECT ref FROM favorites WHERE profile=? ORDER BY at", (profile or "",))]
+
+    def set_favorite(self, profile, ref, on):
+        with self.conn() as c:
+            if on:
+                c.execute("INSERT OR IGNORE INTO favorites(profile,ref,at) VALUES(?,?,?)", (profile or "", ref, time.time()))
+            else:
+                c.execute("DELETE FROM favorites WHERE profile=? AND ref=?", (profile or "", ref))
 
     # ---------- more photos of an item ----------
     def photos(self):
@@ -433,10 +612,10 @@ class DB:
             r = c.execute("SELECT * FROM barcodes WHERE code=?", (code,)).fetchone()
             return dict(r) if r else None
 
-    def save_barcode(self, code, name, brand, image, source):
+    def save_barcode(self, code, name, brand, image, source, info="", link=""):
         with self.conn() as c:
-            c.execute("INSERT OR REPLACE INTO barcodes(code,name,brand,image,source,at) VALUES(?,?,?,?,?,?)",
-                      (code, name, brand, image, source, time.time()))
+            c.execute("INSERT OR REPLACE INTO barcodes(code,name,brand,image,source,info,link,at) VALUES(?,?,?,?,?,?,?,?)",
+                      (code, name, brand, image, source, info, link, time.time()))
 
     # ---------- settings & reminders already sent ----------
     def setting(self, key, default=None):

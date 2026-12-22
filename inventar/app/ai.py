@@ -339,7 +339,7 @@ def kinds_prompt(kinds):
             continue
         fields = []
         for f in k["fields"]:
-            if f.get("type") in ("car", "ref"):
+            if f.get("type") in ("car", "ref") or f.get("ai") is False:
                 continue
             if f.get("type") == "select":
                 fields.append(f"{f['k']} ({'/'.join(o[0] for o in f['options'])})")
@@ -356,6 +356,14 @@ def kinds_prompt(kinds):
         "Pentru spray-uri, vopsele, lipiciuri, trusă de prim ajutor, baterii, mâncare: data de expirare de pe ambalaj "
         "(„Haltbar bis”, „mindestens haltbar bis”, EXP, „expiră”) în \"expires\" ca YYYY-MM-DD (doar luna și anul → ultima zi a lunii); "
         "simbolul cu borcan deschis (ex. 12M) în pao, la chimice.\n"
+        "Pentru medicamente (cutii, flacoane, tuburi, picături, siropuri, plasturi): kind \"medicament\"; nume = denumirea "
+        "comercială și concentrația (ex. \"Ibuprofen 400 mg\"); data de expirare („Verwendbar bis”, „verw. bis”, EXP, "
+        "„A se utiliza înainte de”, adesea ștanțată în carton pe o clapă) în \"expires\"; for = în română, pe scurt, pentru ce "
+        "e, după ce scrie pe cutie (Anwendungsgebiete, „bei Kopfschmerzen, Fieber”) sau, dacă nu scrie, după substanța activă "
+        "cunoscută (ex. paracetamol → \"dureri, febră\"); dacă nu știi sigur, lasă gol; substance = substanța activă și doza; "
+        "pao_days = câte zile e bun după prima deschidere, dacă scrie („nach Anbruch 6 Monate haltbar” → 180, "
+        "„4 Wochen” → 28); lot = numărul lotului (Ch.-B., Lot). Descrierea, în română: pentru ce e (ex. "
+        "\"Pentru dureri de cap și febră.\"). Fără sfaturi de dozare.\n"
         "Pentru acte (facturi, contracte, scrisori, bonuri, certificate) citește documentul: from = cine l-a emis, "
         "date = data lui (YYYY-MM-DD), amount = suma totală în €, ref = numărul facturii, contractului sau de client; "
         "în \"expires\" data până la care e valabil (buletin, pașaport, permis, contract, asigurare); "

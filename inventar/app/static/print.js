@@ -67,7 +67,7 @@ const InvPrint = (() => {
     const g = cv.getContext('2d');
     g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = '#000'; g.textBaseline = 'alphabetic';
     const m = Math.round(1.5 * dpmm), portrait = H > W * 1.2;
-    const qr = self.qrcode(0, 'M'); qr.addData('INV:' + lab.code); qr.make();
+    const qr = self.qrcode(0, 'M'); qr.addData((self.invQrPre ?? 'INV:') + lab.code); qr.make();   // 1.5: a tag link the phone's camera opens
     const n = qr.getModuleCount();
     const area = portrait ? Math.min(W - 2 * m, Math.round(H * 0.52)) : H - 2 * m;
     const k = Math.max(1, Math.floor(area / (n + 2))), qw = k * (n + 2);   // a quiet zone of one module around it

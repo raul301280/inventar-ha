@@ -3,6 +3,8 @@ import asyncio
 import base64
 import hashlib
 import csv
+import ipaddress
+import socket
 import datetime as dt
 import html as html_mod
 import io
@@ -28,6 +30,7 @@ from . import kinds as kinds_mod
 from . import phone
 from . import reminders as rem_mod
 from . import seasons as seasons_mod
+from . import tags as tags_mod
 from .db import DB
 
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -70,12 +73,14 @@ SHOP_LISTS = OPT.get("liste_cumparaturi", "")  # comma separated todo entities; 
 CALENDARS = OPT.get("calendare", "")          # comma separated; empty = all except personal account calendars
 SUPERVISOR_URL = os.environ.get("SUPERVISOR_URL", "http://supervisor")
 NOTIFY_HOUR = 9                                # daily reminders on the phone, local time
+TRASH_DAYS = 30                                # 1.5: deleted things and places stay this long in the bin
 
 
 @asynccontextmanager
 async def lifespan(_app):
     tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
-             asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop())]
+             asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop()), asyncio.create_task(trash_loop()),
+             asyncio.create_task(tags_mod.loop(on_tag)), asyncio.create_task(app_path())]
     changed()
     yield
     for t in tasks:
@@ -218,7 +223,10 @@ def snapshot(pid: str = ""):
         it["photos"] = more.get(it["id"], [])
     path = lambda i: db.path_of(i, by_id) if i else ""
     cond = lambda i: db.conditions_of(i, by_id)
-    return {"locations": locs, "items": items, "ai": ai.available, "t": time.time(),
+    shared = {p["id"] for p in db.profiles() if p["share"]}
+    trash = [t for t in db.trash() if not t["space"] or t["space"] == pid or t["space"] in shared]
+    return {"locations": locs, "items": items, "ai": ai.available, "t": time.time(), "trash": trash, "trash_days": TRASH_DAYS,
+            "favorites": db.favorites(pid), "shop_list": _shop["name"], "qr_pre": qr_data(""),
             "seasons": seasons_mod.state(dt.date.today(), _cal_events),
             "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
             "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people,
@@ -251,6 +259,7 @@ async def ask(prompt, images):
 
 _cal_events: list = []
 _people: list = []  # names of the household (Home Assistant persons), offered as owners
+_shop = {"entity": "", "name": ""}   # 1.5: the shopping list where low stock goes (the first one there is)
 
 
 async def ha_get(path):
@@ -284,7 +293,12 @@ async def calendar_loop():
     while True:
         ok = True
         try:
-            persons = [s for s in await ha_get("/api/states") if s["entity_id"].startswith("person.")]
+            states = await ha_get("/api/states")
+            names = {s["entity_id"]: (s.get("attributes", {}).get("friendly_name") or s["entity_id"]) for s in states}
+            shops = ([e.strip() for e in SHOP_LISTS.split(",") if e.strip()] if SHOP_LISTS else
+                     [e for e in names if e.startswith("todo.") and already_mod.is_shopping(e, names[e])])
+            _shop.update(entity=shops[0] if shops else "", name=names.get(shops[0], shops[0]) if shops else "")
+            persons = [s for s in states if s["entity_id"].startswith("person.")]
             _people[:] = sorted({(s.get("attributes", {}).get("friendly_name") or s["entity_id"][7:]) for s in persons
                                  if s.get("attributes", {}).get("user_id") or s.get("attributes", {}).get("device_trackers")})
             for s in persons:  # everyone who can log in to Home Assistant can have their own inventory
@@ -400,11 +414,102 @@ def changed():
     _already["t"] = 0.0  # the inventory changed: match the shopping list again
 
 
+# ---------------- 1.5: low stock on the shopping list ----------------
+
+async def add_to_shopping(name: str) -> bool:
+    """Puts it on the shopping list, unless something with the same words is already there. True when it is there."""
+    if not ai_mod.HA_TOKEN:
+        return False
+    ent = _shop["entity"]
+    if not ent:
+        lists = await ha_entities("todo", SHOP_LISTS, already_mod.is_shopping)
+        ent = lists[0] if lists else ""
+    if not ent:
+        return False
+    resp = await ha_service("todo", "get_items", {"entity_id": ent, "status": "needs_action"})
+    want = already_mod.tokens(name)
+    inside = lambda a, b: a and all(any(already_mod.close(x, y) for y in b) for x in a)
+    for i in resp.get(ent, {}).get("items", []):
+        have = already_mod.tokens(i.get("summary", ""))
+        if inside(have, want) or inside(want, have):   # "Baterii AA" on the list covers "Baterii AA Varta", and back
+            return True
+    await ha_service("todo", "add_item", {"entity_id": ent, "item": name}, response=False)
+    return True
+
+
+async def restock_check(iids):
+    """Below its minimum (all its places together): on the shopping list, once, until there are enough again."""
+    try:
+        items, done = db.items(), set()
+        for iid in iids:
+            it = db.item(iid)
+            if not it:
+                continue
+            grp = it.get("grp") or ""
+            key = grp or f"id{it['id']}"
+            if key in done:
+                continue
+            done.add(key)
+            members = [i for i in items if (grp and i.get("grp") == grp) or i["id"] == it["id"]]
+            mins = [i["min_qty"] for i in members if i.get("min_qty")]
+            total = sum(int(i.get("qty") or 0) for i in members)
+            flagged = any(i.get("restock") for i in members)
+            if mins and members and total < max(mins):
+                if not flagged and await add_to_shopping(members[0]["name"]):
+                    for i in members:
+                        db.save_item({"id": i["id"], "restock": time.time()}, by="Inventar")
+            elif flagged:
+                for i in members:
+                    db.save_item({"id": i["id"], "restock": None}, by="Inventar")
+    except Exception as e:   # the list is a help, never a reason to fail a save
+        print("restock error:", ai_mod.one_line(e), flush=True)
+
+
+# ---------------- 1.5: the bin ----------------
+
+def space_of(lid) -> str:
+    """Whose place it is in ('' = Comun): the first place above it that belongs to someone."""
+    by_id = {l["id"]: l for l in db.locations()}
+    seen = set()
+    while lid and lid in by_id and lid not in seen:
+        seen.add(lid)
+        if by_id[lid].get("profile"):
+            return by_id[lid]["profile"]
+        lid = by_id[lid]["parent_id"]
+    return ""
+
+
+def unlink_photos(files):
+    for f in files:
+        (PHOTOS / Path(f).name).unlink(missing_ok=True)
+
+
+def visible_trash(pid):
+    shared = {p["id"] for p in db.profiles() if p["share"]}
+    return {t["key"]: t for t in db.trash() if not t["space"] or t["space"] == pid or t["space"] in shared}
+
+
+async def trash_loop():
+    """Every six hours: what has been in the bin for 30 days goes for good, photos included."""
+    while True:
+        try:
+            unlink_photos(db.purge(older_than=time.time() - TRASH_DAYS * 86400))
+        except Exception as e:   # never kill the loop
+            print("trash loop error:", e, flush=True)
+        await asyncio.sleep(6 * 3600)
+
+
 # ---------------- data API ----------------
 
 @app.get("/api/snapshot")
 def api_snapshot(request: Request):
     return snapshot(viewer(request))
+
+
+@app.get("/api/scan")
+def api_scan(request: Request):
+    """1.5: the label this person just read with the phone's camera (once), for the page that opens or comes back."""
+    return {"scan": scan_for(viewer(request))}
 
 
 @app.get("/api/me")
@@ -465,7 +570,33 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
         d["fate_at"] = time.time()
     if "ad" in d:
         d["ad"] = clean_ad(d["ad"])
+    if "grp" in d:
+        d["grp"] = re.sub(r"[^\w-]", "", str(d["grp"] or ""))[:40]
+    if "min_qty" in d:
+        try:
+            m = int(float(d["min_qty"])) if d["min_qty"] not in (None, "") else None
+        except (TypeError, ValueError):
+            m = None
+        d["min_qty"] = m if m and 0 < m <= 100000 else None
+    if "loan" in d:
+        d["loan"] = clean_loan(d["loan"])
+    d.pop("restock", None)   # set by the server when it puts the thing on the shopping list
     return d
+
+
+def clean_loan(v) -> dict:
+    """Lent to someone (dir "out") or borrowed from someone (dir "in"): who, since when, until when (optional)."""
+    if not isinstance(v, dict) or not str(v.get("to") or "").strip():
+        return {}
+    out = {"to": " ".join(str(v["to"]).split())[:60], "dir": "in" if v.get("dir") == "in" else "out"}
+    try:
+        out["since"] = float(v.get("since") or time.time())
+    except (TypeError, ValueError):
+        out["since"] = time.time()
+    due = kinds_mod._date(v.get("due"))
+    if due:
+        out["due"] = due
+    return out
 
 
 FATES = ("", "vand", "dau", "arunc", "pastrez")   # to sell, to give away, to throw away, to keep (not asked again for a year)
@@ -574,7 +705,7 @@ async def api_location_photo(lid: int, photo: UploadFile = File(...)):
 
 
 @app.delete("/api/locations/{lid}")
-def api_delete_location(lid: int, request: Request, contents: str = "none"):
+def api_delete_location(lid: int, request: Request, contents: str = "none", key: str = ""):
     """contents: "none" (what was inside stays without a place), "up" (moves into the place that held it),
     "all" (deleted with it)."""
     if contents not in ("none", "up", "all"):
@@ -582,15 +713,19 @@ def api_delete_location(lid: int, request: Request, contents: str = "none"):
     pid = viewer(request)
     if lid not in {l["id"] for l in scope(pid)[0]}:
         raise HTTPException(404, "Locul nu există")
-    db.delete_location(lid, contents, by=who(request))
+    l = db.location(lid)
+    key = re.sub(r"[^\w-]", "", key)[:64] or uuid.uuid4().hex
+    title = f"{l.get('code') or ''} {l['name']}".strip() if l["kind"] == "box" else l["name"]
+    db.delete_location(lid, contents, by=who(request), key=key, title=title, space=space_of(lid))
     changed()
-    return snapshot(pid)
+    return {**snapshot(pid), "key": key}
 
 
 @app.post("/api/items")
 async def api_save_item(request: Request, data: str = Form(...), photo: UploadFile | None = File(None)):
     d = clean_item(json.loads(data))
     auto = bool(d.pop("auto", False))   # photographed in a row, nothing typed: the AI names it in the background
+    want_photo = d.pop("product_photo", True) is not False   # 1.5: from a scanned product, its picture unless declined
     raw = await photo.read() if photo is not None else None
     if raw is not None:
         d["photo"], d["thumb"] = save_photo(raw)
@@ -602,10 +737,12 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
         later(enrich(iid, ai_jpeg(raw)))   # a photo but no search words yet (typed by hand, found by photo)
     if sugg and d.get("location_id") and str(sugg) != str(d["location_id"]):
         db.add_correction(d.get("name", ""), d.get("tags", ""), sugg, d["location_id"])
-    if photo is None and d.get("ean"):
+    if photo is None and d.get("ean") and want_photo:
         later(photo_from_barcode(iid, d["ean"]))
     if photo is None and not d.get("tags") and not d.get("id"):
         later(enrich(iid))  # added by voice or by hand: the AI adds search words in the background
+    if d.get("grp") or d.get("min_qty"):
+        later(restock_check([iid]))
     changed()
     return {"id": iid, "item": db.item(iid)}
 
@@ -672,7 +809,7 @@ async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
         return
     try:
         it = db.item(iid)
-        if not it:
+        if not it or (it.get("extra") or {}).get("no_ai"):   # 1.5: a paper kept away from the AI (talon, insurance)
             return
         locs, items, by_id, path, cond, site = ctx()
         more = f" (pus în {path(it['location_id'])})" if it.get("location_id") else ""
@@ -732,15 +869,76 @@ async def api_patch_item(iid: int, request: Request):
     if old and d.get("learn") and d.get("location_id") and old["location_id"] != d["location_id"]:
         # a move right after filing is a correction of where it should go
         db.add_correction(old["name"], old["tags"], old["location_id"], d["location_id"])
+    it = db.item(iid)
+    if it and it.get("grp"):   # the same thing in its other places: same name, words, kind and minimum
+        same = {k: it[k] for k in GROUP_SHARED if k in d}
+        if same:
+            for sib in db.group(it["grp"]):
+                if sib["id"] != iid:
+                    db.save_item({"id": sib["id"], **same}, by=who(request))
+    later(restock_check([iid, *([old["id"]] if old else [])]))
     changed()
     return db.item(iid)
 
 
+GROUP_SHARED = ("name", "description", "tags", "kind", "extra", "ean", "min_qty")
+
+
 @app.delete("/api/items/{iid}")
-def api_delete_item(iid: int, request: Request):
-    db.delete_item(iid, by=who(request))
-    changed()
+async def api_delete_item(iid: int, request: Request, key: str = "", why: str = ""):
+    """Into the bin, for 30 days. key: chosen by the phone, so "Anulează" works offline too. why "merge" (two places of
+    the same thing became one) or "undo" ("Anulează" right after adding it): not a delete to keep in the bin."""
+    it = db.item(iid)
+    if it:
+        db.delete_item(iid, by=who(request), key=re.sub(r"[^\w-]", "", key)[:64] or None, title=it["name"],
+                       space=space_of(it.get("location_id")), trash=why not in ("merge", "undo"))
+        later(restock_check([iid]))
+        changed()
     return {"ok": True}
+
+
+@app.post("/api/trash/{key}/restore")
+async def api_trash_restore(key: str, request: Request):
+    pid = viewer(request)
+    if key not in visible_trash(pid):
+        raise HTTPException(404, "Nu mai e în coșul de gunoi")
+    t = db.restore(key)
+    d = json.loads(t["data"] or "{}") if t else {}
+    later(restock_check(d.get("items") or []))
+    changed()
+    return snapshot(pid)
+
+
+@app.delete("/api/trash/{key}")
+def api_trash_purge(key: str, request: Request):
+    """Gone for good now: one entry, or the whole bin (key "all": everything this person sees in it)."""
+    pid = viewer(request)
+    vis = visible_trash(pid)
+    keys = list(vis) if key == "all" else [key] if key in vis else []
+    if not keys:
+        raise HTTPException(404, "Nu mai e în coșul de gunoi")
+    unlink_photos(db.purge(keys=keys))
+    return snapshot(pid)
+
+
+@app.post("/api/trash/purge")
+def api_trash_old():
+    """What has been in the bin longer than 30 days goes for good (the app also does it every six hours)."""
+    files = db.purge(older_than=time.time() - TRASH_DAYS * 86400)
+    unlink_photos(files)
+    return {"ok": True, "files": len(files)}
+
+
+@app.post("/api/favorites")
+async def api_favorites(request: Request):
+    """A star on a thing (i:<id>) or a place (l:<id>), for the person using the app."""
+    d = await request.json()
+    ref = str(d.get("ref") or "")
+    if not re.fullmatch(r"[il]:\d+", ref):
+        raise HTTPException(400, "ref: i:<id> sau l:<id>")
+    pid = viewer(request)
+    db.set_favorite(pid, ref, bool(d.get("on", True)))
+    return {"favorites": db.favorites(pid)}
 
 
 @app.post("/api/items/{iid}/restore")
@@ -804,6 +1002,7 @@ async def api_bulk(request: Request):
         ids.append(db.save_item(it, by=by))
         if sugg and it.get("location_id") and str(sugg) != str(it["location_id"]):
             db.add_correction(it.get("name", ""), it["tags"], sugg, it["location_id"])
+    later(restock_check([i for i, it in zip(ids, d["items"]) if it.get("grp") or it.get("min_qty")]))
     changed()
     return {"ids": ids}
 
@@ -1022,6 +1221,8 @@ async def api_ai_ad(iid: int, request: Request):
     it = db.item(iid)
     if not it or it.get("deleted"):
         raise HTTPException(404, "Obiectul nu există")
+    if (it.get("extra") or {}).get("no_ai"):
+        raise HTTPException(400, "Pozele acestui act nu trec prin AI")
     files = ([it["photo"]] if it.get("photo") else []) + [p["file"] for p in db.photos().get(iid, [])]
     imgs = [ai_jpeg((PHOTOS / Path(f).name).read_bytes()) for f in files[:4] if (PHOTOS / Path(f).name).exists()]
     _, _, by_id = scope(viewer(request))
@@ -1086,10 +1287,16 @@ _slug = {"v": None}
 
 
 async def app_url(link: str = "") -> str:
-    """Where a tap on the notification leads: the phone address (Tailscale) when it is set up,
-    otherwise the app's page inside Home Assistant."""
+    """Where a tap on the notification leads: the phone address (Tailscale) when it is set up, otherwise the
+    app's page inside Home Assistant, with the screen in the address (#loc/12 → /app/<slug>/loc/12): since 1.5
+    the page reads it from Home Assistant."""
     if phone.state.get("state") == "ready" and phone.state.get("url"):
         return phone.state["url"] + link
+    return await app_path(link)
+
+
+async def app_path(link: str = "") -> str:
+    """The app's page inside Home Assistant, at a screen: '#loc/12' or 'loc/12' → /app/<slug>/loc/12."""
     if _slug["v"] is None:
         try:
             async with httpx.AsyncClient(timeout=10, headers={"Authorization": f"Bearer {ai_mod.HA_TOKEN}"}) as c:
@@ -1099,7 +1306,10 @@ async def app_url(link: str = "") -> str:
         except Exception:
             host = os.environ.get("HOSTNAME", "")
             _slug["v"] = host.replace("-", "_", 1) if "-" in host else ""
-    return f"/app/{_slug['v']}" if _slug["v"] else "/"
+    if not _slug["v"]:
+        return "/"
+    rest = re.sub(r"[^A-Za-z0-9/_-]", "", link.lstrip("#/"))[:80]
+    return f"/app/{_slug['v']}" + (f"/{rest}" if rest else "")
 
 
 async def phones() -> list[dict]:
@@ -1133,6 +1343,120 @@ async def send(targets, title, message, link="", tag="inventar"):
         except Exception as e:
             print("notify error:", t, e, flush=True)
     return ok
+
+
+# ---------------- 1.5: a label read with the phone's own camera opens the place on that phone ----------------
+
+_scans: dict = {}      # Home Assistant user id → the last label read with the camera: the page opened next shows it
+_last_tag: dict = {}   # (phone, code) → when: a QR read twice in a row opens the place once
+PHONE_TPL = ("{{{{ device_entities('{d}') | select('match', 'device_tracker[.]') | map('replace', 'device_tracker.', '') | join(',') }}}}"
+             "|{{{{ (device_attr('{d}', 'name') or '') | slugify }}}}|{{{{ (device_attr('{d}', 'name_by_user') or '') | slugify }}}}")
+
+
+async def ha_template(tpl: str) -> str:
+    async with httpx.AsyncClient(timeout=15, headers={"Authorization": f"Bearer {ai_mod.HA_TOKEN}"}) as c:
+        r = await c.post(f"{ai_mod.HA_URL}/api/template", json={"template": tpl})
+        r.raise_for_status()
+        return r.text
+
+
+async def phone_of(device_id: str, user_id: str) -> str:
+    """The notify service of the phone that read the label. The Home Assistant app is a device; its notify service is
+    mobile_app_<its device tracker> (or <its name>). Else the person's only phone; else nobody."""
+    try:
+        have = {p["service"]: p for p in await phones()}
+    except Exception as e:
+        print("phones:", repr(e), flush=True)
+        return ""
+    if re.fullmatch(r"[0-9a-f]{32}", device_id or ""):
+        try:
+            trackers, name, alias = ((await ha_template(PHONE_TPL.format(d=device_id))).strip().split("|") + ["", ""])[:3]
+            for n in [*trackers.split(","), name, alias]:
+                if n and "mobile_app_" + n.strip() in have:
+                    return "mobile_app_" + n.strip()
+        except Exception as e:
+            print("tag device:", repr(e), flush=True)
+    mine = [s for s, p in have.items() if user_id and p["user_id"] == user_id]
+    return mine[0] if len(mine) == 1 else ""
+
+
+async def on_tag(code: str, device_id: str, user_id: str):
+    """Label `code` was read with a phone's camera (the Home Assistant app sent tag_scanned): that phone opens the
+    place, inside the Home Assistant app. The first time, the app asks for „Display over other apps”."""
+    now = time.time()
+    key = (device_id or user_id, code)
+    if now - _last_tag.get(key, 0) < 4:
+        return
+    _last_tag[key] = now
+    if user_id:
+        _scans[user_id] = {"code": code, "at": now}
+    svc = await phone_of(device_id, user_id)
+    if not svc:
+        print(f"label {code} read with a camera: no phone found for it", flush=True)
+        return
+    try:
+        await ha_service("notify", svc, {"message": "command_webview", "data": {"command": await app_path("cod/" + code)}}, response=False)
+    except Exception as e:
+        print("command_webview:", svc, repr(e), flush=True)
+
+
+def scan_for(pid: str):
+    """The label this person read with the camera in the last two minutes, once: the page opened now shows it,
+    also when the phone did not let Home Assistant open it by itself."""
+    s = _scans.get(pid) if pid else None
+    if s and time.time() - s["at"] < 120:
+        _scans.pop(pid, None)
+        return s
+    return None
+
+
+# what the QR on a printed label holds: a Home Assistant tag link (the camera opens it in the Home Assistant app),
+# the address of this Home Assistant (opens in a browser, with or without the app) or only the code (INV:C-01).
+QR_MODES = ("tag", "ha", "code")
+
+
+def qr_data(code: str) -> str:
+    mode = db.setting("qr_mode") or "tag"
+    if mode == "code":
+        return f"INV:{code}"
+    base = db.setting("qr_base") or ""
+    if mode == "ha" and base and _slug["v"]:
+        return f"{base}/app/{_slug['v']}/cod/{code}"
+    return tags_mod.TAG_URL + tags_mod.tag_of(code)
+
+
+async def ha_address() -> str:
+    """This Home Assistant's address from outside: the one set in Home Assistant, or Home Assistant Cloud's."""
+    try:
+        cfg = await ha_get("/api/config")
+        if cfg.get("external_url"):
+            return str(cfg["external_url"]).rstrip("/")
+    except Exception:
+        pass
+    st = await tags_mod.call({"type": "cloud/status"})
+    if st and st.get("remote_domain") and (st.get("prefs") or {}).get("remote_enabled", True):
+        return "https://" + str(st["remote_domain"]).strip("/")
+    return ""
+
+
+@app.get("/api/qr")
+async def api_qr():
+    await app_path()
+    base = db.setting("qr_base") or ""
+    return {"mode": db.setting("qr_mode") or "tag", "base": base, "suggest": base or await ha_address(), "example": qr_data("C-01")}
+
+
+@app.post("/api/qr")
+async def api_qr_set(request: Request):
+    d = await request.json()
+    mode = d.get("mode") if d.get("mode") in QR_MODES else "tag"
+    if mode == "ha":
+        base = str(d.get("base") or "").strip().rstrip("/")
+        if not re.fullmatch(r"https?://[A-Za-z0-9.-]+(:\d{1,5})?", base):
+            raise HTTPException(400, "Scrie doar adresa, ca https://exemplu.ui.nabu.casa")
+        db.set_setting("qr_base", base)
+    db.set_setting("qr_mode", mode)
+    return await api_qr()
 
 
 def notify_key(r, pid=""):
@@ -1247,13 +1571,14 @@ async def api_notify_run():
 CODE_RE = re.compile(r"^(?:INV:)?([A-Z]{1,3})-(\d{1,4})$", re.I)
 
 
-@app.get("/api/code/{code}")
+@app.get("/api/code/{code:path}")
 def api_code(code: str):
     """A scanned QR/NFC. Known → the place. Unknown but well-formed (pre-printed label) → offer a new box."""
-    loc = db.location_by_code(code.removeprefix("INV:"))
+    code = tags_mod.code_of(code) or code.strip()
+    loc = db.location_by_code(code)
     if loc:
         return {"known": True, "location": loc}
-    m = CODE_RE.match(code.strip())
+    m = CODE_RE.match(code)
     if m:
         prefix = m.group(1).upper()
         site = next((l for l in db.locations() if l["kind"] == "site" and (l["code"] or "").upper() == prefix), None)
@@ -1303,7 +1628,7 @@ def _label(code, title, sub, color, w, h, pads):
     q = max(8.0, min(ih, iw * 0.48))
     tw = iw - q - 2.5 - 3.0  # 3 mm: the colour accent beside the text
     big = max(3.0, min(ih * 0.34, tw / (0.7 * max(len(code), 4))))
-    svg = _qr_svg(f"INV:{code}")
+    svg = _qr_svg(qr_data(code))
     small = ih < 22
     return (f'<div class="l" style="--c:{color};padding:{pt:.1f}mm {pr:.1f}mm {pb:.1f}mm {pl:.1f}mm">'
             f'<div class="q" style="width:{q:.1f}mm;height:{q:.1f}mm">{svg}</div>'
@@ -1483,27 +1808,80 @@ Obiectele fără preț apar cu „–”: adaugă prețul sau o poză la bon în
 # ---------------- products by their barcode ----------------
 
 UA = {"User-Agent": "Inventar-HomeAssistant-App/1.1 (home inventory)"}
-_OFF_FIELDS = "fields=product_name,product_name_ro,product_name_de,product_name_en,brands,image_front_small_url,image_small_url"
+_OFF_FIELDS = ("fields=product_name,product_name_ro,product_name_de,product_name_en,brands,image_front_small_url,image_small_url,"
+               "quantity,generic_name,generic_name_ro,generic_name_de,generic_name_en")
+# "label|the database's address|the product's page there" (the page is optional): first answer wins
 BARCODE_SOURCES = [x for x in os.environ.get("BARCODE_SOURCES", "").split(",") if x] or [
-    f"Open Food Facts|https://world.openfoodfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}",
-    f"Open Products Facts|https://world.openproductsfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}",
-    f"Open Beauty Facts|https://world.openbeautyfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}",
-    "UPCitemdb|https://api.upcitemdb.com/prod/trial/lookup?upc={code}",
+    f"Open Food Facts|https://world.openfoodfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}|https://world.openfoodfacts.org/product/{{code}}",
+    f"Open Products Facts|https://world.openproductsfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}|https://world.openproductsfacts.org/product/{{code}}",
+    f"Open Beauty Facts|https://world.openbeautyfacts.org/api/v2/product/{{code}}.json?{_OFF_FIELDS}|https://world.openbeautyfacts.org/product/{{code}}",
+    "UPCitemdb|https://api.upcitemdb.com/prod/trial/lookup?upc={code}|https://www.upcitemdb.com/upc/{code}",
 ]
-IMAGE_HOSTS = tuple(x for x in os.environ.get("BARCODE_IMAGE_HOSTS", "").split(",") if x) or (
-    ".openfoodfacts.org", ".openproductsfacts.org", ".openbeautyfacts.org")
+TEST_IMAGE_HOSTS = tuple(x for x in os.environ.get("BARCODE_IMAGE_HOSTS", "").split(",") if x)   # tests only
+
+
+def _short(t, n=80):
+    t = " ".join(str(t or "").split())
+    return t if len(t) <= n else t[:n].rsplit(" ", 1)[0] + "…"
 
 
 def _product(j):
-    """(name, brand, image) from an Open … Facts or UPCitemdb answer, or None."""
+    """(name, brand, image, info) from an Open … Facts or UPCitemdb answer, or None. info: what it is, its size, model."""
     if isinstance(j.get("product"), dict) and j.get("status") in (1, "success_found", "product_found"):
         p = j["product"]
         name = p.get("product_name_ro") or p.get("product_name_de") or p.get("product_name") or p.get("product_name_en") or ""
+        what = p.get("generic_name_ro") or p.get("generic_name_de") or p.get("generic_name") or p.get("generic_name_en") or ""
+        info = " · ".join(x for x in (_short(what, 60), _short(p.get("quantity"), 30)) if x and x.lower() not in name.lower())
         return (name.strip(), (p.get("brands") or "").split(",")[0].strip(),
-                p.get("image_front_small_url") or p.get("image_small_url") or "") if name.strip() else None
+                p.get("image_front_small_url") or p.get("image_small_url") or "", info) if name.strip() else None
     if isinstance(j.get("items"), list) and j["items"]:
         p = j["items"][0]
-        return ((p.get("title") or "").strip(), (p.get("brand") or "").strip(), "") if (p.get("title") or "").strip() else None
+        title = (p.get("title") or "").strip()
+        cat = (p.get("category") or "").split(">")[-1].strip()
+        model = str(p.get("model") or "").strip()
+        info = " · ".join(x for x in (_short(cat, 40), f"model {_short(model, 30)}" if model and model.lower() not in title.lower() else "",
+                                       _short(p.get("size"), 30)) if x)
+        imgs = [u for u in (p.get("images") or []) if isinstance(u, str) and u.startswith(("https://", "http://"))]
+        return (title, (p.get("brand") or "").strip(), imgs[0] if imgs else "", info) if title else None
+    return None
+
+
+def _public_host(host: str) -> bool:
+    """An address on the internet, never one in the house (a product database could name any address)."""
+    try:
+        ips = {ipaddress.ip_address(i[4][0]) for i in socket.getaddrinfo(host, 443, proto=socket.IPPROTO_TCP)}
+    except (OSError, ValueError):
+        return False
+    return bool(ips) and all(ip.is_global for ip in ips)
+
+
+async def fetch_image(url: str) -> bytes | None:
+    """A product's picture from the web, checked at every step: https, a public address, really an image, under 5 MB."""
+    for _ in range(4):   # the address and up to three redirects, each checked again
+        try:
+            u = httpx.URL(url)
+        except Exception:
+            return None
+        if not (TEST_IMAGE_HOSTS and u.host in TEST_IMAGE_HOSTS):
+            if u.scheme != "https" or not u.host or not await asyncio.to_thread(_public_host, u.host):
+                return None
+        try:
+            async with httpx.AsyncClient(timeout=8, headers=UA, follow_redirects=False) as c:
+                async with c.stream("GET", u) as r:
+                    if r.is_redirect and r.headers.get("location"):
+                        url = str(u.join(r.headers["location"])); continue
+                    if r.status_code != 200 or not r.headers.get("content-type", "").startswith("image/"):
+                        return None
+                    data = b""
+                    async for chunk in r.aiter_bytes():
+                        data += chunk
+                        if len(data) > 5_000_000:
+                            return None
+            Image.open(io.BytesIO(data)).verify()
+            return data
+        except Exception as e:
+            print("product image", ai_mod.one_line(e), flush=True)
+            return None
     return None
 
 
@@ -1514,13 +1892,14 @@ async def lookup_barcode(code):
         return known if known["name"] else None
     async with httpx.AsyncClient(timeout=6, headers=UA, follow_redirects=True) as c:
         for src in BARCODE_SOURCES:
-            label, url = src.split("|", 1)
+            label, url, page = (src.split("|", 2) + [""])[:3]
             try:
                 r = await c.get(url.format(code=code))
                 if r.status_code == 200:
                     got = _product(r.json())
                     if got:
-                        db.save_barcode(code, *got, label)
+                        name, brand, image, info = got
+                        db.save_barcode(code, name, brand, image, label, info, page.format(code=code) if page else "")
                         return db.barcode(code)
             except (httpx.HTTPError, ValueError) as e:
                 print("barcode", label, e, flush=True)
@@ -1539,28 +1918,64 @@ async def api_barcode(code: str, request: Request):
              "path": db.path_of(i["location_id"], by_id) if i["location_id"] else ""} for i in items if i.get("ean") == code]
     prod = await lookup_barcode(code)
     return {"code": code, "have": have,
-            "product": {"name": prod["name"], "brand": prod["brand"], "image": prod["image"], "source": prod["source"]} if prod else None}
+            "product": {k: prod.get(k) or "" for k in ("name", "brand", "image", "source", "info", "link")} if prod else None}
+
+
+_img_cache: dict = {}
+
+
+@app.get("/api/barcode/{code}/image")
+async def api_barcode_image(code: str):
+    """The product's picture, through the app: the phone talks only to Home Assistant, and an http picture still shows."""
+    prod = db.barcode(re.sub(r"\D", "", code))
+    url = (prod or {}).get("image") or ""
+    if url not in _img_cache:
+        raw = await fetch_image(url) if url else None
+        if not raw:
+            raise HTTPException(404, "Fără poză")
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
+        img.thumbnail((480, 480))
+        b = io.BytesIO(); img.save(b, "JPEG", quality=80)
+        if len(_img_cache) > 40:
+            _img_cache.clear()
+        _img_cache[url] = b.getvalue()
+    return Response(_img_cache[url], media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
 
 
 async def photo_from_barcode(iid, code):
-    """A new item from a scanned product gets the product's picture, when the database has one we trust."""
+    """The product's picture becomes the thing's photo (its first one, or one more), when the database has a picture."""
     prod = db.barcode(code)
-    img = (prod or {}).get("image") or ""
-    try:
-        u = httpx.URL(img)
-    except Exception:
-        return
-    if not u.host.endswith(IMAGE_HOSTS) or (u.scheme != "https" and not os.environ.get("BARCODE_IMAGE_HOSTS")):
-        return
-    try:
-        async with httpx.AsyncClient(timeout=8, headers=UA) as c:
-            r = await c.get(img)
-        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/") and len(r.content) < 5_000_000:
-            big, small = save_photo(r.content)
+    raw = await fetch_image(prod["image"]) if prod and prod.get("image") else None
+    if raw:
+        try:
+            big, small = save_photo(raw)
             if db.add_photo(iid, big, small) is not None:
                 changed()
-    except Exception as e:
-        print("barcode photo", e, flush=True)
+        except Exception as e:
+            print("barcode photo", e, flush=True)
+
+
+@app.post("/api/items/{iid}/product")
+async def api_item_product(iid: int, request: Request):
+    """Something already in the inventory, its barcode scanned and the product confirmed („Da”): the code, the product's
+    description added to its own, and the product's picture."""
+    d = await request.json()
+    code = re.sub(r"\D", "", str(d.get("code") or ""))
+    it = db.item(iid)
+    if not it:
+        raise HTTPException(404, "Obiectul nu există")
+    if not 8 <= len(code) <= 14:
+        raise HTTPException(400, "Codul de bare are între 8 și 14 cifre")
+    await lookup_barcode(code)
+    upd = {"id": iid, "ean": code}
+    old, add = (it.get("description") or "").strip(), " ".join(str(d.get("description") or "").split())[:200]
+    if add and add.lower() not in old.lower():
+        upd["description"] = (old + " · " + add if old else add)[:400]
+    db.save_item(upd, by=who(request))
+    if d.get("photo"):
+        await photo_from_barcode(iid, code)
+    changed()
+    return {"item": db.item(iid)}
 
 
 @app.get("/export.csv")

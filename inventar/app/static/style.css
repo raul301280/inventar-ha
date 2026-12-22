@@ -403,3 +403,51 @@ button.thumb{border:1.5px dashed color-mix(in srgb,var(--acc) 45%,transparent);c
 @media (prefers-reduced-motion:reduce){.look-3d .act,.look-3d .tile{transition:none}.t-tog svg{transition:none}}
 a.chip{text-decoration:none}
 #pf-code::placeholder{text-transform:none}
+/* 1.5: the bin, stars, loans, the same thing in several places, low stock, the table */
+.back.star{color:var(--muted)}
+.back.star.on{color:#E0A100;border-color:color-mix(in srgb,#E0A100 45%,var(--line))}
+.back.star svg{width:22px;height:22px}
+.favs .chip svg{color:#E0A100}
+.card.bin{align-items:center}
+.card.bin .chip{flex-shrink:0;padding:6px 10px;font-size:13px}
+.loan{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:14px;background:color-mix(in srgb,var(--acc2) 14%,var(--card));font-size:14px}
+.loan.late{background:var(--overdue);outline:1px solid color-mix(in srgb,var(--danger) 35%,transparent)}
+.loan .chip{margin-left:auto;padding:6px 12px;font-size:13px}
+.late{color:var(--danger);font-weight:700}
+button.link{border:0;background:none;padding:0;font:inherit;font-size:13px;color:var(--acc);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.twins{display:flex;flex-direction:column;gap:2px}
+.twins .hist{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid var(--row);text-decoration:none;color:inherit}
+.twins .hist:last-child{border-bottom:0}
+.twins .hist.me b{color:var(--acc)}
+.stock{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:14px}
+.stock svg{width:16px;height:16px;vertical-align:-3px}
+.stock.low{background:var(--soon);border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
+.stock.low span{color:var(--warn);font-weight:600}
+.stock .chip{padding:6px 14px;font-size:15px;min-width:48px;justify-content:center}
+.tbl-wrap{overflow-x:auto;margin:0 -16px;padding:0 16px;-webkit-overflow-scrolling:touch}
+.tbl{width:100%;border-collapse:collapse;font-size:14px;background:var(--card);border-radius:12px;overflow:hidden}
+.tbl th{position:sticky;top:0;background:var(--card);text-align:left;border-bottom:1px solid var(--line);padding:0}
+.tbl th button{border:0;background:none;font:inherit;font-weight:700;color:var(--muted);padding:10px 8px;cursor:pointer;white-space:nowrap;width:100%;text-align:inherit}
+.tbl th button.on{color:var(--ink)}
+.tbl td{padding:9px 8px;border-bottom:1px solid var(--row);vertical-align:top}
+.tbl tr:last-child td{border-bottom:0}
+.tbl td a{font-weight:600;text-decoration:none;color:var(--ink)}
+.tbl td:first-child{min-width:150px}
+.tbl .n{text-align:right;white-space:nowrap}
+.tbl td:nth-child(4){white-space:nowrap}
+.thumb.prod{width:88px;height:88px;object-fit:contain;background:#fff;padding:4px}
+.prod-link{color:var(--acc);font-weight:600;text-decoration:none}
+.sugg.found .card{background:var(--card)}
+.ask-img{width:140px;height:140px;object-fit:contain;background:#fff;border-radius:12px;align-self:center;padding:6px}
+/* 1.5: a medicine or a spray: opened when, good until when */
+.opened{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line)}
+.opened.gone{background:var(--overdue);outline:1px solid color-mix(in srgb,var(--danger) 35%,transparent)}
+/* 1.5: the car's papers, three slots side by side */
+.papers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.paper{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:4px;padding:8px 6px 10px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);text-decoration:none;font:inherit;text-align:center;cursor:pointer;min-width:0}
+.paper b{font-size:14px;line-height:1.2}
+.paper .small{font-size:12px;line-height:1.25;overflow-wrap:anywhere}
+.paper img{width:100%;aspect-ratio:3/2;object-fit:cover;border-radius:9px;background:var(--line)}
+.paper .pi{width:100%;aspect-ratio:3/2;display:grid;place-items:center;border-radius:9px;background:color-mix(in srgb,var(--line) 45%,transparent);color:var(--muted)}
+.paper.add{border-style:dashed}
+.paper .pi svg{width:26px;height:26px}
