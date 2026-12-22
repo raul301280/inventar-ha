@@ -383,6 +383,8 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
    telecomandă, cablu specific), dă numele setului în "set" (ex. "Bormașină Bosch 18V"); altfel "".
 3. Alege cele mai potrivite 3 locuri din listă. {site_hint} Pentru fiecare un motiv scurt (max 15 cuvinte).
 4. Dacă nimic nu se potrivește bine, propune o cutie nouă: temă, mărime (S/M/L/XL) și unde (parent_id din listă sau id-ul unei locații).
+   O cutie nouă e o cutie adevărată, pe care omul trebuie s-o aibă și s-o eticheteze. Când lucrul poate sta liber într-un sertar,
+   pe un raft sau într-un dulap din listă, propune acel loc la pasul 3, nu o cutie nouă în el.
 5. Dacă pe ambalaj se vede un cod de bare cu cifrele sub el, scrie cifrele în "ean" (doar cifrele); altfel "".
 6. Dacă poza arată CHIAR unul dintre lucrurile deja inventariate (vezi „conține”, cu #id: același obiect, nu doar unul asemănător),
    dă id-ul lui în "same_id"; altfel null.
@@ -410,6 +412,8 @@ TRIAGE = """Ești asistentul de inventar al casei. Poza arată o GRĂMADĂ de lu
    "set" dacă face parte dintr-un set (vezi reguli), altfel "".
 2. Pentru fiecare obiect alege UN loc din listă (location_id) SAU o cutie nouă (new_box = cheia unei cutii din "new_boxes").
    Grupează inteligent: lucrurile din aceeași categorie merg în același loc; propune cât mai puține cutii noi.
+   O cutie nouă e o cutie adevărată, pe care omul trebuie s-o aibă și s-o eticheteze: ce poate sta liber într-un sertar,
+   pe un raft sau într-un dulap din listă merge direct acolo.
 3. Dacă un obiect din poză e CHIAR unul deja inventariat (vezi „conține”, cu #id), dă id-ul lui în "known_id" și pune
    în "location_id" locul lui de acum (acolo îi e locul); altfel "known_id": null.
 4. "advice": un sfat scurt (cel mult 10 cuvinte), doar când chiar ajută: ai deja unul la fel (spune unde), pare expirat

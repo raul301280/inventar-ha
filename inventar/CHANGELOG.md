@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.5.5
+
+- Medicamente: data de expirare se scrie ca pe cutie, luna și anul
+  („Verw. bis 05/2028”), într-un câmp scurt cu tastatura de cifre: scrii 052028
+  și apare 05/2028. Se ține ca ultima zi a lunii. Calendarul cu zile pornea de la
+  ziua de azi, așa că rămânea ușor ziua și luna de azi. O zi exactă citită din
+  codul pătrat rămâne cât timp luna e aceeași. Ce nu se înțelege (de exemplu luna
+  13) se colorează și nu strică data de dinainte.
+- „Cutie, loc” din pagina unui sertar, a unui raft sau a unui dulap spune clar
+  că face un loc nou înăuntru, cu buton spre „Editează”, pentru cine vrea doar
+  să schimbe numele sau codul sertarului.
+- Când AI-ul propune o cutie nouă într-un sertar sau pe un raft, apare și
+  „Direct aici, fără cutie nouă”. Cutia nouă se face abia la salvare, după ce o
+  alegi, cu eticheta ei. La „Grămadă”: „Fără cutie: direct în …”, iar numele
+  grupului și drumul până la el stau pe rânduri separate, fără să se suprapună.
+- Eticheta unui sertar, a unui raft, a unei uși sau a unei vitrine scrie sub
+  nume și în ce dulap e („Dulapul din hol · Casă”), nu doar „Casă”. O cutie scrie
+  tot doar locația, pentru că se mută.
+
 ## 1.5.4
 
 - Jarvis află dacă un lucru mai e bun: în lista lui scrie după loc „expiră pe

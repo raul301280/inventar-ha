@@ -548,3 +548,6 @@ button.link{border:0;background:none;padding:0;font:inherit;font-size:13px;color
 .mb-head{font-size:12px;margin-bottom:-2px}
 .fs-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
 .fs-grid input{min-width:0}
+
+/* 1.5.5: an expiry that cannot be read (05/2028 is wanted) */
+input.bad{border-color:var(--warn)!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--warn) 30%,transparent)}

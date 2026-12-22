@@ -850,6 +850,7 @@ function commonFields(o, scope) {
     <label class="f">Al cui<input data-cf="owner" data-scope="${scope}" list="people" value="${esc(o.owner || '')}" placeholder="al casei"></label>
     <label class="f">Mărime<input data-cf="size" data-scope="${scope}" value="${esc(o.size || '')}" placeholder="${esc(S.kinds[o.kind]?.size_hint || '38, 4 persoane, 27 inch')}"></label>
     ${o.kind === 'medicament' && Array.isArray(o.extra?.packs) ? '<div class="muted small" style="align-self:center">Când expiră și când e deschisă: la fiecare cutie, mai sus.</div>'
+      : o.kind === 'medicament' ? `<label class="f">Expiră (luna/anul)${MONTH_IN(`data-cf="expires" data-scope="${scope}" data-month="1"`, o.expires)}</label>`
       : `<label class="f">Expiră pe<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>`}
   </div><datalist id="people">${S.people.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
 }
@@ -861,7 +862,16 @@ function readKind(scope) {
   });
   return x;
 }
-function readCommon(scope) { const o = {}; document.querySelectorAll(`[data-scope="${scope}"][data-cf]`).forEach(el => { o[el.dataset.cf] = el.value.trim(); }); return o; }
+function readCommon(scope) {
+  const o = {};
+  document.querySelectorAll(`[data-scope="${scope}"][data-cf]`).forEach(el => {
+    if (!el.dataset.month) { o[el.dataset.cf] = el.value.trim(); return; }
+    const v = fromMonth(el.value, el.dataset.old);   // 1.5.5: a month; what cannot be read keeps the expiry it had
+    if (!v && el.value.trim()) toast('Expirarea n-am înțeles-o: scrie luna și anul ca pe cutie, de exemplu 05/2028. A rămas cea de dinainte.', 5000);
+    o[el.dataset.cf] = v || (el.value.trim() ? el.dataset.old || '' : '');
+  });
+  return o;
+}
 const detailsOpen = o => !!(o.kind || o.cond || o.cond_note || o.owner || o.size || o.expires);
 const detailsBox = (o, scope) => `<details class="f" data-d="${scope}-kind" ${detailsOpen(o) ? 'open' : ''}><summary class="label" style="cursor:pointer">Tip, stare, mărime, expiră${o.kind && S.kinds[o.kind] ? ': ' + esc(S.kinds[o.kind].label) : ''}</summary>
   <div class="col" style="margin-top:8px">${kindSelect(o.kind, scope)}${kindFields(o.kind, o.extra, scope)}${commonFields(o, scope)}</div></details>`;
@@ -871,7 +881,8 @@ function vNew() {
   const top = p.suggestions?.[0]; const tl = top && loc(top.location_id);
   const others = (p.suggestions || []).slice(1).map(s => loc(s.location_id)).filter(Boolean);
   const chosen = p.target && loc(p.target);
-  const target = chosen || tl;
+  const nbPick = !chosen && p.nb_pick && p.new_box, nbPar = nbPick && loc(p.new_box.parent_id);
+  const target = chosen || (nbPick ? null : tl);
   return `<div class="row">${backBtn('#')}<h2 class="grow">Obiect nou</h2>${statusPill()}</div>
     ${p.thumbUrl ? `<img class="big-photo" src="${esc(p.thumbUrl)}" alt="">` : `<button class="photo-add" data-act="p-photo">${I.cam}<span>Adaugă o poză (opțional)</span></button>`}
     ${p.loading ? spinner('AI-ul se uită la poză…') : ''}
@@ -884,10 +895,12 @@ function vNew() {
     <label class="f">De ținut minte (opțional)<input id="p-note" value="${esc(p.note || '')}" placeholder="ex. lipsește un burghiu" autocomplete="off"></label>
     ${p.loading ? '' : detailsBox(p, 'p')}`}
     ${chosen ? `<div class="sugg"><div class="label">Ai ales</div><div class="row">${codeBadge(chosen, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(chosen))}</b><span class="muted small">${esc(pathOf(chosen.parent_id))}</span></div></div></div>`
+      : nbPick ? `<div class="sugg"><div class="label">Ai ales</div><div class="row"><span class="code" style="background:#6B7178">NOUĂ</span><div class="col grow" style="gap:2px"><b>Cutie nouă: ${esc(p.new_box.theme)}</b><span class="muted small">${esc(nbPar ? 'în ' + pathOf(nbPar.id) : '')}</span></div></div>
+        <div class="small">O fac când salvezi${nbPar || S.site ? `, cu eticheta ${esc(nextCode(nbPar ? nbPar.id : S.site))}` : ''}. Pune lucrul în ea și lipește-i eticheta.</div><div class="chips"><button class="chip" data-act="p-nbundo">Fără cutie nouă</button></div></div>`
       : tl ? `<div class="sugg"><div class="label" style="color:var(--acc)">Îți propun</div><div class="row">${codeBadge(tl, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(tl))}</b><span class="muted small">${esc(pathOf(tl.parent_id))}</span></div></div><div class="small">${esc(top.reason || '')}</div></div>` : ''}
-    ${!chosen && others.length ? `<div class="label">Sau</div>${others.map(l => locCard(l, 'p-target')).join('')}` : ''}
-    ${!chosen && p.new_box ? `<button class="card" data-act="p-newbox"><div class="thumb">+</div><div class="col grow" style="gap:2px"><b>Cutie nouă: ${esc(p.new_box.theme)}</b><span class="muted small">${esc(p.new_box.reason || '')}</span></div></button>` : ''}
-    <div class="grid2"><button class="btn" data-act="pick">Altă cutie / locație</button><button class="btn pri" data-act="p-save" ${target ? '' : 'disabled'}>${target ? 'Pune în ' + esc(target.code || target.name) : 'Alege unde'}</button></div>`;
+    ${!chosen && !nbPick && others.length ? `<div class="label">Sau</div>${others.map(l => locCard(l, 'p-target')).join('')}` : ''}
+    ${!chosen && !nbPick && p.new_box ? newBoxCard(p.new_box) : ''}
+    <div class="grid2"><button class="btn" data-act="pick">Altă cutie / locație</button><button class="btn pri" data-act="p-save" ${target || nbPick ? '' : 'disabled'}>${target ? 'Pune în ' + esc(target.code || target.name) : nbPick ? 'Pune în cutia nouă' : 'Alege unde'}</button></div>`;
 }
 
 function vTriage() {
@@ -909,10 +922,10 @@ function vTriage() {
     if (k === 'U') return `<div class="sugg" style="border-color:var(--warn)"><div class="row"><b class="grow">Încă fără loc</b><button class="chip on" data-act="t-all">Toate într-un loc</button></div><div class="list">${idxs.map(row).join('')}</div></div>`;
     const isNew = k.startsWith('N:'), l = !isNew && loc(k.slice(2)), b = isNew && nb(k.slice(2));
     const head = isNew
-      ? `<div class="row"><span class="code" style="background:#6B7178">NOUĂ</span><b class="grow">${esc(b.theme)}</b><span class="muted small">${esc(b.size || '')} · ${esc(pathOf(b.parent_id) || 'fără loc')}</span></div>`
-      : `<div class="row">${codeBadge(l)}<b class="grow">${t.mode === 'ai' ? 'Du în ' : ''}${esc(placeTitle(l))}</b><span class="muted small">${esc([pathOf(l?.parent_id), posText(l)].filter(Boolean).join(' · '))}</span></div>`;
+      ? `<div class="row"><span class="code" style="background:#6B7178">NOUĂ</span><div class="col grow" style="gap:2px"><b>Cutie nouă: ${esc(b.theme)}</b><span class="muted small">${esc([b.size, pathOf(b.parent_id) || 'fără loc'].filter(Boolean).join(' · '))}</span></div></div>`
+      : `<div class="row">${codeBadge(l)}<div class="col grow" style="gap:2px"><b>${t.mode === 'ai' ? 'Du în ' : ''}${esc(placeTitle(l))}</b><span class="muted small">${esc([pathOf(l?.parent_id), posText(l)].filter(Boolean).join(' · '))}</span></div></div>`;
     return `<div class="sugg" style="border-color:${isNew ? '#6B7178' : 'var(--acc)'}">${head}<div class="list">${idxs.map(row).join('')}</div>
-      ${isNew ? `<div><button class="chip ${loc(b.parent_id) ? '' : 'on'}" data-act="t-nbedit" data-key="${esc(b.key)}">${loc(b.parent_id) ? 'Schimbă tema sau locul cutiei' : 'Alege unde stă cutia nouă'}</button></div>` : ''}</div>`;
+      ${isNew ? `<div class="chips">${loc(b.parent_id) && loc(b.parent_id).kind !== 'site' && !loc(b.parent_id).full ? `<button class="chip" data-act="t-nbflat" data-key="${esc(b.key)}">Fără cutie: direct în ${esc(placeTitle(loc(b.parent_id)))}</button>` : ''}<button class="chip ${loc(b.parent_id) ? '' : 'on'}" data-act="t-nbedit" data-key="${esc(b.key)}">${loc(b.parent_id) ? 'Schimbă tema sau locul cutiei' : 'Alege unde stă cutia nouă'}</button></div>` : ''}</div>`;
   };
   const order = Object.entries(groups).sort((a, b) => (a[0] === 'U') - (b[0] === 'U'));
   return `<div class="row">${backBtn('#')}<h2 class="grow">Grămadă</h2>${statusPill()}</div>
@@ -2350,9 +2363,13 @@ function vPlace(id) {
   const inIt = FEM.has(k) ? 'ea' : 'el';
   const spotField = k === 'site' || k === 'car' || levelKid ? '' : `<label class="f">Unde exact ${k === 'box' ? 'stă' : 'este'} acolo (opțional)<input id="pf-spot" value="${esc(d.spot || '')}" maxlength="80" placeholder="${k === 'cupboard' || k === 'shelf' ? 'ex. în spate, lângă ușa mare' : 'ex. sub banc, în stânga'}" autocomplete="off"></label>`;
   const moveNote = moving ? (() => { const n = countIn(cur.id), sub = descOf(cur.id).length, what = [sub && nr(sub, 'loc', 'locuri'), n && nr(n, 'obiect', 'obiecte')].filter(Boolean).join(' și '); return `<div class="hint">Muți ${esc(kindArt(cur))} „${esc(placeTitle(cur))}” din <b>${esc(pathOf(cur.parent_id) || 'fără loc')}</b> în <b>${esc(pathOf(d.parent_id))}</b>, cu tot ce e în ${inIt}${what ? ` (${what})` : ''}. Poți să-i dai acum alt nume și să scrii unde exact stă acolo.${cur.code ? ` Codul ${esc(cur.code)} rămâne, e pe etichetă.` : ''}</div>`; })() : '';
+  // 1.5.5: „Cutie, loc” on a drawer's page makes a new place inside it, which is easy to take for naming the drawer itself
+  const inNote = isNew && par && ['drawer', 'shelf', 'door', 'vitrine', 'cupboard'].includes(par.kind) && k !== 'site' && k !== 'car'
+    ? `<div class="hint">Faci un loc nou <b>în „${esc(placeTitle(par))}”</b>, de exemplu o cutie care stă acolo. Dacă vrei doar să-i schimbi numele sau codul, apasă „Editează ${esc(kindArt(par))}”.
+      <div class="chips" style="margin-top:6px"><a class="chip" href="#place/${esc(par.id)}">Editează ${esc(kindArt(par))}</a></div></div>` : '';
   const orderSeg = `<div class="f"><span class="label">${SHELFY.includes(k) ? 'Rafturile și sertarele' : 'Nivelurile'} le număr</span><div class="seg">${[['top', 'de sus în jos'], ['bottom', 'de jos în sus']].map(([v, t]) => `<button class="${ord === v ? 'on' : ''}" data-act="pf-order" data-id="${v}">${t}</button>`).join('')}</div></div>`;
   return `<div class="row">${backBtn(d.back || (isNew ? '#places' : '#loc/' + d.id))}<h2 class="grow">${isNew ? (k === 'site' ? 'Locație nouă' : 'Loc nou') : (moving ? 'Mută: ' : 'Editează: ') + esc((fm ? fm.Name : KIND[k] || 'loc').toLowerCase())}</h2></div>
-    ${moveNote}
+    ${moveNote}${inNote}
     ${k === 'site' || k === 'car' ? '' : isNew || d.showKinds ? `<div class="chips" role="radiogroup" aria-label="Ce fel de loc">${PLACE_KINDS.map(([v, t]) => `<button class="chip ${kindOn(v) ? 'on' : ''}" data-act="pf-kind" data-id="${v}" role="radio" aria-checked="${kindOn(v)}">${t}</button>`).join('')}</div>`
       : `<div class="row"><span class="muted small">Fel:</span><b class="grow">${esc(fm ? fm.Name : KIND[k] || 'loc')}</b><button class="chip" data-act="pf-kinds">Schimbă felul</button></div>`}
     <label class="f">${k === 'box' ? `Ce pui în ea (tema ${fm ? fm.word.replace(/a$/, 'ei') : 'cutiei'})` : k === 'folder' ? 'Ce acte țin în el (tema dosarului)' : k === 'site' ? 'Numele locației' : 'Nume'}<input id="pf-name" value="${esc(d.name)}" placeholder="${esc(ph)}" autocomplete="off"></label>
@@ -2507,8 +2524,9 @@ function homeOf(l) {
   while (p) { if (p.kind === 'site') { site = p.name; break; } up.push(placeTitle(p)); p = loc(p.parent_id); }
   return [...up, site].filter(Boolean).join(' · ');
 }
+// 1.5.5: a drawer, a shelf, a door or a vitrine says whose it is („Dulapul din hol · Casă”); a box only its site, since boxes move
 const labelOf = l => l.kind === 'folder' ? { code: l.code, title: [placeTitle(l), folderInside(l)].filter(Boolean).join(': '), sub: homeOf(l) }
-  : { code: l.code, title: placeTitle(l), sub: frontStep(l.id) ? homeOf(l) : siteOf(l.id)?.name || '' };
+  : { code: l.code, title: placeTitle(l), sub: frontStep(l.id) || ['drawer', 'shelf', 'door', 'vitrine'].includes(l.kind) ? homeOf(l) : siteOf(l.id)?.name || '' };
 function printPlaces(ids) {
   const ls = ids.map(loc).filter(l => l && l.code); if (!ls.length) return toast('Locul nu are cod');
   InvPrint.open(ls.map(labelOf), { sheet: () => pageUrl('labels', { ids: ls.map(l => l.id).filter(x => !String(x).startsWith('tmp-')).join(',') }) });
@@ -2807,7 +2825,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.4</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.5</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -2962,7 +2980,7 @@ async function startAdd(target, preset) {
       if (preset?.extra && (!r.kind || r.kind === preset.kind)) r.extra = { ...(r.extra || {}), ...preset.extra };
       if (preset?.kind && !r.kind) r.kind = preset.kind;
       for (const k of ['expires', 'ean']) if (preset?.[k]) r[k] = preset[k];   // read from a code: exact
-      Object.assign(S.pending, r); S.pending.ai_top = r.suggestions?.[0]?.location_id || null;
+      Object.assign(S.pending, r); S.pending.ai_top = r.suggestions?.[0]?.location_id || null; directPlace(S.pending);
     }
     catch (e) { aiFailed(S.pending, e); offlineSuggest(); }
     S.pending.loading = false; if (location.hash === '#new') render();
@@ -2986,8 +3004,22 @@ async function retryIdentify() {
     if (r.same_id && !p.same_id) p.same_id = r.same_id;
     if (r.new_box && !p.new_box) p.new_box = r.new_box;
     if (!p.target && r.suggestions?.length) { p.suggestions = r.suggestions; p.ai_top = r.suggestions[0].location_id; }
+    if (!p.target) directPlace(p);
   } catch (e) { if (S.pending !== p) return; aiFailed(p, e); }
   p.loading = false; if (location.hash === '#new') render();
+}
+/* 1.5.5: the AI would make a new box in a drawer, on a shelf, in a cupboard: that place itself is offered as well („Direct aici”),
+   first when nothing else fits. A new box is a real box with its own label; it is made only when it is chosen. */
+function directPlace(p) {
+  const par = p?.new_box && loc(p.new_box.parent_id);
+  if (!par || par.kind === 'site' || par.full) return;
+  const sg = p.suggestions ||= [];
+  if (!sg.some(s => String(s.location_id) === String(par.id))) sg.push({ location_id: par.id, reason: 'Direct aici, fără cutie nouă' });
+}
+function newBoxCard(nb) {
+  const par = loc(nb.parent_id), pid = par ? par.id : S.site;
+  const sub = [par ? 'în ' + placeTitle(par) : '', pid ? `o cutie adevărată, cu eticheta ${nextCode(pid)}` : 'o cutie adevărată, cu etichetă'].filter(Boolean).join(' · ');
+  return `<button class="card" data-act="p-newbox"><div class="thumb">+</div><div class="col grow" style="gap:2px"><b>Într-o cutie nouă: ${esc(nb.theme)}</b><span class="muted small">${esc(sub)}</span>${nb.reason ? `<span class="muted small">${esc(nb.reason)}</span>` : ''}</div></button>`;
 }
 // a new set of wheels: on the car, or where the car's other wheels are kept
 function tireSuggest(c) {
@@ -3023,7 +3055,12 @@ function offlineSuggest() {
   S.pending.suggestions = pool.sort((a, b) => rank(a) - rank(b)).slice(0, 3).map(l => ({ location_id: l.id, reason: 'Folosită recent aici' }));
 }
 async function savePending() {
-  const p = S.pending; let target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
+  const p = S.pending;
+  if (p.nb_pick && !p.target && p.new_box) {   // 1.5.5: the new box the AI proposed, chosen: made only now
+    const nb = p.new_box, parent = loc(nb.parent_id) ? nb.parent_id : (S.site || await askSite()); if (!parent) return;
+    p.target = await createBox({ theme: nb.theme, size: nb.size || 'M', parent_id: parent }); p.nb_pick = false;
+  }
+  let target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
   Object.assign(p.extra ||= {}, readKind('p')); Object.assign(p, readCommon('p'));
   const season = { vara: 'de vară', iarna: 'de iarnă', all: 'pentru toate anotimpurile' }[p.extra?.season];
   p.name = $('#p-name').value.trim();   // kept if a question below goes back to the form
@@ -3746,7 +3783,7 @@ function formSheet({ q, text = '', fields, ok = 'Salvează', no = 'Renunță', e
   return new Promise(res => {
     const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', q);
     ov.innerHTML = `<form class="v-box"><b class="ask-q">${esc(q)}</b>${text ? `<div class="muted small">${esc(text)}</div>` : ''}
-      <div class="fs-grid">${fields.map(f => `<label class="f">${esc(f.label)}<input name="${f.k}" type="${f.type || 'text'}" ${f.type === 'number' ? 'min="0" max="100000" inputmode="numeric"' : ''} value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder || '')}"></label>`).join('')}</div>
+      <div class="fs-grid">${fields.map(f => `<label class="f">${esc(f.label)}<input name="${f.k}" type="${f.type || 'text'}" ${f.type === 'number' ? 'min="0" max="100000" inputmode="numeric"' : ''} ${f.mmyy ? 'data-mmyy inputmode="numeric" maxlength="7" autocomplete="off"' : ''} value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder || '')}"></label>`).join('')}</div>
       ${extra ? `<button type="button" class="btn ${extra[2] ? 'danger' : ''}" data-c="x">${esc(extra[1])}</button>` : ''}
       <div class="grid2"><button type="button" class="btn" data-c="no">${esc(no)}</button><button class="btn pri">${esc(ok)}</button></div></form>`;
     const end = v => { ov.remove(); removeEventListener('keydown', key, true); off(); res(v); };
@@ -3766,14 +3803,16 @@ async function editPack(id, i) {
     text: isNew ? 'Ce nu știi, lași gol.' : '',
     fields: [{ k: 'n', label: isNew ? 'Pastile în ea' : 'Pastile în ea acum', type: 'number', value: isNew ? of : p.n ?? '' },
       { k: 'of', label: 'Într-o cutie plină', type: 'number', value: of },
-      { k: 'exp', label: 'Expiră pe', type: 'date', value: p.exp || '' }, { k: 'opened', label: 'Deschisă pe', type: 'date', value: p.opened || '' }],
+      { k: 'exp', label: 'Expiră (luna/anul)', mmyy: true, value: monthOf(p.exp), placeholder: '05/2028' }, { k: 'opened', label: 'Deschisă pe', type: 'date', value: p.opened || '' }],
     ok: isNew ? 'Adaugă' : 'Salvează', extra: isNew ? null : ['rm', 'Scoate cutia: e goală sau aruncată', true] });
   if (!v) return;
   if (v === 'rm') return removePack(id, i);
   const q = { ...p };
   for (const k of ['n', 'of']) { const x = parseInt(v[k], 10); if (Number.isNaN(x)) delete q[k]; else q[k] = Math.min(Math.max(0, x), 100000); }
   if (q.n != null && q.of != null && q.n > q.of) q.of = q.n;
-  for (const k of ['exp', 'opened']) { if (/^\d{4}-\d\d-\d\d$/.test(v[k])) q[k] = v[k]; else delete q[k]; }
+  const exp = fromMonth(v.exp, p.exp);
+  if (exp) q.exp = exp; else if (v.exp) toast('Expirarea n-am înțeles-o: scrie luna și anul ca pe cutie, de exemplu 05/2028. A rămas cea de dinainte.', 5000); else delete q.exp;
+  if (/^\d{4}-\d\d-\d\d$/.test(v.opened)) q.opened = v.opened; else delete q.opened;
   if (isNew) ps.push(q); else ps[i] = q;
   await savePacks(itemOf(id), ps, isNew ? `Am adăugat cutia ${ps.length}.` : `Cutia ${+i + 1} e salvată.`);
 }
@@ -3814,6 +3853,39 @@ function pendPacks(p) {
 }
 const cleanPack = q => Object.fromEntries(Object.entries({ n: q.n === '' || q.n == null ? null : Math.max(0, parseInt(q.n, 10)), of: q.of === '' || q.of == null ? null : Math.max(0, parseInt(q.of, 10)),
   exp: /^\d{4}-\d\d-\d\d$/.test(q.exp || '') ? q.exp : null, lot: q.lot || null, sn: q.sn || null }).filter(([, v]) => v != null && !Number.isNaN(v)));
+/* 1.5.5: a medicine's box shows the month and the year („Verw. bis 05/2028”), so its expiry is written the same way, in a
+   short field with the digits keyboard: 052028 becomes 05/2028 as it is typed. A full date picker started at today's day and
+   month, and only the year got changed; a month picker's „septembrie 2027” did not fit beside the pills on a phone.
+   The month is saved as its last day; an exact day, read from the box's square code, stays as long as the month is the same.
+   Also understood: 5/2028, 05.2028, 05/28, 2028-05. */
+const monthOf = d => /^\d{4}-\d\d/.test(d || '') ? `${String(d).slice(5, 7)}/${String(d).slice(0, 4)}` : '';
+function fromMonth(v, old = '') {
+  v = String(v || '').trim();
+  if (/^\d{4}-\d\d-\d\d$/.test(v)) return v;
+  let m, y, mo;
+  if ((m = v.match(/^(\d{4})\s*[-./]\s*(\d{1,2})$/))) [y, mo] = [+m[1], +m[2]];
+  else if ((m = v.match(/^(\d{1,2})\s*[-./ ]\s*(\d{4}|\d{2})$/))) [y, mo] = [+m[2] < 100 ? 2000 + +m[2] : +m[2], +m[1]];
+  else if ((m = v.match(/^(\d{2})(\d{4})$/))) [y, mo] = [+m[2], +m[1]];
+  else return '';
+  if (mo < 1 || mo > 12 || y < 1990 || y > 2100) return '';
+  const ym = `${y}-${String(mo).padStart(2, '0')}`;
+  if (String(old || '').startsWith(ym + '-')) return old;
+  return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+}
+// what is typed, shaped as on the box: „05/2028” (year first, „2028-05”, when it starts with 19 or 20, which cannot be a month)
+function mmyy(v) {
+  const s = String(v || ''); let d = s.replace(/\D/g, '');
+  if (/^\d\D/.test(s)) d = '0' + d;   // „5/” → „05/”
+  if (/^(19|20)/.test(d)) return d.length > 4 ? `${d.slice(0, 4)}-${d.slice(4, 6)}` : d.slice(0, 6);
+  return d.length > 2 ? `${d.slice(0, 2)}/${d.slice(2, 6)}` : d;
+}
+const MONTH_IN = (attrs, v) => `<input type="text" inputmode="numeric" data-mmyy maxlength="7" autocomplete="off" placeholder="05/2028" value="${esc(monthOf(v))}" data-old="${esc(v || '')}" ${attrs}>`;
+document.addEventListener('input', e => {   // before the other listeners read the value
+  const t = e.target; if (!t.matches?.('[data-mmyy]') || String(e.inputType || '').startsWith('delete')) return;
+  const v = mmyy(t.value); if (v !== t.value) t.value = v;
+  t.classList.remove('bad');
+}, true);
+document.addEventListener('change', e => { const t = e.target; if (t.matches?.('[data-mmyy]')) t.classList.toggle('bad', !!t.value.trim() && !fromMonth(t.value)); }, true);
 // 1.5.3: a new medicine in a few fields: the name, what it is for and its boxes; the rest folded away
 function medNew(p) {
   const x = p.extra || {}, ps = pendPacks(p);
@@ -3821,12 +3893,12 @@ function medNew(p) {
     <input type="number" min="0" max="100000" inputmode="numeric" data-mb="n" data-i="${i}" value="${esc(q.n ?? '')}" aria-label="Pastile în cutia ${i + 1}" placeholder="—">
     <span class="muted small">din</span>
     <input type="number" min="0" max="100000" inputmode="numeric" data-mb="of" data-i="${i}" value="${esc(q.of ?? '')}" aria-label="Pastile într-o cutie plină" placeholder="—">
-    <input type="date" data-mb="exp" data-i="${i}" value="${esc(q.exp || '')}" aria-label="Cutia ${i + 1} expiră pe">
+    ${MONTH_IN(`data-mb="exp" data-i="${i}" aria-label="Cutia ${i + 1} expiră în (luna/anul)"`, q.exp)}
     ${ps.length > 1 ? `<button class="chip" data-act="pack-prm" data-i="${i}" aria-label="Scoate cutia ${i + 1}">×</button>` : '<span></span>'}</div>`;
   return `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="ex. Nurofen 400 mg"></label>
     <label class="f">Pentru ce e<input data-xk="for" data-scope="p" value="${esc(x.for || '')}" placeholder="dureri de cap, febră"></label>
-    <div class="f mb-box"><span class="label">Cutii: pastile în fiecare și când expiră</span>
-      <div class="mb-new mb-head muted small"><span></span><span>acum</span><span></span><span>plină</span><span>expiră pe</span><span></span></div>
+    <div class="f mb-box"><span class="label">Cutii: pastile în fiecare și luna când expiră</span>
+      <div class="mb-new mb-head muted small"><span></span><span>acum</span><span></span><span>plină</span><span>expiră în</span><span></span></div>
       ${ps.map(row).join('')}
       <div class="chips"><button class="chip" data-act="pack-padd">${I.plus} Încă o cutie</button></div>
       <span class="muted small">Pastilele le lași goale la un sirop sau o cremă.</span></div>
@@ -3973,7 +4045,7 @@ document.addEventListener('input', e => {
   if (t.id === 'p-set' && S.pending) S.pending.set = t.value;
   if (t.id === 'p-note' && S.pending) S.pending.note = t.value;
   if (t.id === 'p-qty' && S.pending) S.pending.qty = +t.value || 1;
-  if (t.dataset.mb && S.pending) { const ps = pendPacks(S.pending), q = ps[+t.dataset.i]; if (q) { q[t.dataset.mb] = t.value; S.pending.packsTouched = true; } }
+  if (t.dataset.mb && S.pending) { const ps = pendPacks(S.pending), q = ps[+t.dataset.i]; if (q) { q[t.dataset.mb] = t.dataset.mb === 'exp' ? fromMonth(t.value, t.dataset.old) : t.value; S.pending.packsTouched = true; } }
   if (t.dataset.xk && t.dataset.scope === 'p' && S.pending && t.type !== 'checkbox') (S.pending.extra ||= {})[t.dataset.xk] = t.type === 'number' && t.value !== '' ? +t.value : t.value;
   if (t.id === 'pf-code' && S.placeDraft) S.placeDraft.autoCode = false;
   if (t.id === 'fe-text' && S.front) S.front.text = t.value;
@@ -4092,13 +4164,14 @@ document.addEventListener('click', async e => {
     case 'l-voice': voice(id); break;
     case 'plan': startPlan(); break;
     case 'plan-create': createFromPlan(); break;
-    case 'p-target': S.pending.target = id; render(); break;
-    case 'p-newbox': { const nb = S.pending.new_box; const parent = loc(nb.parent_id) ? nb.parent_id : (S.site || await askSite()); if (!parent) break; const t = await createBox({ theme: nb.theme, size: nb.size || 'M', parent_id: parent }); S.pending.target = t; render(); break; }
+    case 'p-target': S.pending.target = id; S.pending.nb_pick = false; render(); break;
+    case 'p-newbox': if (S.pending?.new_box) { S.pending.nb_pick = true; S.pending.target = null; render(); } break;   // 1.5.5: made on saving
+    case 'p-nbundo': if (S.pending) { S.pending.nb_pick = false; render(); } break;
     case 'p-save': savePending(); break;
     case 'p-retry': retryIdentify(); break;
     case 't-retry': retryTriage(); break;
     case 's-retry': retryScan(); break;
-    case 'pick': openPicker({ back: '#new', title: 'Unde pui obiectul?', onOk: lid => { S.pending.target = lid; location.hash = '#new'; } }); break;
+    case 'pick': openPicker({ back: '#new', title: 'Unde pui obiectul?', onOk: lid => { S.pending.target = lid; S.pending.nb_pick = false; location.hash = '#new'; } }); break;
     case 'pk-sel': S.picker.sel = id; render(); break;
     case 'pk-ok': { const lid = S.picker.sel; touchRecent(lid); S.picker.onOk(lid); break; }
     case 'pk-qr': { const l = await scanCode(tmp => { S.picker.sel = tmp; location.hash = '#pick'; }); if (l) { S.picker.sel = l.id; render(); } break; }
@@ -4108,6 +4181,11 @@ document.addEventListener('click', async e => {
     case 't-mode': { const t = S.triage; if (!t) break; t.mode = id; applyTriageMode(t); if (id === 'here' && !t.here) pickHere(t); else render(); break; }
     case 't-here': if (S.triage) pickHere(S.triage); break;
     case 't-addrow': if (S.triage) { S.triage.items.push({ name: '', qty: 1, on: true }); applyTriageMode(S.triage); render(); } break;
+    case 't-nbflat': {   // 1.5.5: no new box after all: the things go straight into the place the box would have stood in
+      const t = S.triage, nb = t?.new_boxes.find(x => String(x.key) === String(el.dataset.key)); if (!nb || !loc(nb.parent_id)) break;
+      t.items.forEach(x => { if (!x.location_id && String(x.new_box) === String(nb.key)) Object.assign(x, { picked: nb.parent_id, location_id: nb.parent_id, new_box: null }); });
+      render(); break;
+    }
     case 't-nbedit': {
       const nb = S.triage.new_boxes.find(x => String(x.key) === String(el.dataset.key)); if (!nb) break;
       const theme = await ask('Ce pui în cutia nouă (tema ei)?', nb.theme); if (theme === null) break; nb.theme = theme.trim() || nb.theme;

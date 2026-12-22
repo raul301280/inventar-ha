@@ -77,7 +77,13 @@ O etichetă nouă scanată prima dată deschide formularul cutiei, cu codul comp
 **Etichetă înăuntru, la sertar sau raft:** pe pagina sertarului, „⋯ Mai mult ›
 Cod nou și etichetă, de lipit înăuntru” îi dă următorul cod liber și deschide
 tipărirea. Când deschizi sertarul, scanezi eticheta din el, fără s-o cauți pe
-cea a dulapului.
+cea a dulapului. Pe eticheta unui sertar, a unui raft, a unei uși sau a unei
+vitrine scrie sub nume și în ce dulap e (de exemplu „Dulapul din hol · Casă”).
+
+**Numerele de pe etichete** se dau pe rând, după ultimul folosit în locație, și nu
+se refolosesc: o etichetă veche nu ajunge niciodată la alt loc. Golurile (de
+exemplu o cutie ștearsă) nu contează, pentru că nu trebuie să ții minte numărul:
+scanezi eticheta sau cauți după nume.
 
 **Etichetă pentru dosar:** pe pagina dosarului, „Etichetă”. Pe ea scrie ce e în
 dosar (secțiunile lui sau felul actelor: facturi, asigurări…) și unde îi e locul
@@ -219,7 +225,8 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
   garaj. **Plasă/sac** pentru textile, **Husă/geantă** pentru undițe sau scule,
   **Dosar** pentru acte.
 - **Cutii în cutii:** orice loc poate sta în altul: „Cutie, loc” la „Adaugă
-  aici”. „Mută mai multe” (în „⋯ Mai mult”) mută dintr-o dată lucrurile și
+  aici” face un loc nou înăuntru (de exemplu o cutie care stă în sertar). Ca să
+  schimbi doar numele sau codul sertarului, folosește „Editează” pe pagina lui. „Mută mai multe” (în „⋯ Mai mult”) mută dintr-o dată lucrurile și
   cutiile bifate.
 - **Mutat:** „Mută” pe pagina unui dulap, a unei cutii sau a unui dosar: alegi
   unde, apoi îi poți da alt nume și scrii unde exact stă acolo. Tot ce e în el
@@ -234,7 +241,10 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
 
 - **Grămadă:** o poză la mai multe lucruri deodată. Întâi alegi: rămân pe loc,
   le împarte AI-ul pe cutii sau alegi tu locul. Ce e deja în inventar se mută,
-  nu apare de două ori.
+  nu apare de două ori. Dacă AI-ul propune o cutie nouă, „Fără cutie: direct în
+  …” pune lucrurile direct în sertarul sau pe raftul unde ar fi stat cutia.
+- **Cutie nouă propusă de AI:** e o cutie adevărată, cu eticheta ei. Lângă ea
+  vezi și „Direct aici, fără cutie nouă”; cutia se face doar dacă o alegi.
 - **Unde îi e locul?:** o poză sau un film scurt la un lucru. Dacă îl ai deja,
   vezi unde stă; dacă nu, AI-ul spune unde i-ar fi locul și îl adaugi acolo.
 
@@ -294,7 +304,9 @@ data, lotul și seria. Aceeași cutie nu se pune de două ori, iar dacă număru
 pe cutie e altul (de exemplu altă mărime de cutie), te întreabă dacă e tot el. Toate au „Anulează” și merg și fără semnal.
 
 La un medicament nou formularul e scurt: numele, pentru ce e și cutiile (câte
-pastile are acum, câte are una plină, când expiră). Îl primești și când scanezi
+pastile are acum, câte are una plină, luna când expiră). Data de expirare se
+scrie ca pe cutie, luna și anul: 05/2028 (ajunge să scrii 052028). Se ține ca
+ultima zi a lunii. Îl primești și când scanezi
 medicamentul și apeși „Da, îl adaug”. „Încă o cutie” o copiază pe
 cea de dinainte, așa că schimbi doar ce e altfel. Substanța, lotul și descrierea
 stau sub „Mai mult”. La un sirop sau o cremă lași pastilele goale.
