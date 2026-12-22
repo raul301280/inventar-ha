@@ -281,6 +281,29 @@ de expirare și lotul: îl citești cu „Scanează”. „L-am deschis azi” n
 iar aplicația îți amintește când nu mai e bun. Un medicament expirat nu se
 aruncă în chiuvetă sau la WC: întrebi la farmacie unde îl duci.
 
+### Cutiile unui medicament
+
+Dacă ai mai multe cutii din același medicament, fiecare își are rândul ei: câte
+pastile mai are, câte are una plină, când expiră și din ce zi e deschisă. Sus
+vezi „3 cutii · 47 de pastile” și butonul „Am luat una”: scade o pastilă din
+cutia deschisă (sau, dacă nu e niciuna deschisă, din cea care expiră prima) și o
+notează deschisă azi. La fiecare cutie ai „−1” și ✎, ca să scrii câte sunt de
+fapt sau altă dată. Când o cutie se golește, aplicația te întreabă dacă o scoate.
+„Încă o cutie” adaugă una plină, iar „Scanează cutia” citește din codul pătrat
+data, lotul și seria. Aceeași cutie nu se pune de două ori, iar dacă numărul de
+pe cutie e altul (de exemplu altă mărime de cutie), te întreabă dacă e tot el. Toate au „Anulează” și merg și fără semnal.
+
+La un medicament nou formularul e scurt: numele, pentru ce e și cutiile (câte
+pastile are acum, câte are una plină, când expiră). Îl primești și când scanezi
+medicamentul și apeși „Da, îl adaug”. „Încă o cutie” o copiază pe
+cea de dinainte, așa că schimbi doar ce e altfel. Substanța, lotul și descrierea
+stau sub „Mai mult”. La un sirop sau o cremă lași pastilele goale.
+
+Un medicament adăugat înainte de 1.5.3 are doar un număr de cutii: „Pastilele
+din fiecare cutie” îl împarte pe cutii, iar ziua deschiderii rămâne la prima.
+Când muți doar câteva cutii, pleacă cele nedeschise care expiră ultimele, iar
+cea deschisă rămâne unde o folosești. Fiecare loc își păstrează cutiile lui.
+
 Când scanezi un medicament apare butonul mare „Prospect și detalii pe internet
 ↗”: caută prospectul după nume sau, la cutiile din Germania, după numărul PZN,
 chiar dacă produsul nu e în nicio bază de date. Codul pătrat de pe aceste cutii

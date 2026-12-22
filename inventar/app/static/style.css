@@ -532,3 +532,19 @@ button.link{border:0;background:none;padding:0;font:inherit;font-size:13px;color
 /* 1.5.2: a toast with a button („Anulează”, „Etichete”) is not a button of the action bar (.act): dark, on one row */
 .toast.act,.look-3d .toast.act{flex-direction:row;justify-content:flex-start;min-height:0;padding:10px 16px;border:0;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:400;line-height:1.4;text-align:left;cursor:default;box-shadow:0 10px 30px -10px var(--shadow);transform:translateX(-50%)}
 .look-3d .toast.act:active{transform:translateX(-50%)}
+/* 1.5.3: a medicine's boxes, each with its pills and expiry; the short form of a new medicine */
+.packs{display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line2);border-radius:16px;background:var(--card)}
+.packs > .row .btn{min-height:44px;padding:6px 14px}
+.mb-row{display:flex;align-items:center;gap:8px;padding-top:8px;border-top:1px solid var(--line2)}
+.mb-row .chip{padding:8px 12px}
+.mb-row.soon .muted{color:var(--warn)}
+.mb-row.gone .muted{color:var(--danger);font-weight:600}
+.mb-i{flex-shrink:0;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;background:var(--row);color:var(--ink)}
+.mb-row.now .mb-i{background:var(--acc);color:var(--on-acc)}
+.mb-box{display:flex;flex-direction:column;gap:6px}
+.mb-new{display:grid;grid-template-columns:24px 58px auto 58px minmax(0,1fr) 36px;align-items:center;gap:6px}
+.mb-new input{font:inherit;font-size:16px;padding:7px 6px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);min-width:0;width:100%}
+.mb-new .chip{padding:6px 0;justify-content:center}
+.mb-head{font-size:12px;margin-bottom:-2px}
+.fs-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.fs-grid input{min-width:0}

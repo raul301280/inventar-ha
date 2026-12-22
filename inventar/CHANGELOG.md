@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.5.3
+
+- Medicamente pe cutii: fiecare cutie are câte pastile mai are, câte are una
+  plină, când expiră și din ce zi e deschisă. Sus scrie „3 cutii · 47 de
+  pastile”, cu butonul „Am luat una”: scade o pastilă din cutia deschisă (sau din
+  cea care expiră prima) și o notează deschisă azi.
+- La fiecare cutie: „−1” și ✎ (câte sunt de fapt, altă dată, deschisă pe). O
+  cutie golită: „O scot?”. „Încă o cutie” și „Scanează cutia” (din codul pătrat:
+  data, lotul și seria; aceeași cutie nu se pune de două ori; dacă numărul de pe
+  cutie e altul, de exemplu altă mărime de cutie, te întreabă dacă e tot el).
+  Toate cu „Anulează”, și fără semnal.
+- Medicament nou: formular scurt, cu numele, pentru ce e și cutiile. „Încă o
+  cutie” o copiază pe cea de dinainte. Substanța, lotul, descrierea și tipul stau
+  sub „Mai mult”. Un medicament scanat și găsit („Da, îl adaug”) deschide și el
+  formularul scurt.
+- Un medicament de dinainte se împarte pe cutii cu „Pastilele din fiecare cutie”.
+- „Mută” › „Doar câteva” la un medicament: pleacă cele nedeschise care expiră
+  ultimele, cea deschisă rămâne. Fiecare loc își păstrează cutiile lui și ziua
+  în care a deschis una.
+- Formularul unui medicament pe cutii nu mai are „Deschis pe” și „Expiră pe”: le
+  spune fiecare cutie.
+- Un mesaj nou nu se mai așază peste cel de dinainte.
+
 ## 1.5.2
 
 - „Forma dulapului”: un dulap desenat din față, pe coloane, cu uși (și sertarele

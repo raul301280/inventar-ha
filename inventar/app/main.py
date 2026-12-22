@@ -893,13 +893,19 @@ async def api_patch_item(iid: int, request: Request):
         if same:
             for sib in db.group(it["grp"]):
                 if sib["id"] != iid:
-                    db.save_item({"id": sib["id"], **same}, by=who(request))
+                    s = dict(same)
+                    if isinstance(s.get("extra"), dict):   # 1.5.3: each place keeps its own boxes and its opening day
+                        own = sib.get("extra") or {}
+                        s["extra"] = {**{k: v for k, v in s["extra"].items() if k not in PLACE_OWN},
+                                      **{k: own[k] for k in PLACE_OWN if k in own}}
+                    db.save_item({"id": sib["id"], **s}, by=who(request))
     later(restock_check([iid, *([old["id"]] if old else [])]))
     changed()
     return db.item(iid)
 
 
 GROUP_SHARED = ("name", "description", "tags", "kind", "extra", "ean", "min_qty")
+PLACE_OWN = ("packs", "opened")   # in extra, but of this place: a medicine's boxes here and when one of them was opened
 
 
 @app.delete("/api/items/{iid}")
