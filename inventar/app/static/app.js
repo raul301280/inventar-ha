@@ -48,7 +48,10 @@ const BOX_FORMS = { bag: { chip: 'Plasă / sac', Name: 'Plasă', word: 'plasa', 
 const formOf = l => l?.kind === 'box' && BOX_FORMS[l.extra?.form] ? l.extra.form : '';
 const isBag = l => formOf(l) === 'bag';
 const kindName = l => BOX_FORMS[formOf(l)]?.Name || KIND[l?.kind] || 'Loc';
-const FEM = new Set(['site', 'room', 'zone', 'box']);   // „în ea” / „în el”
+// inside a sentence, with the article: „Ștergi locația «Casă»?”, „Ce fac cu ce e în dulapul «Living»?”
+const KIND_ART = { site: 'locația', room: 'camera', zone: 'zona', cupboard: 'dulapul', shelf: 'raftul', drawer: 'sertarul', box: 'cutia', folder: 'dosarul', car: 'mașina' };
+const kindArt = l => BOX_FORMS[formOf(l)]?.word || KIND_ART[l?.kind] || 'locul';
+const FEM = new Set(['site', 'room', 'zone', 'box', 'car']);   // „în ea” / „în el”, „plină” / „plin”
 const kidsOf = id => S.locations.filter(x => String(x.parent_id) === String(id));
 // shelves and drawers of a cupboard, levels of a rack: numbered 1, 2, 3… from the top (cupboards) or from the bottom (racks)
 const LEVEL_KINDS = ['shelf', 'drawer'];
@@ -1630,7 +1633,16 @@ const draftOf = l => ({ id: l.id, kind: l.kind, form: l.extra?.form || '', name:
   profile: l.profile || '', seasonal: l.seasonal || '', conditions: l.conditions || '', level: l.level || '', pos: l.pos || '', spot: l.extra?.spot || '', order: l.extra?.order || '', nshelves: '', ndrawers: '' });
 // „Raftul 3”, „Sertarul 2”, „Nivelul 1”: the name a new shelf, drawer or level gets
 const autoName = (unit, kind, n) => `${kind === 'drawer' ? 'Sertarul' : unit?.kind === 'cupboard' ? 'Raftul' : 'Nivelul'} ${n}`;
-const nextLevel = (unit, kind, except) => 1 + Math.max(0, ...levelKids(unit).filter(k => (k.kind === 'drawer') === (kind === 'drawer') && String(k.id) !== String(except)).map(k => +k.level || 0));
+const AUTO_NAME = /^(Raftul|Sertarul|Nivelul) \d+$/;   // a name the app gave: it follows the number when that changes
+const levelWord = (unit, kind) => kind === 'drawer' ? 'sertar' : unit?.kind === 'cupboard' ? 'raft' : 'nivel';
+const LEVEL_PL = { raft: 'rafturi', sertar: 'sertare', nivel: 'niveluri' };
+// the other shelves (or the other drawers) of the same cupboard or rack
+const levelSibs = (unit, kind, except) => levelKids(unit).filter(k => (k.kind === 'drawer') === (kind === 'drawer') && String(k.id) !== String(except));
+const endLevel = (unit, kind, except) => 1 + Math.max(0, ...levelSibs(unit, kind, except).map(k => +k.level || 0));
+// numbers missing in between: 3, after „Raftul 3” was deleted
+const freeLevels = (unit, kind, except) => { const used = new Set(levelSibs(unit, kind, except).map(k => +k.level)); return Array.from({ length: endLevel(unit, kind, except) - 1 }, (_, i) => i + 1).filter(n => !used.has(n)); };
+// a new one fills the first gap, else it comes after the last one
+const nextLevel = (unit, kind, except) => freeLevels(unit, kind, except)[0] || endLevel(unit, kind, except);
 function newPlace(parentId, presetTheme, after, back, kind = 'box') {
   const p = loc(parentId) ? parentId : (S.site || sites()[0]?.id || null);
   S.placeDraft = { id: null, kind, form: '', name: presetTheme || '', code: kind === 'box' ? nextCode(p) : '', autoCode: kind === 'box', size: 'M', parent_id: p, profile: '', seasonal: '', conditions: '',
@@ -1656,7 +1668,7 @@ function vPlace(id) {
   const cur = loc(d.id), moving = !isNew && d.moving && cur && String(d.parent_id) !== String(cur.parent_id);
   const inIt = FEM.has(k) ? 'ea' : 'el';
   const spotField = k === 'site' || k === 'car' || levelKid ? '' : `<label class="f">Unde exact ${k === 'box' ? 'stă' : 'este'} acolo (opțional)<input id="pf-spot" value="${esc(d.spot || '')}" maxlength="80" placeholder="${k === 'cupboard' || k === 'shelf' ? 'ex. în spate, lângă ușa mare' : 'ex. sub banc, în stânga'}" autocomplete="off"></label>`;
-  const moveNote = moving ? (() => { const n = countIn(cur.id), sub = descOf(cur.id).length, what = [sub && nr(sub, 'loc', 'locuri'), n && nr(n, 'obiect', 'obiecte')].filter(Boolean).join(' și '); return `<div class="hint">Muți ${esc(kindName(cur).toLowerCase())} „${esc(placeTitle(cur))}” din <b>${esc(pathOf(cur.parent_id) || 'fără loc')}</b> în <b>${esc(pathOf(d.parent_id))}</b>, cu tot ce e în ${inIt}${what ? ` (${what})` : ''}. Poți să-i dai acum alt nume și să scrii unde exact stă acolo.${cur.code ? ` Codul ${esc(cur.code)} rămâne, e pe etichetă.` : ''}</div>`; })() : '';
+  const moveNote = moving ? (() => { const n = countIn(cur.id), sub = descOf(cur.id).length, what = [sub && nr(sub, 'loc', 'locuri'), n && nr(n, 'obiect', 'obiecte')].filter(Boolean).join(' și '); return `<div class="hint">Muți ${esc(kindArt(cur))} „${esc(placeTitle(cur))}” din <b>${esc(pathOf(cur.parent_id) || 'fără loc')}</b> în <b>${esc(pathOf(d.parent_id))}</b>, cu tot ce e în ${inIt}${what ? ` (${what})` : ''}. Poți să-i dai acum alt nume și să scrii unde exact stă acolo.${cur.code ? ` Codul ${esc(cur.code)} rămâne, e pe etichetă.` : ''}</div>`; })() : '';
   const orderSeg = `<div class="f"><span class="label">${k === 'cupboard' ? 'Rafturile și sertarele' : 'Nivelurile'} le număr</span><div class="seg">${[['top', 'de sus în jos'], ['bottom', 'de jos în sus']].map(([v, t]) => `<button class="${ord === v ? 'on' : ''}" data-act="pf-order" data-id="${v}">${t}</button>`).join('')}</div></div>`;
   return `<div class="row">${backBtn(d.back || (isNew ? '#places' : '#loc/' + d.id))}<h2 class="grow">${isNew ? (k === 'site' ? 'Locație nouă' : 'Loc nou') : (moving ? 'Mută: ' : 'Editează: ') + esc((fm ? fm.Name : KIND[k] || 'loc').toLowerCase())}</h2></div>
     ${moveNote}
@@ -1681,7 +1693,7 @@ function vPlace(id) {
       ${S.profiles.length ? `<div class="f"><span class="label">Al cui</span><div class="chips">${[['', 'Comun'], ...S.profiles.map(p => [p.id, p.name])].map(([v, t]) => `<button class="chip ${d.profile === v ? 'on' : ''}" data-act="pf-owner" data-id="${esc(v)}">${v ? I.lock + ' ' : ''}${esc(t)}</button>`).join('')}</div>
         <span class="muted small">Ce e comun vede toată familia. Un loc personal îl vede doar cel căruia îi aparține (și familia, dacă alege asta în Setări); tot ce e în el ține tot de el.</span></div>` : ''}`}
     <button class="btn pri" data-act="pf-save">${isNew ? (k === 'box' ? 'Creează ' + (fm ? fm.word : 'cutia') : 'Creează') : moving ? 'Mută aici' : 'Salvează'}</button>
-    ${isNew || k === 'car' ? '' : `<button class="btn danger" data-act="l-del" data-id="${esc(d.id)}">Șterge ${esc(kindName(loc(d.id)).toLowerCase())}</button>`}`;
+    ${isNew || k === 'car' ? '' : `<button class="btn danger" data-act="l-del" data-id="${esc(d.id)}">Șterge ${esc(kindArt(loc(d.id)))}</button>`}`;
 }
 function pathIds(id) { const out = []; const seen = new Set(); let l = loc(id); while (l && !seen.has(l.id)) { seen.add(l.id); out.push(String(l.id)); l = loc(l.parent_id); } return out; }
 function readPlaceForm() {
@@ -1699,8 +1711,10 @@ async function savePlace() {
   readPlaceForm(); const d = S.placeDraft, k = d.kind, par = loc(d.parent_id);
   const levelKid = LEVEL_KINDS.includes(k) && UNIT_KINDS.includes(par?.kind), unit = UNIT_KINDS.includes(k) && !levelKid;
   const level = d.level ? +d.level : levelKid ? nextLevel(par, k, d.id) : null;
-  const name = d.name.trim() || (levelKid ? autoName(par, k, level) : '');
+  const typed = d.name.trim(), name = levelKid && (!typed || AUTO_NAME.test(typed)) ? autoName(par, k, level) : typed;
   if (!name) return toast(k === 'box' ? `Scrie ce pui în ${BOX_FORMS[d.form] ? BOX_FORMS[d.form].Name.toLowerCase() : 'cutie'}` : 'Scrie un nume');
+  const moves = levelKid ? await levelClash(par, k, d.id, level) : [];   // the number is taken: renumber the others, or swap
+  if (!moves) return;
   const data = { kind: k, name };
   if (k === 'site') { data.conditions = d.conditions.trim(); if (!d.id) data.code = (d.code || name[0]).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) || 'X'; }
   else {
@@ -1722,17 +1736,45 @@ async function savePlace() {
     const u = { kind: k }, mk = async (kind, n) => { for (let i = 1; i <= Math.min(+n || 0, 20); i++) await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name: autoName(u, kind, i), parent_id: id, level: i } }, () => {}); };
     await mk('shelf', d.nshelves); if (k === 'cupboard') await mk('drawer', d.ndrawers);
   }
+  for (const [x, n] of moves) await enqueue({ t: 'loc', data: { id: x.id, level: n, ...(AUTO_NAME.test(x.name || '') ? { name: autoName(par, x.kind, n) } : {}) } }, () => {});
   if (after) after(id); else if (location.hash !== '#loc/' + id) location.hash = '#loc/' + id;
   render();
+  if (moves.length) toast(`Gata. ${cap(nr(moves.length, levelWord(par, k), LEVEL_PL[levelWord(par, k)]))} ${moves.length === 1 ? 'are' : 'au'} acum alt număr`);
   if (d.moving && d.id && String(d.moved_from) !== String(d.parent_id)) toast(`Mutat în ${pathOf(d.parent_id)}, cu tot ce e în ${FEM.has(k) ? 'ea' : 'el'}`);
   if (!d.id && data.code && k === 'box') toastAction(`${cap(BOX_FORMS[d.form]?.word || 'cutia')} ${data.code} e gata`, 'Tipărește eticheta', () => printPlaces([id]));
 }
-// one more shelf or drawer at the end, without a form
+// one more shelf or drawer, without a form. When one is missing in between (deleted), it asks: that one, or a new one after the last
 async function addLevel(uid_, kind) {
   const u = loc(uid_); if (!u) return;
-  const n = nextLevel(u, kind), name = autoName(u, kind, n);
+  const free = freeLevels(u, kind), end = endLevel(u, kind), side = orderOf(u) === 'top' ? 'de sus' : 'de jos', word = levelWord(u, kind);
+  let n = end;
+  if (free.length) {
+    const names = free.map(f => autoName(u, kind, f)), last = autoName(u, kind, end - 1);
+    n = await choose(`Ce ${word} adaugi?`, [
+      ...free.slice(0, 4).map(f => [f, `${autoName(u, kind, f)}, la locul lui (${ordM(f)} ${side})`]),
+      [end, `${autoName(u, kind, end)}, unul nou ${side === 'de sus' ? 'sub ' + last : 'deasupra ' + last.replace(/ul (\d+)$/, 'ului $1')}`]],
+      `${names.length > 1 ? names.slice(0, -1).join(', ') + ' și ' + names.at(-1) + ' lipsesc' : names[0] + ' lipsește'}.`);
+    if (!n) return;
+  }
+  const name = autoName(u, kind, n);
   await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name, parent_id: u.id, level: n } });
-  toast(`Am adăugat ${name} (${ordM(n)} ${kind === 'drawer' ? 'sertar' : u.kind === 'cupboard' ? 'raft' : 'nivel'} ${orderOf(u) === 'top' ? 'de sus' : 'de jos'})`);
+  toast(`Am adăugat ${name} (${ordM(n)} ${word} ${side})`);
+}
+// A shelf gets a number another shelf of the same cupboard already has. Renumber: the others next to it move one
+// number towards the free one (a new shelf as 3: 3, 4, 5, 6 become 4, 5, 6, 7; shelf 2 moved to 5: 5, 4, 3 become 4, 3, 2).
+// Swap: the other one takes this one's old number. Returns the [shelf, new number] changes, or null when called off.
+async function levelClash(par, k, id, level) {
+  const cur = id && loc(id), old = cur && String(cur.parent_id) === String(par?.id) && isLevel(cur) ? +cur.level : null;
+  const at = new Map(levelSibs(par, k, id).map(x => [+x.level, x])), other = at.get(level);
+  if (!other || old === level) return [];
+  const step = old && old < level ? -1 : 1, shift = [];
+  for (let n = level; at.has(n); n += step) shift.push([at.get(n), n + step]);
+  const word = levelWord(par, k), title = x => AUTO_NAME.test(x.name || '') ? x.name : `„${placeTitle(x)}”`;
+  const swap = !old ? null : AUTO_NAME.test(other.name || '') ? `${other.name} devine ${autoName(par, other.kind, old)}` : `„${placeTitle(other)}” ia numărul ${old}`;
+  const c = await choose(`${title(other)} e deja ${ordM(level)} ${word} ${orderOf(par) === 'top' ? 'de sus' : 'de jos'}. Ce fac?`, [
+    ['shift', `Le renumerotez: ${shift.slice(0, 5).map(([x, n]) => `${x.level} → ${n}`).join(', ')}${shift.length > 5 ? '…' : ''}`],
+    ...(swap ? [['swap', `Le schimb între ele: ${swap}`]] : [])]);
+  return c === 'shift' ? shift : c === 'swap' ? [[other, old]] : null;
 }
 // a place and what is in it go away: what was inside moves one level up, or goes too
 async function deletePlace(id) {
@@ -1741,7 +1783,7 @@ async function deletePlace(id) {
   const desc = descOf(l.id), ids = new Set([l.id, ...desc.map(x => x.id)].map(String));
   const nItems = S.items.filter(i => ids.has(String(i.location_id))).length;
   const direct = kidsOf(l.id).length + S.items.filter(i => String(i.location_id) === String(l.id)).length;
-  const what = `${kindName(l).toLowerCase()} „${placeTitle(l)}”`, inIt = FEM.has(l.kind) ? 'ea' : 'el';
+  const what = `${kindArt(l)} „${placeTitle(l)}”`, inIt = FEM.has(l.kind) ? 'ea' : 'el';
   const par = loc(l.parent_id);
   let contents = 'none';
   if (!direct) { if (!await sure(`Ștergi ${what}?`, 'Șterge', { danger: true })) return; }
@@ -1980,7 +2022,7 @@ function vSettings() {
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.3.2</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.3.3</div>`;
 }
 
 // A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
@@ -2139,7 +2181,7 @@ function openPicker(opts) { S.picker = { sel: null, ...opts }; location.hash = '
    filled in, to give it another name there and say where exactly it stands */
 function movePlace(id) {
   const l = loc(id); if (!l) return;
-  openPicker({ back: '#loc/' + id, title: `Unde muți ${kindName(l).toLowerCase()} „${placeTitle(l)}”?`, containersOnly: true, allowSite: true, exclude: [id, ...descOf(id).map(x => x.id)],
+  openPicker({ back: '#loc/' + id, title: `Unde muți ${kindArt(l)} „${placeTitle(l)}”?`, containersOnly: true, allowSite: true, exclude: [id, ...descOf(id).map(x => x.id)],
     onOk: pid => {
       if (String(pid) === String(id)) return;
       const same = String(pid) === String(l.parent_id);
@@ -2513,10 +2555,11 @@ async function saveThings(th, lid, o = {}) {
 // carry the server's address as their title. ask → the text, or null; sure → true/false; choose → a value, or null.
 function sheetAsk({ q, text = '', value = null, ok = 'OK', no = 'Renunță', danger = false, num = false, choices = null }) {
   return new Promise(res => {
+    const wide = !!choices && choices.some(([, t]) => String(t).length > 22);   // long answers: one per row, full width
     const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', q);
     ov.innerHTML = `<form class="v-box">${value === null ? `<b class="ask-q">${esc(q)}</b>` : `<label class="f"><b class="ask-q">${esc(q)}</b><input name="v" value="${esc(value)}" autocomplete="off"${num ? ' inputmode="decimal"' : ''}></label>`}${text ? `<div class="ask-text">${esc(text)}</div>` : ''}
-      ${choices ? `<div class="grid2">${choices.map(([v, t], i) => `<button type="button" class="btn" data-c="${i}">${esc(t)}</button>`).join('')}</div>` : ''}
-      ${no === null ? '' : `<div class="grid2"><button type="button" class="btn" data-c="no">${esc(no)}</button>${choices ? '' : `<button class="btn ${danger ? 'danger' : 'pri'}">${esc(ok)}</button>`}</div>`}</form>`;
+      ${choices ? `<div class="${wide ? 'grid1' : 'grid2'}">${choices.map(([v, t], i) => `<button type="button" class="btn" data-c="${i}">${esc(t)}</button>`).join('')}</div>` : ''}
+      ${no === null ? '' : `<div class="${wide ? 'grid1' : 'grid2'}"><button type="button" class="btn" data-c="no">${esc(no)}</button>${choices ? '' : `<button class="btn ${danger ? 'danger' : 'pri'}">${esc(ok)}</button>`}</div>`}</form>`;
     const end = v => { ov.remove(); removeEventListener('keydown', key, true); off(); res(v); };
     const off = onLeave(() => end(null));
     const key = e => { if (e.key === 'Escape') { e.stopPropagation(); end(null); } };
