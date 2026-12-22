@@ -1,10 +1,14 @@
 """SQLite storage for locations (sites, rooms, zones, cupboards, shelves, drawers, boxes, bags) and items."""
 import json
+import re
 import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
+
+# a place's code: the letter(s) of its location and a number, C-05
+CODE_RE = re.compile(r"^([A-Z]{1,3})-(\d{1,4})$")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS locations (
@@ -167,6 +171,9 @@ class DB:
                 c.execute("""UPDATE items SET used=(SELECT MAX(at) FROM history h WHERE h.item_id=items.id AND h.action IN ('out','back'))
                              WHERE used IS NULL""")
                 c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES('mig_used','true')")
+            # 1.5.6: the highest number of each location is remembered, so it never comes back (not even after the bin)
+            for r in c.execute("SELECT code FROM locations WHERE code IS NOT NULL").fetchall():
+                self._bump_code(c, r["code"])
 
     @contextmanager
     def conn(self):
@@ -251,7 +258,8 @@ class DB:
         return None
 
     # ---------- writes ----------
-    def save_location(self, data: dict):
+    def save_location(self, data: dict, notes: list | None = None):
+        """notes gets a sentence for the person when the code they sent was taken and the place got another one."""
         fields = ["parent_id", "kind", "name", "code", "theme", "size", "full", "seasonal", "photo", "nfc", "conditions", "trip_to",
                   "extra", "profile", "level", "pos"]
         vals = {k: data[k] for k in fields if k in data}
@@ -263,26 +271,94 @@ class DB:
         with self.conn() as c:
             if vals.get("code"):   # a code typed again that a place in the bin still holds goes to the new place
                 c.execute("UPDATE locations SET code=NULL WHERE deleted IS NOT NULL AND upper(code)=upper(?)", (vals["code"],))
+                note = self._free_code(c, data, vals)
+                if note and notes is not None:
+                    notes.append(note)
             if data.get("id"):
                 sets = ",".join(f"{k}=?" for k in vals)
                 c.execute(f"UPDATE locations SET {sets} WHERE id=?", (*vals.values(), data["id"]))
+                self._bump_code(c, vals.get("code"))
                 return data["id"]
             if vals.get("kind", "box") == "box" and not vals.get("code"):
                 vals["code"] = self._next_code(c, vals.get("parent_id"))
+            self._bump_code(c, vals.get("code"))
             cols = ",".join(vals)
             q = ",".join("?" for _ in vals)
             return c.execute(f"INSERT INTO locations({cols}) VALUES({q})", tuple(vals.values())).lastrowid
 
+    def _free_code(self, c, data, vals):
+        """1.5.6: the code sent is already another place's. That happens when two phones make a new box at the same time
+        (one of them offline), or when the other place is someone's own and this phone does not see it. Saving must
+        not fail then: the phone would keep trying and send nothing else. A new place gets the next free code, an
+        edited one keeps its own, a new location gets other letters. Returns what to tell the person, or ""."""
+        want = vals["code"]
+        if not c.execute("SELECT 1 FROM locations WHERE upper(code)=upper(?) AND id IS NOT ?", (want, data.get("id"))).fetchone():
+            return ""
+        old = c.execute("SELECT kind, code, parent_id FROM locations WHERE id=?", (data["id"],)).fetchone() if data.get("id") else None
+        kind = vals.get("kind") or (old["kind"] if old else "box")
+        if old and old["code"]:
+            vals["code"] = old["code"]
+            return f"Codul {want} îl are deja alt loc, așa că a rămas {old['code']}."
+        if kind == "site":
+            vals["code"] = self._free_site_code(c, vals.get("name") or "", want)
+            return f"Litera {want} o are deja altă locație, așa că locația nouă a primit {vals['code']}." if vals["code"] else ""
+        parent = vals["parent_id"] if "parent_id" in vals else (old["parent_id"] if old else None)
+        vals["code"] = self._next_code(c, parent)
+        return (f"Codul {want} îl are deja alt loc, așa că „{vals.get('name') or 'locul nou'}” a primit {vals['code']}. "
+                "Dacă i-ai tipărit deja eticheta, tipărește-o din nou.")
+
+    @staticmethod
+    def _free_site_code(c, name, want):
+        """Other letters for a location whose letter is taken: Cabana after Casă gets CA, then CB."""
+        used = {(r["code"] or "").upper() for r in c.execute("SELECT code FROM locations WHERE code IS NOT NULL")}
+        fold = str.maketrans("ĂÂÎȘŞȚŢÄÖÜ", "AAISSTTAOU")
+        letters = re.sub(r"[^A-Z]", "", (name or "").upper().translate(fold)) or "X"
+        first = (want or letters)[:1]
+        for x in [first + ch for ch in letters[1:]] + [letters[:3]] + [first + chr(i) for i in range(65, 91)]:
+            if x and x not in used:
+                return x
+        return None
+
+    def _bump_code(self, c, code):
+        """Remember the highest number given in each location (C-05 → C: 5), so that a number never comes back,
+        not even when the bin is emptied: an old label always means one place."""
+        m = CODE_RE.match((code or "").upper())
+        if not m:
+            return
+        key = "code_max_" + m.group(1)
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        if int(m.group(2)) > (int(json.loads(r["value"])) if r else 0):
+            c.execute("INSERT OR REPLACE INTO settings(key,value) VALUES(?,?)", (key, json.dumps(int(m.group(2)))))
+
+    def _top_numbers(self, c):
+        """Each location's letter → the highest number it gave: all places, the bin included, and those gone for good."""
+        top = {}
+        for r in c.execute("SELECT code FROM locations WHERE code IS NOT NULL"):
+            m = CODE_RE.match(r["code"].upper())
+            if m:
+                top[m.group(1)] = max(top.get(m.group(1), 0), int(m.group(2)))
+        for r in c.execute("SELECT key, value FROM settings WHERE key LIKE 'code\\_max\\_%' ESCAPE '\\'"):
+            p = r["key"][len("code_max_"):]
+            top[p] = max(top.get(p, 0), int(json.loads(r["value"])))
+        return top
+
+    def reserve_codes(self, codes):
+        """Numbers printed on blank labels count as given."""
+        with self.conn() as c:
+            for code in codes:
+                self._bump_code(c, code)
+
+    def next_codes(self):
+        """1.5.6: for the phone, each location's next number, counted over every place (someone's own and the bin too),
+        so the code it shows for a new box is the one the box gets."""
+        with self.conn() as c:
+            return {p: n + 1 for p, n in self._top_numbers(c).items()}
+
     def _next_code(self, c, parent_id):
         locs = {r["id"]: dict(r) for r in c.execute("SELECT * FROM locations")}
         site = self.site_of(parent_id, locs)
-        prefix = (site or {}).get("code") or "X"
-        n = 0
-        for l in locs.values():
-            code = l.get("code") or ""
-            if code.startswith(prefix + "-") and code[len(prefix) + 1 :].isdigit():
-                n = max(n, int(code[len(prefix) + 1 :]))
-        return f"{prefix}-{n + 1:02d}"
+        prefix = ((site or {}).get("code") or "X").upper()
+        return f"{prefix}-{self._top_numbers(c).get(prefix, 0) + 1:02d}"
 
     def delete_location(self, lid, contents="none", by="", key=None, title="", space=""):
         """What was inside: "none" stays without a place (a car's tires), "up" goes one level up, into the place
@@ -429,7 +505,9 @@ class DB:
                 c.execute("UPDATE locations SET deleted=NULL, updated=? WHERE id=?", (now, lid))
                 r = c.execute("SELECT kind, code, parent_id FROM locations WHERE id=?", (lid,)).fetchone()
                 if r and r["kind"] == "box" and not r["code"]:   # its code went to a new box meanwhile
-                    c.execute("UPDATE locations SET code=? WHERE id=?", (self._next_code(c, r["parent_id"]), lid))
+                    code = self._next_code(c, r["parent_id"])
+                    c.execute("UPDATE locations SET code=? WHERE id=?", (code, lid))
+                    self._bump_code(c, code)
             for iid in items:
                 c.execute("UPDATE items SET deleted=NULL, updated=? WHERE id=?", (now, iid))
                 c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "restore", "", t["by"], now))
