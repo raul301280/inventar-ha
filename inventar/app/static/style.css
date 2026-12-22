@@ -80,6 +80,8 @@ label.f input:disabled{opacity:.6}
 .cam .msg{position:absolute;top:16px;left:16px;right:16px;color:#fff;text-align:center;font-weight:600;text-shadow:0 1px 3px #000}
 .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:40;font-size:14px;max-width:90vw;box-shadow:0 10px 30px -10px var(--shadow)}
 body:has(.voice) .toast{bottom:auto;top:calc(16px + env(safe-area-inset-top))}
+.toast.second{bottom:calc(96px + var(--h, 52px))}
+body:has(.voice) .toast.second{top:calc(16px + env(safe-area-inset-top) + var(--h, 52px))}
 .big-photo{width:100%;max-height:300px;object-fit:cover;border-radius:16px;background:var(--soft);display:block}
 .list{background:var(--card);border:1px solid var(--line2);border-radius:16px;overflow:hidden}
 .list>*{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--row)}
@@ -551,3 +553,4 @@ button.link{border:0;background:none;padding:0;font:inherit;font-size:13px;color
 
 /* 1.5.5: an expiry that cannot be read (05/2028 is wanted) */
 input.bad{border-color:var(--warn)!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--warn) 30%,transparent)}
+.mb-new.nocount{grid-template-columns:24px minmax(0,1fr) 36px}

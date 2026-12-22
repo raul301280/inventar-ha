@@ -84,7 +84,12 @@ KINDS = {
             {"k": "opened", "label": "Deschis pe", "type": "date"},
             {"k": "pao_days", "label": "Bun după deschidere (zile)", "type": "number", "step": "1", "placeholder": "28; 6 luni = 180"},
             {"k": "lot", "label": "Lot (Ch.-B.)", "placeholder": "AB1234"},
-            {"k": "pack", "label": "Pastile într-o cutie plină", "type": "number", "step": "1", "placeholder": "20"},
+            # 1.5.6: what is counted in a box: pills, capsules, sachets…; an ointment, a syrup or a spray is not counted
+            {"k": "form", "label": "Ce e în cutie", "type": "select",
+             "options": [["pastile", "pastile, comprimate"], ["capsule", "capsule"], ["plicuri", "plicuri"], ["fiole", "fiole"],
+                         ["supozitoare", "supozitoare"], ["unguent", "unguent, cremă, gel"], ["sirop", "sirop, picături, soluție"],
+                         ["spray", "spray"], ["altul", "altceva"]]},
+            {"k": "pack", "label": "Bucăți într-o cutie plină", "type": "number", "step": "1", "placeholder": "20"},
             {"k": "packs", "label": "Cutii", "type": "packs", "ai": False},
         ],
     },
@@ -166,6 +171,40 @@ def _date(v):
         return (nxt - dt.timedelta(days=1)).isoformat()
     except ValueError:
         return ""
+
+
+# 1.5.6: how a medicine's pieces are called; a form missing here (ointment, syrup, spray) is not counted at all
+MED_PIECES = {"": ("pastilă", "pastile"), "pastile": ("pastilă", "pastile"), "capsule": ("capsulă", "capsule"),
+              "plicuri": ("plic", "plicuri"), "fiole": ("fiolă", "fiole"), "supozitoare": ("supozitor", "supozitoare")}
+MED_WORDS = {"pastile": "pastile tablete comprimate Tabletten", "capsule": "capsule pastile Kapseln",
+             "plicuri": "plicuri Beutel", "fiole": "fiole Ampullen", "supozitoare": "supozitoare Zäpfchen",
+             "unguent": "unguent cremă gel Salbe Creme", "sirop": "sirop picături soluție Saft Sirup Tropfen",
+             "spray": "spray Spray", "altul": ""}
+_FORMS = [   # from the name (or the search words) of a medicine kept before 1.5.6; the first that matches
+    ("unguent", r"salbe|unguent|\bcrem[aeă]\b|creme\b|\bgel\b|(?:schmerz|k[uü]hl|wund|heil|haut|zahn|mund|augen|nasen|sport|emul)gel\b|paste\b"),
+    ("spray", r"spray"),
+    ("supozitoare", r"z[aä]pfchen|supozit"),
+    ("fiole", r"ampull|\bfiol"),
+    ("plicuri", r"beutel|\bplicuri\b|sachet|granulat"),
+    ("capsule", r"kapsel|capsul"),
+    ("sirop", r"sirup|\bsirop|\bsaft\b|hustensaft|tropfen|pic[aă]turi|fluid|l[oö]sung|solu[tț]ie"),
+    ("pastile", r"tablette|tablete|comprimat|dragee|drajeu|lutsch|pastil"),
+]
+
+
+def infer_form(name, words="") -> str:
+    """The form a medicine most likely has, from its name first, then its search words; "" when nothing says it."""
+    for text in (name or "", words or ""):
+        low = str(text).lower()
+        for form, pat in _FORMS:
+            if re.search(pat, low):
+                return form
+    return ""
+
+
+def med_pieces(it):
+    """("pastilă", "pastile") or the like for a medicine whose pieces are counted, None for an ointment, a syrup or a spray."""
+    return MED_PIECES.get((it.get("extra") or {}).get("form") or "")
 
 
 def clean_packs(v) -> list:
@@ -259,8 +298,9 @@ def words(item) -> str:
         parts += ["anvelope", "cauciucuri", "Reifen", "Räder"]
     elif kind == "filament":
         parts += ["filament", "3D"]
-    elif kind == "medicament":   # 1.5.4: „am pastile pentru…”, „ceva pentru…”
-        parts += ["medicament", "pastile", "tablete", "Medikament", "Tabletten"]
+    elif kind == "medicament":   # 1.5.4: „am pastile pentru…”, „ceva pentru…”; 1.5.6: an ointment is no pill
+        form = x.get("form") or ""
+        parts += ["medicament", "Medikament", MED_WORDS.get(form, MED_WORDS["pastile"]) if form else "pastile tablete Tabletten"]
     elif kind == "act":
         parts += ["act", "document", "hârtie", "Dokument", "Unterlagen"]
         if x.get("date"):

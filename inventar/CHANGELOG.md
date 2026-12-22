@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.6
+
+- Două telefoane care fac în același timp o cutie (unul fără semnal), sau o
+  cutie personală a altui profil, nu mai pot primi același cod. Serverul dă
+  următorul număr liber și spune „tipărește din nou eticheta”, cu buton, în loc
+  să rămână telefonul blocat cu „UNIQUE constraint failed”. Numerele nu se mai
+  dau a doua oară, nici după golirea coșului, iar etichetele goale tipărite
+  dinainte își păstrează numerele. O locație nouă cu o literă deja luată
+  primește alte litere (de exemplu CA).
+- Medicamente: „Ce e în cutie” (pastile, capsule, plicuri, fiole, supozitoare,
+  unguent, sirop, spray). Un unguent sau un sirop nu mai apare cu „25 de
+  pastile”: cutiile au doar data lor. AI-ul numără doar bucăți, nu grame sau
+  mililitri. Cele de dinainte primesc felul după nume, o singură dată.
+- „Unește cu alt medicament” (⋯ Mai mult): același medicament scris de două ori
+  devine unul, cu toate cutiile, fiecare cu data ei de expirare. „Anulează” le
+  desparte la loc.
+- Scriptul lui Jarvis „Unde găsesc ceva” e în repository (jarvis/unde_gasesc.yaml),
+  cu pașii de pus în DOCS.md.
+- Nota din lista lui Jarvis se taie după un cuvânt întreg, cu „…”.
+
 ## 1.5.5
 
 - Medicamente: data de expirare se scrie ca pe cutie, luna și anul

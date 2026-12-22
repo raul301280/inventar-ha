@@ -41,8 +41,10 @@ const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u030
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2));
 const toast = (msg, ms = 2600) => {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t);
-  const a = document.querySelector('.toast.act');   // one with „Anulează” is showing: this one goes above it, not over it
-  if (a && !document.querySelector('.voice')) t.style.bottom = Math.round(innerHeight - a.getBoundingClientRect().top + 8) + 'px';
+  // one with „Anulează” is showing: this one goes next to it, not over it (below the sheet's top, or above it at the bottom).
+  // 1.5.6: by a class, not an inline bottom: that one stayed when a sheet opened and stretched the toast over the sheet
+  const a = [...document.querySelectorAll('.toast.act')].pop();
+  if (a) { t.classList.add('second'); t.style.setProperty('--h', Math.round(a.getBoundingClientRect().height + 8) + 'px'); }
   setTimeout(() => t.remove(), ms); return t;
 };
 const loc = id => S.locations.find(l => String(l.id) === String(id));
@@ -1552,6 +1554,7 @@ function itemMenu(it) {
     tracked ? mRow(I.copy, 'Am și în alt loc', `data-act="i-twin" data-id="${iid}"`) : '',
     tracked && !loanOf(it) ? mRow(I.swap, 'Îl împrumut cuiva', `data-act="i-lend" data-id="${iid}"`) : '',
     tracked && !loanOf(it) ? mRow(I.swap, 'E împrumutat de la cineva', `data-act="i-borrowed" data-id="${iid}"`) : '',
+    it.kind === 'medicament' && realItem(it) ? mRow(I.layers, 'Unește cu alt medicament', `data-act="i-join" data-id="${iid}"`) : '',
     mRow(I.trash, 'Șterge', `data-act="i-del" data-id="${iid}"`, 'danger')].join('');
 }
 
@@ -2835,7 +2838,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.5</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.6</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -3724,7 +3727,13 @@ async function markOpened(id) {
 // expiry is the thing's expiry and the first opening its „Deschis pe” (the server works them out the same way).
 const packsOf = it => it?.kind === 'medicament' && Array.isArray(it.extra?.packs) ? it.extra.packs : null;
 const pillsOf = ps => ps.reduce((s, p) => s + (+p.n || 0), 0);
-const pillsText = (n, of) => of ? `${n} din ${nr(+of, 'pastilă', 'pastile')}` : nr(+n, 'pastilă', 'pastile');
+// 1.5.6: what is counted in a box (pills, capsules, sachets…); an ointment, a syrup or a spray is not counted (null)
+const MED_PIECES = { '': ['pastilă', 'pastile', 'pastilele'], pastile: ['pastilă', 'pastile', 'pastilele'], capsule: ['capsulă', 'capsule', 'capsulele'],
+  plicuri: ['plic', 'plicuri', 'plicurile'], fiole: ['fiolă', 'fiole', 'fiolele'], supozitoare: ['supozitor', 'supozitoare', 'supozitoarele'] };
+const medPieces = it => MED_PIECES[it?.extra?.form || ''] || null;
+const oneOf = u => u && (u[0] === 'plic' || u[0] === 'supozitor') ? 'unul' : 'una';   // un plic → „am luat unul”
+const pillsText = (n, of, u = MED_PIECES['']) => of ? `${n} din ${nr(+of, u[0], u[1])}` : nr(+n, u[0], u[1]);
+const MED_FORM_SEL = (x, scope) => `<label class="f">Ce e în cutie<select data-xk="form" data-scope="${scope}">${(S.kinds.medicament?.fields.find(f => f.k === 'form')?.options || []).map(([k, l]) => `<option value="${k}" ${(x.form || 'pastile') === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
 const packExp = (it, p) => [p.exp, p.opened && +it.extra?.pao_days > 0 ? addDays(p.opened, Math.round(+it.extra.pao_days)) : ''].filter(Boolean).sort()[0] || '';
 function packsData(it, ps) {
   const x = { ...(it.extra || {}), packs: ps }, exps = ps.map(p => p.exp).filter(Boolean).sort(), op = ps.map(p => p.opened).filter(Boolean).sort();
@@ -3756,38 +3765,76 @@ function splitPacks(ps, k) {
 }
 function packsCard(it) {
   if (!realItem(it)) return '';
-  const ps = packsOf(it), iid = esc(it.id);
-  if (!ps) return openedRow(it) + `<div class="packs"><div class="row" style="gap:8px"><span class="grow small">${nr(+it.qty || 1, 'cutie', 'cutii')}${+it.extra?.pack ? ` · ${nr(+it.extra.pack, 'pastilă', 'pastile')} într-una plină` : ''}</span>
-    <button class="chip" data-act="pack-start" data-id="${iid}">Pastilele din fiecare cutie</button></div></div>`;
-  const today = todayIso(), now = packNow(it, ps), counted = ps.some(p => p.n != null);
+  const ps = packsOf(it), iid = esc(it.id), u = medPieces(it);
+  if (!ps) return openedRow(it) + `<div class="packs"><div class="row" style="gap:8px"><span class="grow small">${nr(+it.qty || 1, 'cutie', 'cutii')}${u && +it.extra?.pack ? ` · ${nr(+it.extra.pack, u[0], u[1])} într-una plină` : ''}</span>
+    <button class="chip" data-act="pack-start" data-id="${iid}">${u ? cap(u[2]) + ' din fiecare cutie' : 'Fiecare cutie, cu data ei'}</button></div></div>`;
+  const today = todayIso(), now = u ? packNow(it, ps) : -1, counted = !!u && ps.some(p => p.n != null);
   const rows = ps.map((p, i) => {
     const e = packExp(it, p), late = e && e < today, soon = !late && e && e <= addDays(today, 30);
     const meta = [p.opened ? 'deschisă pe ' + fmtDate(p.opened) : 'nedeschisă', e ? (late ? 'expirată pe ' : 'expiră pe ') + fmtDate(e) : ''].filter(Boolean).join(' · ');
     return `<div class="mb-row${late ? ' gone' : soon ? ' soon' : ''}${i === now ? ' now' : ''}"><span class="mb-i">${i + 1}</span>
-      <span class="col grow" style="gap:2px;min-width:0"><span>${p.n != null ? pillsText(p.n, p.of) : 'Cutie'}</span><span class="muted small">${esc(meta)}</span></span>
-      ${+p.n > 0 ? `<button class="chip" data-act="pack-take" data-id="${iid}" data-i="${i}" aria-label="Am luat una din cutia ${i + 1}">−1</button>` : ''}
+      <span class="col grow" style="gap:2px;min-width:0"><span>${u && p.n != null ? pillsText(p.n, p.of, u) : 'Cutie'}</span><span class="muted small">${esc(meta)}</span></span>
+      ${u && +p.n > 0 ? `<button class="chip" data-act="pack-take" data-id="${iid}" data-i="${i}" aria-label="Am luat ${oneOf(u)} din cutia ${i + 1}">−1</button>` : ''}
       <button class="chip" data-act="pack-edit" data-id="${iid}" data-i="${i}" aria-label="Schimbă cutia ${i + 1}">${I.edit}</button></div>`;
   }).join('');
-  return `<div class="packs"><div class="row" style="gap:8px"><b class="grow">${nr(ps.length, 'cutie', 'cutii')}${counted ? ` · ${nr(pillsOf(ps), 'pastilă', 'pastile')}` : ''}</b>
-      ${now >= 0 ? `<button class="btn pri" data-act="pack-take" data-id="${iid}">Am luat una</button>` : ''}</div>
+  return `<div class="packs"><div class="row" style="gap:8px"><b class="grow">${nr(ps.length, 'cutie', 'cutii')}${counted ? ` · ${nr(pillsOf(ps), u[0], u[1])}` : ''}</b>
+      ${now >= 0 ? `<button class="btn pri" data-act="pack-take" data-id="${iid}">Am luat ${oneOf(u)}</button>` : ''}</div>
     ${rows || '<div class="muted small">Nicio cutie acum.</div>'}
     <div class="chips"><button class="chip" data-act="pack-add" data-id="${iid}">${I.plus} Încă o cutie</button><button class="chip" data-act="pack-scan" data-id="${iid}">${I.grid} Scanează cutia</button></div></div>`;
 }
 // „Am luat una”: one pill less, from that box or from the one in use; the first pill opens the box
 async function takePill(id, i) {
   const it = itemOf(id), ps = (packsOf(it) || []).map(p => ({ ...p })); if (!it) return;
+  const u = medPieces(it) || MED_PIECES[''];
   i = i === undefined || i === '' ? packNow(it, ps) : +i;
-  const p = ps[i]; if (!p || !(+p.n > 0)) return toast('Nu mai sunt pastile numărate: adaugă o cutie sau scrie câte sunt.');
+  const p = ps[i]; if (!p || !(+p.n > 0)) return toast(`Nu mai sunt ${u[1]} numărate: adaugă o cutie sau scrie câte sunt.`);
   p.n = +p.n - 1; if (!p.opened) p.opened = todayIso();
   const left = pillsOf(ps), many = ps.length > 1;
-  if (p.n > 0) return savePacks(it, ps, `Notat. În cutia ${i + 1} mai ${p.n === 1 ? 'e una' : 'sunt ' + p.n}${many ? `; în total ${nr(left, 'pastilă', 'pastile')}` : ''}.`);
+  if (p.n > 0) return savePacks(it, ps, `Notat. În cutia ${i + 1} mai ${p.n === 1 ? 'e ' + oneOf(u) : 'sunt ' + p.n}${many ? `; în total ${nr(left, u[0], u[1])}` : ''}.`);
   await savePacks(it, ps);
-  toastAction(`Cutia ${i + 1} e goală${left ? `; mai ai ${nr(left, 'pastilă', 'pastile')}` : ''}. O scot?`, 'Scoate-o', () => removePack(id, i));
+  toastAction(`Cutia ${i + 1} e goală${left ? `; mai ai ${nr(left, u[0], u[1])}` : ''}. O scot?`, 'Scoate-o', () => removePack(id, i));
 }
 async function removePack(id, i) {
   const it = itemOf(id), ps = packsOf(it); if (!ps?.[i]) return;
   const rest = ps.filter((p, j) => j !== +i);
   await savePacks(it, rest, rest.length ? `Cutia e scoasă: mai ai ${nr(rest.length, 'cutie', 'cutii')}.` : 'Cutia e scoasă: nu mai ai niciuna.');
+}
+// 1.5.6: the same medicine written twice becomes one, with all the boxes; each box keeps its own expiry and opening day.
+// The page you are on stays (name, photo, details); what it lacks it takes from the other one, which goes into the bin.
+const boxesOf = x => packsOf(x) || packsFrom({ ...x, qty: +x.qty || 1 }, medPieces(x) ? +x.extra?.pack || 0 : 0);
+const foldName = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+async function joinMed(id) {
+  const it = itemOf(id); if (!it) return;
+  const ws = n => foldName(n).split(/[^a-z0-9]+/).filter(w => w.length >= 4), mine = ws(it.name);
+  const near = x => { const w = ws(x.name); return w.filter(v => mine.includes(v)).length + (mine[0] && w[0] === mine[0] ? 2 : 0); };   // the same first word counts most
+  const others = S.items.filter(x => x.kind === 'medicament' && realItem(x) && (!x.fate || x.fate === 'pastrez') && String(x.id) !== String(it.id))
+    .sort((a, b) => (near(b) - near(a)) || a.name.localeCompare(b.name, 'ro'));
+  if (!others.length) return toast('Nu mai ai alt medicament cu care să-l unești.');
+  const label = x => { const n = boxesOf(x).length, e = boxesOf(x).map(p => packExp(x, p)).filter(Boolean).sort()[0];
+    return `${x.name} · ${nr(n, 'cutie', 'cutii')}${e ? ', expiră ' + monthOf(e) : ''}${String(x.location_id) !== String(it.location_id) ? ' · ' + placeTitle(loc(x.location_id)) : ''}`; };
+  const pick = await choose(`Cu ce unești „${it.name}”?`, others.slice(0, 40).map(x => [String(x.id), label(x)]),
+    'Rămâne unul singur, cu toate cutiile. Fiecare cutie își păstrează data ei de expirare.');
+  const t = pick && itemOf(pick); if (!t) return;
+  let where = it.location_id;
+  if (String(t.location_id) !== String(it.location_id)) {
+    const w = await choose('Sunt în locuri diferite. Unde stau toate cutiile de acum?', [['here', placeTitle(loc(it.location_id)) || 'Aici'], ['there', placeTitle(loc(t.location_id)) || 'Acolo']]);
+    if (!w) return; if (w === 'there') where = t.location_id;
+  }
+  const all = [...boxesOf(it), ...boxesOf(t)];
+  if (!await sure(`Unești „${it.name}” cu „${t.name}”?`, 'Unește', { text: `Rămâne „${it.name}”, cu ${nr(all.length, 'cutie', 'cutii')}, fiecare cu data ei. „${t.name}” stă 30 de zile în coș.` })) return;
+  const before = JSON.parse(JSON.stringify({ kind: it.kind, qty: it.qty, expires: it.expires || '', extra: it.extra || {}, location_id: it.location_id,
+    description: it.description || '', tags: it.tags || '', note: it.note || '', ean: it.ean || '' }));
+  const data = packsData(it, all);
+  for (const k of ['description', 'tags', 'note', 'ean']) if (!it[k] && t[k]) data[k] = t[k];
+  for (const [k, v] of Object.entries(t.extra || {})) if (!['packs', 'opened', 'pack'].includes(k) && (data.extra[k] == null || data.extra[k] === '')) data.extra[k] = v;
+  if (String(where) !== String(it.location_id)) data.location_id = where;
+  const key = binKey(), copy = JSON.parse(JSON.stringify(t));
+  await enqueue({ t: 'patch', id: it.id, data }, () => {});
+  await enqueue({ t: 'del', id: t.id, key });
+  location.hash = '#item/' + it.id;
+  toastAction(`Unite: „${it.name}”, ${nr(all.length, 'cutie', 'cutii')}, fiecare cu data ei.`, 'Anulează', async () => {
+    await enqueue({ t: 'patch', id: it.id, data: before }, () => {}); await enqueue({ t: 'undo', key, copy }); toast('Pus la loc');
+  }, 12000);
 }
 // a few fields at once (a box: pills, expiry, opening day); resolves with the values, the extra button's value, or null
 function formSheet({ q, text = '', fields, ok = 'Salvează', no = 'Renunță', extra = null }) {
@@ -3809,17 +3856,17 @@ function formSheet({ q, text = '', fields, ok = 'Salvează', no = 'Renunță', e
 async function editPack(id, i) {
   const it = itemOf(id); if (!it) return;
   const ps = (packsOf(it) || packsFrom(it, +it.extra?.pack || 0)).map(p => ({ ...p })), isNew = i == null || !ps[i], p = isNew ? {} : ps[i];
-  const of = p.of ?? (+it.extra?.pack || ps[ps.length - 1]?.of || '');
+  const of = p.of ?? (+it.extra?.pack || ps[ps.length - 1]?.of || ''), u = medPieces(it);
   const v = await formSheet({ q: isNew ? `Încă o cutie de ${it.name}` : `Cutia ${+i + 1}`,
     text: isNew ? 'Ce nu știi, lași gol.' : '',
-    fields: [{ k: 'n', label: isNew ? 'Pastile în ea' : 'Pastile în ea acum', type: 'number', value: isNew ? of : p.n ?? '' },
-      { k: 'of', label: 'Într-o cutie plină', type: 'number', value: of },
+    fields: [...(u ? [{ k: 'n', label: isNew ? `${cap(u[1])} în ea` : `${cap(u[1])} în ea acum`, type: 'number', value: isNew ? of : p.n ?? '' },
+      { k: 'of', label: 'Într-o cutie plină', type: 'number', value: of }] : []),
       { k: 'exp', label: 'Expiră (luna/anul)', mmyy: true, value: monthOf(p.exp), placeholder: '05/2028' }, { k: 'opened', label: 'Deschisă pe', type: 'date', value: p.opened || '' }],
     ok: isNew ? 'Adaugă' : 'Salvează', extra: isNew ? null : ['rm', 'Scoate cutia: e goală sau aruncată', true] });
   if (!v) return;
   if (v === 'rm') return removePack(id, i);
   const q = { ...p };
-  for (const k of ['n', 'of']) { const x = parseInt(v[k], 10); if (Number.isNaN(x)) delete q[k]; else q[k] = Math.min(Math.max(0, x), 100000); }
+  if (u) for (const k of ['n', 'of']) { const x = parseInt(v[k], 10); if (Number.isNaN(x)) delete q[k]; else q[k] = Math.min(Math.max(0, x), 100000); }
   if (q.n != null && q.of != null && q.n > q.of) q.of = q.n;
   const exp = fromMonth(v.exp, p.exp);
   if (exp) q.exp = exp; else if (v.exp) toast('Expirarea n-am înțeles-o: scrie luna și anul ca pe cutie, de exemplu 05/2028. A rămas cea de dinainte.', 5000); else delete q.exp;
@@ -3840,7 +3887,7 @@ async function scanPack(id) {
   }
   const ps = (packsOf(it) || packsFrom(it, +it.extra?.pack || 0)).map(p => ({ ...p }));
   if (m?.sn && ps.some(p => p.sn === m.sn)) return toast('Cutia asta e deja trecută: are același număr de serie.');
-  const of = +it.extra?.pack || +ps[ps.length - 1]?.of || 0;
+  const of = medPieces(it) ? +it.extra?.pack || +ps[ps.length - 1]?.of || 0 : 0;
   ps.push({ ...(of ? { n: of, of } : {}), ...(m?.exp ? { exp: m.exp } : {}), ...(m?.lot ? { lot: m.lot } : {}), ...(m?.sn ? { sn: m.sn } : {}) });
   if (!it.ean && code) await enqueue({ t: 'patch', id: it.id, data: { ean: code } }, () => {});
   await savePacks(itemOf(id), ps, `Am adăugat cutia ${ps.length}${m?.exp ? `: expiră pe ${fmtDate(m.exp)}` : ''}.`);
@@ -3848,8 +3895,10 @@ async function scanPack(id) {
 // a medicine from before: how many pills a full box has, then one line per box
 async function startPacks(id) {
   const it = itemOf(id); if (!it) return;
-  const v = await formSheet({ q: 'Câte pastile are o cutie plină?', text: `Fac ${nr(+it.qty || 1, 'cutie', 'cutii')}, pline. Pe urmă schimbi cu ✎ ce e în fiecare.`,
-    fields: [{ k: 'of', label: 'Pastile într-o cutie plină', type: 'number', value: it.extra?.pack || '' }], ok: 'Mai departe' });
+  const u = medPieces(it);   // an ointment or a syrup: one line per box, with its date, nothing to count
+  if (!u) return savePacks(it, packsFrom({ ...it, qty: +it.qty || 1 }, 0), `Gata: ${nr(+it.qty || 1, 'cutie', 'cutii')}. Cu ✎ pui data fiecăreia.`);
+  const v = await formSheet({ q: `Câte ${u[1]} are o cutie plină?`, text: `Fac ${nr(+it.qty || 1, 'cutie', 'cutii')}, pline. Pe urmă schimbi cu ✎ ce e în fiecare.`,
+    fields: [{ k: 'of', label: `${cap(u[1])} într-o cutie plină`, type: 'number', value: it.extra?.pack || '' }], ok: 'Mai departe' });
   if (!v) return;
   const of = Math.max(0, parseInt(v.of, 10) || 0);
   await savePacks(it, packsFrom({ ...it, qty: +it.qty || 1 }, of), `Gata: ${nr(+it.qty || 1, 'cutie', 'cutii')}. Cu ✎ schimbi ce e în fiecare.`);
@@ -3857,7 +3906,7 @@ async function startPacks(id) {
 // the new medicine's form: its boxes, as typed (the first one gets what was read from the box's code)
 function pendPacks(p) {
   if (!p.packs || !p.packsTouched) {
-    const of = +p.extra?.pack || '', n = Math.max(1, Math.min(+p.qty || 1, 20));
+    const of = medPieces(p) ? +p.extra?.pack || '' : '', n = Math.max(1, Math.min(+p.qty || 1, 20));
     p.packs = Array.from({ length: n }, (_, i) => ({ n: of, of, exp: p.expires || '', ...(i === 0 && p.extra?.lot ? { lot: p.extra.lot } : {}), ...(i === 0 && p.sn ? { sn: p.sn } : {}) }));
   }
   return p.packs;
@@ -3899,20 +3948,20 @@ document.addEventListener('input', e => {   // before the other listeners read t
 document.addEventListener('change', e => { const t = e.target; if (t.matches?.('[data-mmyy]')) t.classList.toggle('bad', !!t.value.trim() && !fromMonth(t.value)); }, true);
 // 1.5.3: a new medicine in a few fields: the name, what it is for and its boxes; the rest folded away
 function medNew(p) {
-  const x = p.extra || {}, ps = pendPacks(p);
-  const row = (q, i) => `<div class="mb-new"><span class="mb-i">${i + 1}</span>
-    <input type="number" min="0" max="100000" inputmode="numeric" data-mb="n" data-i="${i}" value="${esc(q.n ?? '')}" aria-label="Pastile în cutia ${i + 1}" placeholder="—">
+  const x = p.extra || {}, ps = pendPacks(p), u = medPieces(p);
+  const row = (q, i) => `<div class="mb-new${u ? '' : ' nocount'}"><span class="mb-i">${i + 1}</span>
+    ${u ? `<input type="number" min="0" max="100000" inputmode="numeric" data-mb="n" data-i="${i}" value="${esc(q.n ?? '')}" aria-label="${cap(u[1])} în cutia ${i + 1}" placeholder="—">
     <span class="muted small">din</span>
-    <input type="number" min="0" max="100000" inputmode="numeric" data-mb="of" data-i="${i}" value="${esc(q.of ?? '')}" aria-label="Pastile într-o cutie plină" placeholder="—">
+    <input type="number" min="0" max="100000" inputmode="numeric" data-mb="of" data-i="${i}" value="${esc(q.of ?? '')}" aria-label="${cap(u[1])} într-o cutie plină" placeholder="—">` : ''}
     ${MONTH_IN(`data-mb="exp" data-i="${i}" aria-label="Cutia ${i + 1} expiră în (luna/anul)"`, q.exp)}
     ${ps.length > 1 ? `<button class="chip" data-act="pack-prm" data-i="${i}" aria-label="Scoate cutia ${i + 1}">×</button>` : '<span></span>'}</div>`;
   return `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="ex. Nurofen 400 mg"></label>
     <label class="f">Pentru ce e<input data-xk="for" data-scope="p" value="${esc(x.for || '')}" placeholder="dureri de cap, febră"></label>
-    <div class="f mb-box"><span class="label">Cutii: pastile în fiecare și luna când expiră</span>
-      <div class="mb-new mb-head muted small"><span></span><span>acum</span><span></span><span>plină</span><span>expiră în</span><span></span></div>
+    ${MED_FORM_SEL(x, 'p')}
+    <div class="f mb-box"><span class="label">${u ? `Cutii: ${u[1]} în fiecare și luna când expiră` : 'Cutii: luna când expiră fiecare'}</span>
+      ${u ? '<div class="mb-new mb-head muted small"><span></span><span>acum</span><span></span><span>plină</span><span>expiră în</span><span></span></div>' : ''}
       ${ps.map(row).join('')}
-      <div class="chips"><button class="chip" data-act="pack-padd">${I.plus} Încă o cutie</button></div>
-      <span class="muted small">Pastilele le lași goale la un sirop sau o cremă.</span></div>
+      <div class="chips"><button class="chip" data-act="pack-padd">${I.plus} Încă o cutie</button></div></div>
     <details class="f" data-d="p-medmore"><summary class="label" style="cursor:pointer">Mai mult: substanța, lot, descriere, tip</summary><div class="col" style="margin-top:8px">
       <label class="f">Substanța activă și doza<input data-xk="substance" data-scope="p" value="${esc(x.substance || '')}" placeholder="paracetamol 500 mg"></label>
       <label class="f">Bun după deschidere (zile)<input data-xk="pao_days" data-scope="p" type="number" step="1" inputmode="numeric" value="${esc(x.pao_days ?? '')}" placeholder="28; 6 luni = 180"></label>
@@ -4058,6 +4107,11 @@ document.addEventListener('input', e => {
   if (t.id === 'p-qty' && S.pending) S.pending.qty = +t.value || 1;
   if (t.dataset.mb && S.pending) { const ps = pendPacks(S.pending), q = ps[+t.dataset.i]; if (q) { q[t.dataset.mb] = t.dataset.mb === 'exp' ? fromMonth(t.value, t.dataset.old) : t.value; S.pending.packsTouched = true; } }
   if (t.dataset.xk && t.dataset.scope === 'p' && S.pending && t.type !== 'checkbox') (S.pending.extra ||= {})[t.dataset.xk] = t.type === 'number' && t.value !== '' ? +t.value : t.value;
+  if (t.dataset.xk === 'form' && t.dataset.scope === 'p' && S.pending) {   // 1.5.6: counted or not; the boxes and their dates stay
+    const u = medPieces(S.pending), of = +S.pending.extra?.pack || '';
+    if (S.pending.packs) S.pending.packs = S.pending.packs.map(q => u ? { ...q, n: q.n ?? of, of: q.of ?? of } : (({ n, of, ...r }) => r)(q));
+    render(); return;
+  }
   if (t.id === 'pf-code' && S.placeDraft) S.placeDraft.autoCode = false;
   if (t.id === 'fe-text' && S.front) S.front.text = t.value;
   if (t.dataset.fe && S.front) { const f = S.front.cols[+t.dataset.c]?.[+t.dataset.r]; if (f) f[t.dataset.fe] = Math.max(+t.min || 0, Math.min(12, Math.round(+t.value) || 0)); }
@@ -4324,6 +4378,7 @@ document.addEventListener('click', async e => {
     case 'i-move': await moveItem(id); break;
     case 'i-out': { const it = S.items.find(x => String(x.id) === String(id)); const note = it.out_note ? '' : await ask('La cine sau unde e acum? (ex. la vecin, în mașină)', S.me ? 'la ' + S.me : 'la mine'); if (note === null) break;
       await enqueue({ t: 'patch', id, data: { out_note: note, ...(!note && loanOf(it) ? { loan: null } : {}) } }); break; }
+    case 'i-join': await joinMed(id); break;   // 1.5.6: the same medicine written twice
     case 'i-del': { const it = itemOf(id); if (!it) break;
       if (await sure(`Ștergi „${it.name}” din inventar?`, 'Șterge', { danger: true, text: BIN_TEXT })) { await delItem(it, undefined, () => {}); history.back(); } break; }
     case 'fav': { const on = !favOn(id); await enqueue({ t: 'fav', ref: id, on }); toast(on ? 'La favorite: apare sus, pe prima pagină' : 'Scos de la favorite'); break; }

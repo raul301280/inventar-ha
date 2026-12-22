@@ -309,10 +309,23 @@ scrie ca pe cutie, luna și anul: 05/2028 (ajunge să scrii 052028). Se ține ca
 ultima zi a lunii. Îl primești și când scanezi
 medicamentul și apeși „Da, îl adaug”. „Încă o cutie” o copiază pe
 cea de dinainte, așa că schimbi doar ce e altfel. Substanța, lotul și descrierea
-stau sub „Mai mult”. La un sirop sau o cremă lași pastilele goale.
+stau sub „Mai mult”.
+
+„Ce e în cutie” spune ce se numără: pastile, capsule, plicuri, fiole sau
+supozitoare. La un unguent, un sirop sau un spray nu se numără nimic (grame și
+mililitri nu sunt bucăți): fiecare cutie are doar data ei, iar „Am luat una”
+nu apare. AI-ul alege singur, după cutie („Salbe” e unguent, „Kapseln” sunt
+capsule), iar medicamentele de dinainte de 1.5.6 l-au primit după nume. Îl
+schimbi oricând din pagina medicamentului.
+
+Dacă ai scris același medicament de două ori, „⋯ Mai mult › Unește cu alt
+medicament” le face unul singur, cu toate cutiile. Fiecare cutie își păstrează
+data ei de expirare și ziua deschiderii. Rămâne medicamentul de pe pagina pe
+care ești; celălalt stă 30 de zile în coș, iar „Anulează” le desparte la loc.
 
 Un medicament adăugat înainte de 1.5.3 are doar un număr de cutii: „Pastilele
-din fiecare cutie” îl împarte pe cutii, iar ziua deschiderii rămâne la prima.
+din fiecare cutie” (sau „Plicurile…”, „Capsulele…”) îl împarte pe cutii, iar
+ziua deschiderii rămâne la prima.
 Când muți doar câteva cutii, pleacă cele nedeschise care expiră ultimele, iar
 cea deschisă rămâne unde o folosești. Fiecare loc își păstrează cutiile lui.
 
@@ -374,14 +387,35 @@ Notificările nu merg niciodată pe boxe.
 
 ## Jarvis
 
-Aplicația ține la zi lista `todo.unde_sunt_lucrurile`. Scriptul existent
-„Unde găsesc ceva” caută în ea, deci „Jarvis, unde e bormașina?” merge fără
-alte setări. Aplicația schimbă doar intrările scrise de ea (cele care au în
-descriere „inventar:”), nu și pe cele puse de tine de mână.
+Jarvis e asistentul din Home Assistant (Assist) cu un model AI. Aplicația ține
+la zi lista „Unde sunt lucrurile” (`todo.unde_sunt_lucrurile`): fiecare obiect
+apare acolo ca „obiect → loc”. Scriptul „Unde găsesc ceva” caută în ea, deci
+merge „Jarvis, unde e bormașina?”. Tot el reține ce îi spui („reține că
+pașapoartele sunt în sertarul de sus”). Aplicația schimbă doar intrările scrise
+de ea (cele care au în descriere „inventar:”), nu și pe cele puse de tine de mână.
+
+Cum îl pui, o singură dată:
+
+1. **Lista:** Setări › Dispozitive și servicii › Adaugă integrare › „Local
+   To-do”, cu numele „Unde sunt lucrurile”. Dacă entitatea nu iese
+   `todo.unde_sunt_lucrurile`, scrii numele ei în setările aplicației, la
+   „Lista lui Jarvis”.
+2. **Scriptul:** deschizi
+   [jarvis/unde_gasesc.yaml](https://github.com/raul301280/inventar-ha/blob/main/jarvis/unde_gasesc.yaml)
+   și copiezi tot. În Home Assistant: Setări › Automatizări și scene › Scripturi
+   › Script nou › meniul ⋮ › Editează în YAML, lipești și salvezi.
+3. **Asistentul:** la Setări › Asistenți vocali, asistentul tău folosește un
+   agent de conversație cu AI (de exemplu Google Gemini), cu voie să controleze
+   Home Assistant.
+4. **Scriptul la vedere:** în fila „Expune” adaugi scriptul „Unde găsesc ceva”,
+   ca Jarvis să-l poată folosi.
+5. **Proba:** în Assist întrebi „unde e bormașina?”. Răspunde cu locul din
+   aplicație.
 
 La ce are o dată de expirare, Jarvis află și dacă mai e bun: după loc scrie
 „expiră pe 31.05.2027” sau „a expirat pe 30.11.2026”, iar la medicamentele
-ținute pe cutii, câte cutii și pastile ai. Textul se schimbă singur după
+ținute pe cutii, câte cutii și câte pastile, capsule sau plicuri ai (la un
+unguent sau un sirop, doar cutiile). Textul se schimbă singur după
 miezul nopții. Medicamentele se găsesc și după „pentru ce e”, deci merge și
 „Jarvis, am ceva pentru dureri de gât?”.
 
