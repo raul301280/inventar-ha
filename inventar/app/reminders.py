@@ -15,7 +15,7 @@ import calendar
 import datetime as dt
 import re
 
-from .kinds import keep_until
+from .kinds import keep_until, med_pieces
 from .seasons import norm
 
 SOON = 30            # days left: urgent, sent to the phone
@@ -358,13 +358,14 @@ def shelf_note(it, today):
             e = min(e, a) if e else a
         return e
 
-    left = [p for p in packs if isinstance(p, dict) and not (_num(p.get("n")) is not None and _num(p.get("n")) <= 0)]
+    pieces = med_pieces(it)   # 1.5.6: None for an ointment, a syrup or a spray: nothing counted
+    left = [p for p in packs if isinstance(p, dict) and not (pieces and _num(p.get("n")) is not None and _num(p.get("n")) <= 0)]
     if not left:
-        return "nicio cutie cu pastile"
+        return f"nicio cutie cu {pieces[1]}" if pieces else "nicio cutie"
     head = plural(len(left), "cutie", "cutii")
     ns = [_num(p.get("n")) for p in left]
-    if all(n is not None for n in ns):
-        head += ", " + plural(int(sum(ns)), "pastilă", "pastile")
+    if pieces and all(n is not None for n in ns):
+        head += ", " + plural(int(sum(ns)), *pieces)
     ends = [end(p) for p in left]
     gone, good = sorted(e for e in ends if e and e < today), sorted(e for e in ends if e and e >= today)
     later = " sau mai târziu" if len(set(good)) > 1 else ""

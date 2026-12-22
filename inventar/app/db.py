@@ -454,6 +454,11 @@ class DB:
             c.execute("INSERT INTO history(item_id,action,detail,by,at) VALUES(?,?,?,?,?)", (iid, "add", "", by, now))
             return iid
 
+    def set_extra(self, iid, extra: dict):
+        """Only an item's details, without counting as a change someone made (1.5.6: the form of the medicines kept before)."""
+        with self.conn() as c:
+            c.execute("UPDATE items SET extra=? WHERE id=?", (json.dumps(extra, ensure_ascii=False), iid))
+
     def delete_item(self, iid, by="", key=None, title="", space="", trash=True):
         """Into the bin (30 days). trash=False: not a real delete (two places of the same thing merged into one,
         or "Anulează" right after adding it): nothing to show in the bin. A delete sent twice counts once."""

@@ -76,11 +76,26 @@ NOTIFY_HOUR = 9                                # daily reminders on the phone, l
 TRASH_DAYS = 30                                # 1.5: deleted things and places stay this long in the bin
 
 
+def med_forms_once():
+    """1.5.6: the medicines kept before get their form from their name (Salbe → unguent, Kapseln → capsule), so an
+    ointment no longer says „25 de pastile”. Nothing else changes: the counted pieces stay, only hidden."""
+    if db.setting("mig_med_form"):
+        return
+    for it in db.items():
+        x = it.get("extra") or {}
+        if it.get("kind") == "medicament" and not x.get("form"):
+            form = kinds_mod.infer_form(it.get("name"), it.get("tags"))
+            if form:
+                db.set_extra(it["id"], {**x, "form": form})
+    db.set_setting("mig_med_form", True)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
              asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop()), asyncio.create_task(trash_loop()),
              asyncio.create_task(tags_mod.loop(on_tag)), asyncio.create_task(app_path())]
+    med_forms_once()
     changed()
     yield
     for t in tasks:
@@ -382,7 +397,7 @@ async def jarvis_sync_loop():
                 if it["out_note"]:
                     where += f" (scos: {it['out_note']})"
                 if it.get("note"):
-                    where += f" (notă: {it['note'][:80]})"
+                    where += f" (notă: {short_text(it['note'], 80)})"
                 # description = key + search words, so Jarvis also finds "Bohrmaschine"
                 words = " ".join(w for w in (it["tags"] or "", kinds_mod.words(it)) if w)
                 want[f"inventar:{it['id']}"] = (f"{it['name']} → {where}", f"inventar:{it['id']} | {words}")
@@ -421,6 +436,17 @@ async def jarvis_sync_loop():
             fails += 1
             print("jarvis sync error:", e, flush=True)
             asyncio.get_running_loop().call_later(min(3600, 60 * 2 ** (fails - 1)), _sync_pending.set)
+
+
+def short_text(t, n):
+    """At most n characters, cut after a whole word, with „…” when something is left out (1.5.6: Jarvis's note)."""
+    t = " ".join(str(t or "").split())
+    if len(t) <= n:
+        return t
+    cut = t[:n - 1]
+    if " " in cut and not t[n - 1].isspace():
+        cut = cut.rsplit(" ", 1)[0]
+    return cut.rstrip(" ,;:.-–") + "…"
 
 
 def changed():
@@ -572,6 +598,10 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
         d["kind"], d["extra"] = kinds_mod.clean(kind, extra)
     if "expires" in d:
         d["expires"] = kinds_mod._date(d["expires"])
+    if d.get("kind") == "medicament" and isinstance(d.get("extra"), dict) and not d["extra"].get("form"):
+        form = kinds_mod.infer_form(d.get("name", (old or {}).get("name")), d.get("tags", (old or {}).get("tags")))
+        if form:   # 1.5.6: an ointment, a syrup or a spray is not counted in pills
+            d["extra"]["form"] = form
     packs = d.get("extra", {}).get("packs") if d.get("kind") == "medicament" else None
     if isinstance(packs, list):   # 1.5.2: a medicine's boxes decide how many there are, when the first expires, when it was opened
         d["qty"] = len(packs)
