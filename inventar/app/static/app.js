@@ -39,7 +39,12 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(16).slice(2));
-const toast = (msg, ms = 2600) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); return t; };
+const toast = (msg, ms = 2600) => {
+  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t);
+  const a = document.querySelector('.toast.act');   // one with „Anulează” is showing: this one goes above it, not over it
+  if (a && !document.querySelector('.voice')) t.style.bottom = Math.round(innerHeight - a.getBoundingClientRect().top + 8) + 'px';
+  setTimeout(() => t.remove(), ms); return t;
+};
 const loc = id => S.locations.find(l => String(l.id) === String(id));
 const sites = () => S.locations.filter(l => l.kind === 'site');
 const KIND = { site: 'Locație', room: 'Cameră', zone: 'Zonă', cupboard: 'Dulap', shelf: 'Raft', drawer: 'Sertar', box: 'Cutie', folder: 'Dosar', car: 'Mașină', door: 'Ușă', vitrine: 'Vitrină' };
@@ -822,8 +827,10 @@ function vHome() {
 const kindSelect = (kind, scope) => `<label class="f">Tip<select data-kind="${scope}"><option value="">obiect obișnuit</option>${Object.entries(S.kinds).filter(([k, v]) => v.ai !== false || k === kind).map(([k, v]) => `<option value="${k}" ${kind === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>`;
 function kindFields(kind, x, scope) {
   const k = S.kinds[kind]; if (!k) return '';
+  const byPack = kind === 'medicament' && Array.isArray(x?.packs);   // 1.5.3: the opening day is kept on each box
   return `<div class="kf">${k.fields.map(f => {
     const v = (x || {})[f.k]; const a = `data-xk="${f.k}" data-scope="${scope}"`;
+    if (byPack && f.k === 'opened') return '';
     if (f.type === 'car') {
       const cs = cars();
       return cs.length ? `<label class="f">${esc(f.label)}<select ${a}><option value="">—</option>${cs.map(c => `<option value="${esc(c.id)}" ${String(v) === String(c.id) ? 'selected' : ''}>${esc(carName(c))}</option>`).join('')}</select></label>`
@@ -842,7 +849,8 @@ function commonFields(o, scope) {
     <label class="f">Ce are sau ce lipsește<input data-cf="cond_note" data-scope="${scope}" value="${esc(o.cond_note || '')}" placeholder="ex. acumulatorul e defect, lipsește sursa" autocomplete="off"></label>
     <label class="f">Al cui<input data-cf="owner" data-scope="${scope}" list="people" value="${esc(o.owner || '')}" placeholder="al casei"></label>
     <label class="f">Mărime<input data-cf="size" data-scope="${scope}" value="${esc(o.size || '')}" placeholder="${esc(S.kinds[o.kind]?.size_hint || '38, 4 persoane, 27 inch')}"></label>
-    <label class="f">Expiră pe<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>
+    ${o.kind === 'medicament' && Array.isArray(o.extra?.packs) ? '<div class="muted small" style="align-self:center">Când expiră și când e deschisă: la fiecare cutie, mai sus.</div>'
+      : `<label class="f">Expiră pe<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>`}
   </div><datalist id="people">${S.people.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
 }
 function readKind(scope) {
@@ -870,11 +878,11 @@ function vNew() {
     ${retryBox(p, 'p-retry')}
     ${p.same_id && itemOf(p.same_id) && !p.sameSeen ? `<div class="sugg" style="border-color:var(--warn)"><b>Pare că îl ai deja</b>${itemCard(itemOf(p.same_id))}
       <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div></div>` : ''}
-    <label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : 'ex. Bormașină Bosch'}"></label>
+    ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : 'ex. Bormașină Bosch'}"></label>
     <div class="row"><label class="f grow">Descriere<input id="p-desc" value="${esc(p.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="p-qty" type="number" min="1" value="${p.qty || 1}"></label></div>
     <label class="f">Set (lucruri care merg împreună, opțional)<input id="p-set" value="${esc(p.set || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
     <label class="f">De ținut minte (opțional)<input id="p-note" value="${esc(p.note || '')}" placeholder="ex. lipsește un burghiu" autocomplete="off"></label>
-    ${p.loading ? '' : detailsBox(p, 'p')}
+    ${p.loading ? '' : detailsBox(p, 'p')}`}
     ${chosen ? `<div class="sugg"><div class="label">Ai ales</div><div class="row">${codeBadge(chosen, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(chosen))}</b><span class="muted small">${esc(pathOf(chosen.parent_id))}</span></div></div></div>`
       : tl ? `<div class="sugg"><div class="label" style="color:var(--acc)">Îți propun</div><div class="row">${codeBadge(tl, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(tl))}</b><span class="muted small">${esc(pathOf(tl.parent_id))}</span></div></div><div class="small">${esc(top.reason || '')}</div></div>` : ''}
     ${!chosen && others.length ? `<div class="label">Sau</div>${others.map(l => locCard(l, 'p-target')).join('')}` : ''}
@@ -967,7 +975,7 @@ function vPick() {
   const sel = pk.sel && loc(pk.sel);
   return `<div class="row">${backBtn(pk.back || '#')}<h2 class="grow">${esc(pk.title || 'Unde pui?')}</h2></div>
     ${siteChips('site')}
-    <div class="grid2"><button class="btn" data-act="pk-qr">Scanez QR-ul</button><button class="btn" data-act="pk-new">+ Loc nou${S.site ? ' aici' : ''}</button></div>
+    <div class="grid2"><button class="btn" data-act="pk-qr">Scanez QR-ul</button><button class="btn" data-act="mb-new">+ Loc nou${S.site ? ' aici' : ''}</button></div>
     ${pk.allowSite ? (S.site ? [loc(S.site)] : sites()).map(st => `<button class="card ${String(pk.sel) === String(st.id) ? 'sel' : ''}" data-act="pk-sel" data-id="${st.id}"><div class="thumb">${I.shelf}</div><b>Direct în ${esc(st.name)}</b></button>`).join('') : ''}
     ${list.length ? `<div class="cards">${list.map(l => locCard(l, 'pk-sel')).join('')}</div>` : '<div class="muted">Niciun loc aici încă. Fă unul nou.</div>'}
     <button class="btn pri" data-act="pk-ok" ${sel ? '' : 'disabled'} style="position:sticky;bottom:16px">${sel ? 'Alege ' + esc(sel.code || sel.name) : 'Alege un loc'}</button>`;
@@ -1479,7 +1487,7 @@ function vItem(id) {
   const extraOpen = !!(it.set_name || it.ean || it.min_qty);
   return `<div class="row">${backBtn(l ? '#loc/' + l.id : '#')}<div class="grow"></div>${starBtn('i', it.id)}${statusPill()}</div>
     ${gallery(it)}
-    <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}"></label><label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="${it.min_qty ? 0 : 1}" value="${it.qty ?? 1}"></label></div>
+    <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}"></label>${packsOf(it) ? `<label class="f" style="width:80px">Cutii<input id="i-qty" type="number" value="${it.qty ?? 0}" readonly tabindex="-1" aria-readonly="true"></label>` : `<label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="${it.min_qty ? 0 : 1}" value="${it.qty ?? 1}"></label>`}</div>
     ${task ? '' : l ? `<a class="where" href="#loc/${esc(l.id)}">${placeIcon(l)}<span class="col grow" style="gap:2px"><span class="label">Unde e</span><span class="ln">${l.kind === 'box' ? codeBadge(l) + ' ' : ''}<b>${esc(placeTitle(l))}</b>${posText(l) ? `<span class="muted small"> · ${esc(posText(l))}</span>` : ''}</span>${pathOf(l.parent_id) ? `<span class="muted small ln">${esc(pathOf(l.parent_id))}</span>` : ''}</span>${I.caret}</a>`
       : '<div class="muted">Fără loc încă: „Mută” îi dă unul.</div>'}
     ${!task && l && frontStep(l.id) ? frontMini(frontStep(l.id), '#route/' + iid) : ''}
@@ -1488,7 +1496,7 @@ function vItem(id) {
       task ? '' : actBtn(it.out_note ? I.back_in : I.out, it.out_note ? 'L-am pus înapoi' : 'Am scos-o', `data-act="i-out" data-id="${iid}"`, it.out_note ? 'on' : ''),
       moreBtn('item', it.id)])}
     ${loanOf(it) ? loanBanner(it) : it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
-    ${twinsBlock(it)}${stockRow(it)}${openedRow(it)}
+    ${twinsBlock(it)}${stockRow(it)}${it.kind === 'medicament' ? packsCard(it) : openedRow(it)}
     ${it.trip_to ? `<div class="row"><div class="grow small">Pe lista de drum: du în <b>${esc(pathOf(it.trip_to))}</b></div><button class="chip" data-act="trip-rm" data-k="item" data-id="${iid}">Scoate</button></div>` : ''}
     ${PLACEHOLDER.test(it.name) && it.photo ? `<button class="btn" data-act="i-reread" data-id="${iid}">${I.ai} Citește din nou cu AI</button>` : ''}
     ${useBlock(it)}
@@ -2649,11 +2657,15 @@ function addProduct() {
   const description = pr ? ($('#pr-desc')?.value ?? productDesc(pr)).trim() : '';
   const photo = !!pr?.image && ($('#pr-photo') ? $('#pr-photo').checked : true);
   Object.assign(p, { name, desc: description, photo });
+  const med = S.med && sameCode(S.med.code, p.code) ? S.med : null, isMed = !!med || !!pznOf(p.code) || looksMed(pr);
+  if (isMed) {   // 1.5.3: a medicine opens its short form: the boxes, with the pills in each and when it expires
+    S.pending = { blob: null, thumbUrl: '', name, description, qty: 1, target: null, loading: false, suggestions: [], kind: 'medicament', expires: med?.exp || '', ean: p.code,
+      extra: med?.lot ? { lot: med.lot } : {}, ...(med?.sn ? { sn: med.sn } : {}), product_photo: photo, manual: true };
+    offlineSuggest(); S.product = null; location.hash = '#new'; render(); return;
+  }
   openPicker({ back: '#product/' + p.code, title: `Unde pui ${name}?`, allowSite: true, onOk: async lid => {
     const cid = uid();
-    const med = S.med && sameCode(S.med.code, p.code) ? S.med : null, isMed = !!med || !!pznOf(p.code) || looksMed(pr);
-    await enqueue({ t: 'item', data: { client_id: cid, name, qty: 1, tags: '', description, ean: p.code, location_id: lid, product_photo: photo,
-      ...(isMed ? { kind: 'medicament', expires: med?.exp || '', extra: med?.lot ? { lot: med.lot } : {} } : {}) } });
+    await enqueue({ t: 'item', data: { client_id: cid, name, qty: 1, tags: '', description, ean: p.code, location_id: lid, product_photo: photo } });
     touchRecent(lid); S.product = null; location.hash = '#loc/' + lid;
     toast(`Am pus ${name} în ${loc(lid)?.code || loc(lid)?.name || ''}${photo ? ', cu poza produsului' : ''}`); followUp([cid]);
   } });
@@ -2795,7 +2807,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.2</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.3</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -3016,9 +3028,14 @@ async function savePending() {
   const season = { vara: 'de vară', iarna: 'de iarnă', all: 'pentru toate anotimpurile' }[p.extra?.season];
   p.name = $('#p-name').value.trim();   // kept if a question below goes back to the form
   const name = p.name || (p.kind === 'roti' ? ['Roți', season, p.size].filter(Boolean).join(' ') : 'Obiect fără nume');
-  const data = { client_id: uid(), name, description: $('#p-desc').value.trim(), qty: +$('#p-qty').value || 1, tags: p.tags || '', set_name: $('#p-set').value.trim(), location_id: target,
-    kind: p.kind || '', extra: p.extra || {}, cond: p.cond || '', cond_note: p.cond_note || '', owner: p.owner || '', size: p.size || '', expires: p.expires || '',
-    note: ($('#p-note')?.value || '').trim(), ean: String(p.ean || '').replace(/\D/g, '') };
+  let qty = +($('#p-qty')?.value) || 1, expires = p.expires || '';
+  if (p.kind === 'medicament' && p.packs) {   // 1.5.3: the boxes, as typed
+    const pd = packsData({ extra: p.extra, expires }, pendPacks(p).map(cleanPack));
+    p.extra = pd.extra; qty = Math.max(1, pd.qty); expires = pd.expires;
+  }
+  const data = { client_id: uid(), name, description: ($('#p-desc')?.value || '').trim(), qty, tags: p.tags || '', set_name: ($('#p-set')?.value || '').trim(), location_id: target,
+    kind: p.kind || '', extra: p.extra || {}, cond: p.cond || '', cond_note: p.cond_note || '', owner: p.owner || '', size: p.size || '', expires,
+    note: ($('#p-note')?.value || '').trim(), ean: String(p.ean || '').replace(/\D/g, ''), ...(p.product_photo === false ? { product_photo: false } : {}) };
   if (p.ai_top) data.suggested_location_id = p.ai_top;
   const done = async lid => {
     data.location_id = lid;
@@ -3446,7 +3463,7 @@ const sure = (q, ok = 'Da', o = {}) => sheetAsk({ q, ok, ...o }).then(v => v ===
 const choose = (q, choices, text = '') => sheetAsk({ q, choices, text });
 const info = (q, text) => sheetAsk({ q, text, choices: [['ok', 'Am înțeles']], no: null });
 function toastAction(msg, label, fn, ms = 9000) {
-  document.querySelectorAll('.toast.act').forEach(x => x.remove());
+  document.querySelectorAll('.toast').forEach(x => x.remove());   // the newest message, alone: not one over another
   const t = document.createElement('div'); t.className = 'toast act'; t.innerHTML = `<span>${esc(msg)}</span><button type="button">${esc(label)}</button>`;
   t.querySelector('button').onclick = () => { t.remove(); fn(); };
   document.body.append(t); setTimeout(() => t.remove(), ms);
@@ -3564,12 +3581,17 @@ function twinsBlock(it) {
     return `<a class="hist ${me ? 'me' : ''}" href="#item/${esc(x.id)}"><b style="min-width:44px">${+x.qty || 0} buc.</b><span class="col grow" style="gap:0;min-width:0"><span class="ln">${l ? (l.kind === 'box' ? codeBadge(l) + ' ' : '') + esc(placeTitle(l)) : 'fără loc'}${me ? ' <span class="muted small">· aici</span>' : ''}</span>${l && pathOf(l.parent_id) ? `<span class="muted small ln">${esc(pathOf(l.parent_id))}</span>` : ''}</span></a>`; }).join('')}</div>`;
 }
 const TWIN_KEEP = ['name', 'description', 'tags', 'kind', 'extra', 'cond', 'cond_note', 'owner', 'size', 'note', 'ean', 'set_name', 'min_qty'];
-async function addTwin(it, lid, qty) {
+async function addTwin(it, lid, qty, packs = null) {
   const grp = grpOf(it), there = [it, ...twinsOf(it)].find(x => String(x.location_id) === String(lid));
+  if (!packs && packsOf(it)) packs = Array.from({ length: qty }, () => ({}));   // 1.5.3: a medicine goes by its boxes
   if (!it.grp) await enqueue({ t: 'patch', id: it.id, data: { grp } }, () => {});
-  if (there) { await enqueue({ t: 'patch', id: there.id, data: { qty: (+there.qty || 0) + qty } }, () => {}); return there; }
+  if (there) {
+    const tp = packs && (packsOf(there) || packsFrom(there, +there.extra?.pack || 0));
+    await enqueue({ t: 'patch', id: there.id, data: packs ? packsData(there, [...tp, ...packs]) : { qty: (+there.qty || 0) + qty } }, () => {});
+    return there;
+  }
   const cid = uid();
-  await enqueue({ t: 'item', data: { client_id: cid, ...Object.fromEntries(TWIN_KEEP.filter(k => it[k] != null && it[k] !== '').map(k => [k, it[k]])), qty, location_id: lid, grp } }, () => {});
+  await enqueue({ t: 'item', data: { client_id: cid, ...Object.fromEntries(TWIN_KEEP.filter(k => it[k] != null && it[k] !== '').map(k => [k, it[k]])), ...(packs ? packsData(it, packs) : { qty }), location_id: lid, grp } }, () => {});
   return S.items.find(i => i.client_id === cid);
 }
 async function askCount(q, max, def = 1) {
@@ -3582,22 +3604,29 @@ async function askCount(q, max, def = 1) {
 async function moveItem(id) {
   const it = itemOf(id); if (!it) return;
   const fresh = it.created && (nowS() - it.created) < 7 * DAY;   // moved soon after filing → the AI learns
-  const n = +it.qty || 1;
+  const n = +it.qty || 1, ps = packsOf(it), what = ps ? ' cutii' : '';
   let part = 0;
   if (n > 1) {
-    const c = await choose(`Muți toate cele ${n} sau doar câteva?`, [['all', `Toate (${n})`], ['some', 'Doar câteva']]); if (c == null) return;
-    if (c === 'some') { part = await askCount(`Câte muți? (din ${n})`, n - 1); if (!part) return; }
+    const c = await choose(`Muți toate cele ${n}${what} sau doar câteva?`, [['all', `Toate (${n})`], ['some', 'Doar câteva']]); if (c == null) return;
+    if (c === 'some') { part = await askCount(`Câte${what} muți? (din ${n})`, n - 1); if (!part) return; }
   }
   openPicker({ back: '#item/' + id, title: part ? `Unde muți ${part} din ${n}?` : 'Unde muți obiectul?', allowSite: true, exclude: [], onOk: async lid => {
     if (String(lid) === String(it.location_id)) { location.hash = '#item/' + id; return toast('E deja acolo'); }
     const same = twinsOf(it).find(x => String(x.location_id) === String(lid));
-    if (part) {
+    if (part && ps) {   // 1.5.3: the unopened boxes that expire last go; the opened one stays where it is used
+      const [stay, go] = splitPacks(ps, part), from = placeTitle(loc(it.location_id));
+      const dest = await addTwin(it, lid, part, go);
+      await enqueue({ t: 'patch', id: it.id, data: packsData(it, stay) }, () => {});
+      location.hash = '#item/' + (dest?.id ?? id);
+      toast(`Am mutat ${nr(part, 'cutie', 'cutii')} în ${placeTitle(loc(lid))}: ${go.every(p => !p.opened) ? 'cele nedeschise, care expiră ultimele' : 'cele care expiră ultimele'}. În ${from} rămân ${n - part}.`, 6000);
+    } else if (part) {
       const dest = await addTwin(it, lid, part);
       await enqueue({ t: 'patch', id: it.id, data: { qty: n - part } }, () => {});
       location.hash = '#item/' + (dest?.id ?? id); toast(`Am mutat ${part} în ${placeTitle(loc(lid))}; în ${placeTitle(loc(it.location_id))} rămân ${n - part}`);
     } else if (same) {   // all of them, where some already are: one place with all of them
-      const tot = (+same.qty || 0) + n;
-      await enqueue({ t: 'patch', id: same.id, data: { qty: tot } }, () => {});
+      const sp = packsOf(same), all = ps || sp ? [...(sp || packsFrom(same, +same.extra?.pack || 0)), ...(ps || packsFrom(it, +it.extra?.pack || 0))] : null;
+      const tot = all ? all.length : (+same.qty || 0) + n;
+      await enqueue({ t: 'patch', id: same.id, data: all ? packsData(same, all) : { qty: tot } }, () => {});
       await enqueue({ t: 'del', id: it.id, why: 'merge' }, () => {});
       location.hash = '#item/' + same.id; toast(`Le-am pus laolaltă: ${tot} în ${placeTitle(loc(lid))}`);
     } else {
@@ -3641,6 +3670,173 @@ async function markOpened(id) {
   await enqueue({ t: 'patch', id: it.id, data: { kind: it.kind, extra: x } });
   const ex = effExp({ ...it, extra: x });
   toast(!x.opened ? 'Notat: nedeschis' : ex ? `Notat. E bun până pe ${fmtDate(ex)}; îți amintesc înainte.` : 'Notat: deschis azi');
+}
+// ---------------- 1.5.3: a medicine's boxes, each with its own pills and expiry ----------------
+// extra.packs = [{n: pills left, of: pills in a full box, exp, opened, lot, sn}]. The boxes are the quantity, the first
+// expiry is the thing's expiry and the first opening its „Deschis pe” (the server works them out the same way).
+const packsOf = it => it?.kind === 'medicament' && Array.isArray(it.extra?.packs) ? it.extra.packs : null;
+const pillsOf = ps => ps.reduce((s, p) => s + (+p.n || 0), 0);
+const pillsText = (n, of) => of ? `${n} din ${nr(+of, 'pastilă', 'pastile')}` : nr(+n, 'pastilă', 'pastile');
+const packExp = (it, p) => [p.exp, p.opened && +it.extra?.pao_days > 0 ? addDays(p.opened, Math.round(+it.extra.pao_days)) : ''].filter(Boolean).sort()[0] || '';
+function packsData(it, ps) {
+  const x = { ...(it.extra || {}), packs: ps }, exps = ps.map(p => p.exp).filter(Boolean).sort(), op = ps.map(p => p.opened).filter(Boolean).sort();
+  if (op.length) x.opened = op[0]; else delete x.opened;
+  const ofs = ps.map(p => +p.of).filter(n => n > 0); if (ofs.length) x.pack = ofs[ofs.length - 1];
+  return { kind: 'medicament', extra: x, qty: ps.length, expires: exps[0] || (ps.length ? it.expires || '' : '') };
+}
+// saved at once, also without signal; „Anulează” puts the boxes back as they were
+async function savePacks(it, ps, msg) {
+  const had = { kind: 'medicament', qty: it.qty, expires: it.expires || '', extra: JSON.parse(JSON.stringify(it.extra || {})) };
+  await enqueue({ t: 'patch', id: it.id, data: packsData(it, ps) });
+  if (msg) toastAction(msg, 'Anulează', async () => { await enqueue({ t: 'patch', id: it.id, data: had }); toast('Pus la loc'); });
+}
+// the boxes a medicine had before 1.5.3 (only a number): one per piece, full, the first expiry and opening on the first
+function packsFrom(it, of) {
+  const n = Math.max(0, Math.min(+it.qty || 0, 60)), x = it.extra || {};
+  return Array.from({ length: n }, (_, i) => ({ ...(of ? { n: of, of } : {}), ...(it.expires ? { exp: it.expires } : {}), ...(i === 0 && x.opened ? { opened: x.opened } : {}), ...(i === 0 && x.lot ? { lot: x.lot } : {}) }));
+}
+// the box one takes from: an opened one (the first to go bad), else the one that expires first
+function packNow(it, ps) {
+  const key = i => (ps[i].opened ? '0' : '1') + (packExp(it, ps[i]) || '9999');
+  return ps.map((p, i) => i).filter(i => +ps[i].n > 0).sort((a, b) => key(a).localeCompare(key(b)))[0] ?? -1;
+}
+// some of the boxes go elsewhere: the unopened ones that expire last; the opened one stays where it is used
+function splitPacks(ps, k) {
+  const key = i => (ps[i].opened ? '1' : '0') + (9999 - +(String(ps[i].exp || '9999').slice(0, 4))) + String(99 - +(String(ps[i].exp || '').slice(5, 7) || 99)).padStart(2, '0');
+  const go = new Set(ps.map((p, i) => i).sort((a, b) => key(a).localeCompare(key(b))).slice(0, k));
+  return [ps.filter((p, i) => !go.has(i)), ps.filter((p, i) => go.has(i))];
+}
+function packsCard(it) {
+  if (!realItem(it)) return '';
+  const ps = packsOf(it), iid = esc(it.id);
+  if (!ps) return openedRow(it) + `<div class="packs"><div class="row" style="gap:8px"><span class="grow small">${nr(+it.qty || 1, 'cutie', 'cutii')}${+it.extra?.pack ? ` · ${nr(+it.extra.pack, 'pastilă', 'pastile')} într-una plină` : ''}</span>
+    <button class="chip" data-act="pack-start" data-id="${iid}">Pastilele din fiecare cutie</button></div></div>`;
+  const today = todayIso(), now = packNow(it, ps), counted = ps.some(p => p.n != null);
+  const rows = ps.map((p, i) => {
+    const e = packExp(it, p), late = e && e < today, soon = !late && e && e <= addDays(today, 30);
+    const meta = [p.opened ? 'deschisă pe ' + fmtDate(p.opened) : 'nedeschisă', e ? (late ? 'expirată pe ' : 'expiră pe ') + fmtDate(e) : ''].filter(Boolean).join(' · ');
+    return `<div class="mb-row${late ? ' gone' : soon ? ' soon' : ''}${i === now ? ' now' : ''}"><span class="mb-i">${i + 1}</span>
+      <span class="col grow" style="gap:2px;min-width:0"><span>${p.n != null ? pillsText(p.n, p.of) : 'Cutie'}</span><span class="muted small">${esc(meta)}</span></span>
+      ${+p.n > 0 ? `<button class="chip" data-act="pack-take" data-id="${iid}" data-i="${i}" aria-label="Am luat una din cutia ${i + 1}">−1</button>` : ''}
+      <button class="chip" data-act="pack-edit" data-id="${iid}" data-i="${i}" aria-label="Schimbă cutia ${i + 1}">${I.edit}</button></div>`;
+  }).join('');
+  return `<div class="packs"><div class="row" style="gap:8px"><b class="grow">${nr(ps.length, 'cutie', 'cutii')}${counted ? ` · ${nr(pillsOf(ps), 'pastilă', 'pastile')}` : ''}</b>
+      ${now >= 0 ? `<button class="btn pri" data-act="pack-take" data-id="${iid}">Am luat una</button>` : ''}</div>
+    ${rows || '<div class="muted small">Nicio cutie acum.</div>'}
+    <div class="chips"><button class="chip" data-act="pack-add" data-id="${iid}">${I.plus} Încă o cutie</button><button class="chip" data-act="pack-scan" data-id="${iid}">${I.grid} Scanează cutia</button></div></div>`;
+}
+// „Am luat una”: one pill less, from that box or from the one in use; the first pill opens the box
+async function takePill(id, i) {
+  const it = itemOf(id), ps = (packsOf(it) || []).map(p => ({ ...p })); if (!it) return;
+  i = i === undefined || i === '' ? packNow(it, ps) : +i;
+  const p = ps[i]; if (!p || !(+p.n > 0)) return toast('Nu mai sunt pastile numărate: adaugă o cutie sau scrie câte sunt.');
+  p.n = +p.n - 1; if (!p.opened) p.opened = todayIso();
+  const left = pillsOf(ps), many = ps.length > 1;
+  if (p.n > 0) return savePacks(it, ps, `Notat. În cutia ${i + 1} mai ${p.n === 1 ? 'e una' : 'sunt ' + p.n}${many ? `; în total ${nr(left, 'pastilă', 'pastile')}` : ''}.`);
+  await savePacks(it, ps);
+  toastAction(`Cutia ${i + 1} e goală${left ? `; mai ai ${nr(left, 'pastilă', 'pastile')}` : ''}. O scot?`, 'Scoate-o', () => removePack(id, i));
+}
+async function removePack(id, i) {
+  const it = itemOf(id), ps = packsOf(it); if (!ps?.[i]) return;
+  const rest = ps.filter((p, j) => j !== +i);
+  await savePacks(it, rest, rest.length ? `Cutia e scoasă: mai ai ${nr(rest.length, 'cutie', 'cutii')}.` : 'Cutia e scoasă: nu mai ai niciuna.');
+}
+// a few fields at once (a box: pills, expiry, opening day); resolves with the values, the extra button's value, or null
+function formSheet({ q, text = '', fields, ok = 'Salvează', no = 'Renunță', extra = null }) {
+  return new Promise(res => {
+    const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', q);
+    ov.innerHTML = `<form class="v-box"><b class="ask-q">${esc(q)}</b>${text ? `<div class="muted small">${esc(text)}</div>` : ''}
+      <div class="fs-grid">${fields.map(f => `<label class="f">${esc(f.label)}<input name="${f.k}" type="${f.type || 'text'}" ${f.type === 'number' ? 'min="0" max="100000" inputmode="numeric"' : ''} value="${esc(f.value ?? '')}" placeholder="${esc(f.placeholder || '')}"></label>`).join('')}</div>
+      ${extra ? `<button type="button" class="btn ${extra[2] ? 'danger' : ''}" data-c="x">${esc(extra[1])}</button>` : ''}
+      <div class="grid2"><button type="button" class="btn" data-c="no">${esc(no)}</button><button class="btn pri">${esc(ok)}</button></div></form>`;
+    const end = v => { ov.remove(); removeEventListener('keydown', key, true); off(); res(v); };
+    const off = onLeave(() => end(null));
+    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); end(null); } };
+    ov.querySelector('form').onsubmit = e => { e.preventDefault(); end(Object.fromEntries(fields.map(f => [f.k, ov.querySelector(`[name="${f.k}"]`).value.trim()]))); };
+    ov.addEventListener('click', e => { const c = e.target.closest('[data-c]')?.dataset.c; if (e.target === ov || c === 'no') end(null); else if (c === 'x') end(extra[0]); });
+    addEventListener('keydown', key, true); document.body.append(ov);
+  });
+}
+// a box, new or changed: pills in it now, in a full one, expiry, opening day; or out of the list (empty or thrown away)
+async function editPack(id, i) {
+  const it = itemOf(id); if (!it) return;
+  const ps = (packsOf(it) || packsFrom(it, +it.extra?.pack || 0)).map(p => ({ ...p })), isNew = i == null || !ps[i], p = isNew ? {} : ps[i];
+  const of = p.of ?? (+it.extra?.pack || ps[ps.length - 1]?.of || '');
+  const v = await formSheet({ q: isNew ? `Încă o cutie de ${it.name}` : `Cutia ${+i + 1}`,
+    text: isNew ? 'Ce nu știi, lași gol.' : '',
+    fields: [{ k: 'n', label: isNew ? 'Pastile în ea' : 'Pastile în ea acum', type: 'number', value: isNew ? of : p.n ?? '' },
+      { k: 'of', label: 'Într-o cutie plină', type: 'number', value: of },
+      { k: 'exp', label: 'Expiră pe', type: 'date', value: p.exp || '' }, { k: 'opened', label: 'Deschisă pe', type: 'date', value: p.opened || '' }],
+    ok: isNew ? 'Adaugă' : 'Salvează', extra: isNew ? null : ['rm', 'Scoate cutia: e goală sau aruncată', true] });
+  if (!v) return;
+  if (v === 'rm') return removePack(id, i);
+  const q = { ...p };
+  for (const k of ['n', 'of']) { const x = parseInt(v[k], 10); if (Number.isNaN(x)) delete q[k]; else q[k] = Math.min(Math.max(0, x), 100000); }
+  if (q.n != null && q.of != null && q.n > q.of) q.of = q.n;
+  for (const k of ['exp', 'opened']) { if (/^\d{4}-\d\d-\d\d$/.test(v[k])) q[k] = v[k]; else delete q[k]; }
+  if (isNew) ps.push(q); else ps[i] = q;
+  await savePacks(itemOf(id), ps, isNew ? `Am adăugat cutia ${ps.length}.` : `Cutia ${+i + 1} e salvată.`);
+}
+// the square code of one more box: its expiry, batch and serial number; the same box twice is not counted
+async function scanPack(id) {
+  const it = itemOf(id); if (!it) return;
+  const c = await camera('code', 'Îndreaptă camera spre codul pătrat de pe cutie'); if (!c) return;
+  const m = medCode(c), code = m ? m.code : codeKey(c);
+  if (!m && !/^\d{8,14}$/.test(code)) return toast('Nu e codul unei cutii de medicament');
+  if (it.ean && !sameCode(it.ean, code)) {   // another box size or another country has another number: asked, not refused
+    const c2 = await choose(`Codul de pe cutie (${codeText(code)}) nu e cel salvat la „${it.name}”. E tot el, de exemplu altă mărime de cutie?`,
+      [['yes', 'Da, adaug cutia'], ['no', 'Nu, e alt medicament']]);
+    if (c2 !== 'yes') return;
+  }
+  const ps = (packsOf(it) || packsFrom(it, +it.extra?.pack || 0)).map(p => ({ ...p }));
+  if (m?.sn && ps.some(p => p.sn === m.sn)) return toast('Cutia asta e deja trecută: are același număr de serie.');
+  const of = +it.extra?.pack || +ps[ps.length - 1]?.of || 0;
+  ps.push({ ...(of ? { n: of, of } : {}), ...(m?.exp ? { exp: m.exp } : {}), ...(m?.lot ? { lot: m.lot } : {}), ...(m?.sn ? { sn: m.sn } : {}) });
+  if (!it.ean && code) await enqueue({ t: 'patch', id: it.id, data: { ean: code } }, () => {});
+  await savePacks(itemOf(id), ps, `Am adăugat cutia ${ps.length}${m?.exp ? `: expiră pe ${fmtDate(m.exp)}` : ''}.`);
+}
+// a medicine from before: how many pills a full box has, then one line per box
+async function startPacks(id) {
+  const it = itemOf(id); if (!it) return;
+  const v = await formSheet({ q: 'Câte pastile are o cutie plină?', text: `Fac ${nr(+it.qty || 1, 'cutie', 'cutii')}, pline. Pe urmă schimbi cu ✎ ce e în fiecare.`,
+    fields: [{ k: 'of', label: 'Pastile într-o cutie plină', type: 'number', value: it.extra?.pack || '' }], ok: 'Mai departe' });
+  if (!v) return;
+  const of = Math.max(0, parseInt(v.of, 10) || 0);
+  await savePacks(it, packsFrom({ ...it, qty: +it.qty || 1 }, of), `Gata: ${nr(+it.qty || 1, 'cutie', 'cutii')}. Cu ✎ schimbi ce e în fiecare.`);
+}
+// the new medicine's form: its boxes, as typed (the first one gets what was read from the box's code)
+function pendPacks(p) {
+  if (!p.packs || !p.packsTouched) {
+    const of = +p.extra?.pack || '', n = Math.max(1, Math.min(+p.qty || 1, 20));
+    p.packs = Array.from({ length: n }, (_, i) => ({ n: of, of, exp: p.expires || '', ...(i === 0 && p.extra?.lot ? { lot: p.extra.lot } : {}), ...(i === 0 && p.sn ? { sn: p.sn } : {}) }));
+  }
+  return p.packs;
+}
+const cleanPack = q => Object.fromEntries(Object.entries({ n: q.n === '' || q.n == null ? null : Math.max(0, parseInt(q.n, 10)), of: q.of === '' || q.of == null ? null : Math.max(0, parseInt(q.of, 10)),
+  exp: /^\d{4}-\d\d-\d\d$/.test(q.exp || '') ? q.exp : null, lot: q.lot || null, sn: q.sn || null }).filter(([, v]) => v != null && !Number.isNaN(v)));
+// 1.5.3: a new medicine in a few fields: the name, what it is for and its boxes; the rest folded away
+function medNew(p) {
+  const x = p.extra || {}, ps = pendPacks(p);
+  const row = (q, i) => `<div class="mb-new"><span class="mb-i">${i + 1}</span>
+    <input type="number" min="0" max="100000" inputmode="numeric" data-mb="n" data-i="${i}" value="${esc(q.n ?? '')}" aria-label="Pastile în cutia ${i + 1}" placeholder="—">
+    <span class="muted small">din</span>
+    <input type="number" min="0" max="100000" inputmode="numeric" data-mb="of" data-i="${i}" value="${esc(q.of ?? '')}" aria-label="Pastile într-o cutie plină" placeholder="—">
+    <input type="date" data-mb="exp" data-i="${i}" value="${esc(q.exp || '')}" aria-label="Cutia ${i + 1} expiră pe">
+    ${ps.length > 1 ? `<button class="chip" data-act="pack-prm" data-i="${i}" aria-label="Scoate cutia ${i + 1}">×</button>` : '<span></span>'}</div>`;
+  return `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="ex. Nurofen 400 mg"></label>
+    <label class="f">Pentru ce e<input data-xk="for" data-scope="p" value="${esc(x.for || '')}" placeholder="dureri de cap, febră"></label>
+    <div class="f mb-box"><span class="label">Cutii: pastile în fiecare și când expiră</span>
+      <div class="mb-new mb-head muted small"><span></span><span>acum</span><span></span><span>plină</span><span>expiră pe</span><span></span></div>
+      ${ps.map(row).join('')}
+      <div class="chips"><button class="chip" data-act="pack-padd">${I.plus} Încă o cutie</button></div>
+      <span class="muted small">Pastilele le lași goale la un sirop sau o cremă.</span></div>
+    <details class="f" data-d="p-medmore"><summary class="label" style="cursor:pointer">Mai mult: substanța, lot, descriere, tip</summary><div class="col" style="margin-top:8px">
+      <label class="f">Substanța activă și doza<input data-xk="substance" data-scope="p" value="${esc(x.substance || '')}" placeholder="paracetamol 500 mg"></label>
+      <label class="f">Bun după deschidere (zile)<input data-xk="pao_days" data-scope="p" type="number" step="1" inputmode="numeric" value="${esc(x.pao_days ?? '')}" placeholder="28; 6 luni = 180"></label>
+      <label class="f">Lot (Ch.-B.)<input data-xk="lot" data-scope="p" value="${esc(x.lot || '')}"></label>
+      <label class="f">Descriere<input id="p-desc" value="${esc(p.description || '')}"></label>
+      <label class="f">De ținut minte<input id="p-note" value="${esc(p.note || '')}" autocomplete="off"></label>
+      ${kindSelect(p.kind, 'p')}</div></details>`;
 }
 // 1.5.2: the German medicine number (PZN): 8 digits, the last one a check digit (mod 11, weights 1 to 7; 10 is never given).
 // In a barcode it is the NTIN 4150 + PZN + check digit, the code used here for a German medicine (shown as „PZN …”).
@@ -3777,6 +3973,8 @@ document.addEventListener('input', e => {
   if (t.id === 'p-set' && S.pending) S.pending.set = t.value;
   if (t.id === 'p-note' && S.pending) S.pending.note = t.value;
   if (t.id === 'p-qty' && S.pending) S.pending.qty = +t.value || 1;
+  if (t.dataset.mb && S.pending) { const ps = pendPacks(S.pending), q = ps[+t.dataset.i]; if (q) { q[t.dataset.mb] = t.value; S.pending.packsTouched = true; } }
+  if (t.dataset.xk && t.dataset.scope === 'p' && S.pending && t.type !== 'checkbox') (S.pending.extra ||= {})[t.dataset.xk] = t.type === 'number' && t.value !== '' ? +t.value : t.value;
   if (t.id === 'pf-code' && S.placeDraft) S.placeDraft.autoCode = false;
   if (t.id === 'fe-text' && S.front) S.front.text = t.value;
   if (t.dataset.fe && S.front) { const f = S.front.cols[+t.dataset.c]?.[+t.dataset.r]; if (f) f[t.dataset.fe] = Math.max(+t.min || 0, Math.min(12, Math.round(+t.value) || 0)); }
@@ -3904,7 +4102,7 @@ document.addEventListener('click', async e => {
     case 'pk-sel': S.picker.sel = id; render(); break;
     case 'pk-ok': { const lid = S.picker.sel; touchRecent(lid); S.picker.onOk(lid); break; }
     case 'pk-qr': { const l = await scanCode(tmp => { S.picker.sel = tmp; location.hash = '#pick'; }); if (l) { S.picker.sel = l.id; render(); } break; }
-    case 'pk-new': newPlace(S.site, '', tmp => { S.picker.sel = tmp; location.hash = '#pick'; }, '#pick'); break;
+    case 'mb-new': newPlace(S.site, '', tmp => { S.picker.sel = tmp; location.hash = '#pick'; }, '#pick'); break;
     case 't-move': openPicker({ back: '#triage', title: 'Unde pui „' + (S.triage.items[i].name || 'asta') + '”?', allowSite: true, onOk: lid => { Object.assign(S.triage.items[i], { picked: lid, location_id: lid, new_box: null }); location.hash = '#triage'; } }); break;
     case 't-all': openPicker({ back: '#triage', title: 'Unde pui tot ce n-are loc?', allowSite: true, onOk: lid => { S.triage.items.forEach(x => { if (!x.location_id && x.new_box == null) Object.assign(x, { picked: lid, location_id: lid }); }); location.hash = '#triage'; } }); break;
     case 't-mode': { const t = S.triage; if (!t) break; t.mode = id; applyTriageMode(t); if (id === 'here' && !t.here) pickHere(t); else render(); break; }
@@ -4045,9 +4243,11 @@ document.addEventListener('click', async e => {
     case 'tr-empty': await binPurge('all'); break;
     case 'i-twin': { const it = itemOf(id); if (!it) break;
       openPicker({ back: '#item/' + id, title: `Unde mai ai „${it.name}”?`, allowSite: true, exclude: [it.location_id], onOk: async lid => {
-        const n = await askCount(`Câte bucăți sunt în ${placeTitle(loc(lid))}?`, 0);
+        const pk = packsOf(it), of = +it.extra?.pack || 0;
+        const n = await askCount(`Câte ${pk ? 'cutii' : 'bucăți'} sunt în ${placeTitle(loc(lid))}?`, 0);
         location.hash = '#item/' + id; if (!n) return;
-        await addTwin(it, lid, n); render(); toast(`Notat: ${n} în ${placeTitle(loc(lid))}`);
+        await addTwin(it, lid, n, pk ? Array.from({ length: n }, () => (of ? { n: of, of } : {})) : null); render();
+        toast(`Notat: ${pk ? nr(n, 'cutie', 'cutii') : n} în ${placeTitle(loc(lid))}`);
       } }); break; }
     case 'i-lend': case 'i-borrowed': { const it = itemOf(id); if (it) await lend(it, a === 'i-lend' ? 'out' : 'in'); break; }
     case 'loan-due': { const it = itemOf(id), ln = loanOf(it); if (!ln) break; const due = await askDue(ln.dir, ln.due); if (due === null) break;
@@ -4132,7 +4332,15 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'i-opened': markOpened(id); break;
-    case 'med-photo': { const c = S.product?.code, m = S.med && sameCode(S.med.code, c) ? S.med : { code: c, exp: '', lot: '' }; if (m.code) startAdd(null, { kind: 'medicament', expires: m.exp, ean: m.code, extra: m.lot ? { lot: m.lot } : {} }); break; }
+    case 'pack-take': await takePill(id, i); break;   // 1.5.3: a medicine's boxes
+    case 'pack-edit': await editPack(id, +i); break;
+    case 'pack-add': await editPack(id, null); break;
+    case 'pack-scan': await scanPack(id); break;
+    case 'pack-start': await startPacks(id); break;
+    case 'pack-padd': { const p = S.pending; if (!p) break; const ps = pendPacks(p), l = ps[ps.length - 1] || {};
+      ps.push({ n: l.of ?? l.n ?? '', of: l.of ?? '', exp: l.exp || '' }); p.packsTouched = true; render(); break; }
+    case 'pack-prm': { const p = S.pending; if (!p) break; pendPacks(p).splice(+i, 1); p.packsTouched = true; render(); break; }
+    case 'med-photo': { const c = S.product?.code, m = S.med && sameCode(S.med.code, c) ? S.med : { code: c, exp: '', lot: '' }; if (m.code) startAdd(null, { kind: 'medicament', expires: m.exp, ean: m.code, extra: m.lot ? { lot: m.lot } : {}, ...(m.sn ? { sn: m.sn } : {}) }); break; }
     case 'car-paper': carPaper(loc(id), el.dataset.k); break;
     case 'car-talon': readTalon(loc(id)); break;
     case 'tire-del': { const t = itemOf(id); if (t && await sure(`Ștergi setul „${t.name}”?`, 'Șterge', { danger: true, text: BIN_TEXT })) await delItem(t, 'Setul e șters. Stă 30 de zile în coșul de gunoi.', render); break; }
