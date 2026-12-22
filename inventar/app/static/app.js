@@ -2807,7 +2807,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.3</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.4</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {

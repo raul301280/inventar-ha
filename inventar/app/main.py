@@ -351,6 +351,9 @@ async def api_already(request: Request):
 _sync_pending = asyncio.Event()
 
 
+_midnight = {"h": None}   # the next sync after midnight, so „expiră pe” turns into „a expirat pe” the day after
+
+
 async def jarvis_sync_loop():
     """Mirror the items into the todo list Jarvis' script "Unde găsesc ceva" already searches. Only what the whole
     family sees goes there (the list is visible to everyone in Home Assistant): Comun and shared profiles."""
@@ -367,10 +370,14 @@ async def jarvis_sync_loop():
         try:
             snap = snapshot("")
             want = {}
+            today = dt.date.today()
             for it in snap["items"]:
                 if it.get("kind") == kinds_mod.TASK:   # a job for a car, not a thing to find
                     continue
                 where = it["path"] or "fără loc"
+                note = rem_mod.shelf_note(it, today)   # 1.5.4: Jarvis can say whether it is still good
+                if note:
+                    where += f" ({note})"
                 if it["out_note"]:
                     where += f" (scos: {it['out_note']})"
                 if it.get("note"):
@@ -403,6 +410,12 @@ async def jarvis_sync_loop():
                             json={"entity_id": JARVIS_TODO, "item": summary, "description": desc},
                         )
             fails = 0
+            # once more just after midnight: what expired today is said as expired from tomorrow on
+            now = dt.datetime.now()
+            nxt = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(0, 5))
+            if _midnight["h"]:
+                _midnight["h"].cancel()
+            _midnight["h"] = asyncio.get_running_loop().call_later((nxt - now).total_seconds(), _sync_pending.set)
         except Exception as e:  # never kill the loop; Home Assistant may still be starting: try again a bit later
             fails += 1
             print("jarvis sync error:", e, flush=True)
