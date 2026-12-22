@@ -1214,6 +1214,28 @@ def item_facts(it: dict, by_id: dict) -> str:
     return "\n".join(lines)
 
 
+@app.post("/api/cars/{cid}/talon")
+async def api_car_talon(cid: int):
+    """1.5.1: the AI reads the technical data from the photos of the talon, on the user's request only (the talon
+    is otherwise kept away from the AI). Nothing is saved here: the app shows what was read and saves it after „Da”."""
+    car = db.location(cid)
+    if not car or car.get("kind") != "car":
+        raise HTTPException(404, "Mașina nu există")
+    tal = next((i for i in db.items() if i.get("kind") == "act" and (i.get("extra") or {}).get("doctype") == "talon"
+                and str((i.get("extra") or {}).get("car")) == str(cid)), None)
+    if not tal:
+        raise HTTPException(404, "Fotografiază întâi talonul")
+    files = ([tal["photo"]] if tal.get("photo") else []) + [p["file"] for p in db.photos().get(tal["id"], [])]
+    imgs = [ai_jpeg((PHOTOS / Path(f).name).read_bytes(), 1600) for f in files[:3] if (PHOTOS / Path(f).name).exists()]
+    if not imgs:
+        raise HTTPException(404, "Talonul nu are poze")
+    res = await ask(ai_mod.TALON, imgs)
+    tech = kinds_mod.clean_tech(res if isinstance(res, dict) else {})
+    if not tech:
+        raise HTTPException(422, "Nu am putut citi talonul. Încearcă o poză mai clară, fără reflexii.")
+    return {"tech": tech}
+
+
 @app.post("/api/ai/ad/{iid}")
 async def api_ai_ad(iid: int, request: Request):
     """Something to sell: the AI writes the Kleinanzeigen ad (title, text in German, condition, a price to start from).
@@ -1639,6 +1661,32 @@ def _label(code, title, sub, color, w, h, pads):
             + '</div></div>')
 
 
+DOC_WORDS = {"factura": "facturi", "bon": "bonuri", "contract": "contracte", "asigurare": "asigurări", "talon": "talon",
+             "carte": "cartea mașinii", "scrisoare": "scrisori", "banca": "bancă", "taxe": "taxe", "salariu": "salariu",
+             "medical": "acte medicale", "oficial": "acte oficiale", "garantie": "garanții"}
+
+
+def folder_inside(l, locs, items):
+    """The same words as the app's label: the folder's sections, else the kinds of papers in it, else a few names."""
+    kids = [k for k in locs if k.get("parent_id") == l["id"]]
+    if kids:
+        names = [k.get("theme") or k["name"] for k in kids]
+        return ", ".join(names[:4]) + ("…" if len(names) > 4 else "")
+    ids, todo = {l["id"]}, [l["id"]]
+    while todo:
+        pid = todo.pop()
+        for k in locs:
+            if k.get("parent_id") == pid and k["id"] not in ids:
+                ids.add(k["id"]); todo.append(k["id"])
+    its = [i for i in items if i.get("location_id") in ids]
+    words = []
+    for i in its:
+        w = DOC_WORDS.get((i.get("extra") or {}).get("doctype"))
+        if w and w not in words:
+            words.append(w)
+    return ", ".join(words[:4]) if words else ", ".join(i["name"] for i in its[:3])
+
+
 @app.get("/labels", response_class=HTMLResponse)
 def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt: str = "", start: int = 1,
            dx: str = "", dy: str = "", gx: str = "", gy: str = "", test: int = 0, codes: str = ""):
@@ -1693,7 +1741,11 @@ def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt:
             if not l.get("code") or l["kind"] == "site" or (want and l["id"] not in want):
                 continue
             site = db.site_of(l["id"], by_id) or {}
-            cells.append((l["code"], l["theme"] or l["name"], db.path_of(l["parent_id"], by_id),
+            title = l["theme"] or l["name"]
+            if l["kind"] == "folder":   # 1.5.1: a folder's label says what is in it
+                inside = folder_inside(l, locs, _items)
+                title = f"{title}: {inside}" if inside else title
+            cells.append((l["code"], title, db.path_of(l["parent_id"], by_id),
                           SITE_COLORS.get((site.get("code") or "").upper(), "#14181C")))
     per = cols * rows
     start = max(1, min(int(start or 1), per))

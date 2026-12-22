@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.5.1
+
+- Pagina mașinii are lista „Seturi de roți”: unde e fiecare set (pe mașină sau
+  depozitat) și butoanele „Modifică” și „Șterge” (în coș, cu „Anulează”).
+- „Citește datele tehnice din talon”: AI-ul citește, doar când îl rogi, VIN-ul,
+  prima înmatriculare, HSN/TSN, puterea, cilindreea și mărimile anvelopelor.
+  Nu copiază numele și adresa proprietarului. Datele se pun pe pagina mașinii
+  doar după „Da”.
+- Un set de roți a cărui mărime nu e în talon e semnalat până spui „Sunt
+  permise”.
+- „În caz de accident sau pană”: 112, 110, telefonul de asistență al
+  asigurării, polița, numărul, VIN-ul și ce ai de făcut. Merge și fără semnal.
+- Cartea mașinii: „La bancă: mașina e finanțată” (cu banca și data ultimei
+  rate, ca memento s-o ceri înapoi) sau „Nu știu încă”.
+- Etichetă pentru dosar: scrie ce e în el (secțiunile sau felul actelor) și unde
+  îi e locul (sertarul, dulapul). „Etichetă” e acum pe pagina oricărui loc; unul
+  fără cod primește întâi următorul cod liber.
+- Pe pagina unui sertar, raft sau dulap: ce a expirat și ce expiră în următoarele
+  30 de zile (medicamente, spray-uri, vopsele), cu data. Atingi un rând și se
+  deschide lucrul.
+- O poză se deschide mare la atingere: „Mărește” sau dublu-clic pentru detalii,
+  ‹ › sau glisare pentru poza următoare (de exemplu verso-ul talonului).
+
 ## 1.5.0
 
 - Coș de gunoi: ce ștergi stă 30 de zile acolo și îl poți pune la loc;

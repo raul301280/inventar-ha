@@ -86,16 +86,29 @@ const InvPrint = (() => {
     g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText(lab.code, px + pad, ty + Math.round(ph / 2 + fs * 0.36)); g.fillStyle = '#000';
     // what is inside, then where the box lives
     const subFs = Math.round(Math.max(9, (portrait ? 3.4 : 3.2) * dpmm));
-    const top = ty + ph + Math.round(0.9 * dpmm), bottom = ty + th - (lab.sub ? Math.round(subFs * 1.25) : 0);
+    // where it lives: one line; a long place (a folder: „Sertarul 1 · Dulap dosare · Casă”) gets a smaller font,
+    // then a second line, never a word cut in two
+    let subs = [], sf = subFs;
+    if (lab.sub) {
+      g.font = `600 ${sf}px ${FONT}`;
+      while (sf > Math.round(2.6 * dpmm) && g.measureText(lab.sub).width > tw) { sf--; g.font = `600 ${sf}px ${FONT}`; }
+      const parts = lab.sub.split(' · ');
+      for (const part of parts) {
+        const cur = subs.length ? subs[subs.length - 1] + ' · ' + part : part;
+        if (subs.length && g.measureText(cur).width <= tw) subs[subs.length - 1] = cur;
+        else if (subs.length < 2) subs.push(part); else break;
+      }
+      subs = subs.map(x => { while (x.length > 1 && g.measureText(x).width > tw) x = x.slice(0, -1); return x; });
+    }
+    const top = ty + ph + Math.round(0.9 * dpmm), bottom = ty + th - (subs.length ? Math.round(sf * 1.2 * subs.length) : 0);
     if (lab.title) {
       const f = fit(g, lab.title, tw, bottom - top, Math.round((portrait ? 8 : 4.4) * dpmm), Math.round(2.6 * dpmm), 700);
       g.textAlign = centre ? 'center' : 'left';
       f.lines.forEach((l, i) => g.fillText(l, centre ? tx + tw / 2 : tx, top + f.fs * 0.92 + i * f.lh));
     }
-    if (lab.sub) {
-      g.font = `600 ${subFs}px ${FONT}`; g.textAlign = centre ? 'center' : 'left';
-      let s = lab.sub; while (s.length > 1 && g.measureText(s).width > tw) s = s.slice(0, -1);
-      g.fillText(s, centre ? tx + tw / 2 : tx, ty + th - Math.round(subFs * 0.2));
+    if (subs.length) {
+      g.font = `600 ${sf}px ${FONT}`; g.textAlign = centre ? 'center' : 'left';
+      subs.forEach((x, k) => g.fillText(x, centre ? tx + tw / 2 : tx, ty + th - Math.round(sf * 0.2) - (subs.length - 1 - k) * Math.round(sf * 1.2)));
     }
     const d = g.getImageData(0, 0, W, H), p = d.data;
     for (let i = 0; i < p.length; i += 4) { const v = p[i] * 0.299 + p[i + 1] * 0.587 + p[i + 2] * 0.114 < 150 ? 0 : 255; p[i] = p[i + 1] = p[i + 2] = v; p[i + 3] = 255; }

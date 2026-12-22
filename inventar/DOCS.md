@@ -79,6 +79,10 @@ Cod nou și etichetă, de lipit înăuntru” îi dă următorul cod liber și d
 tipărirea. Când deschizi sertarul, scanezi eticheta din el, fără s-o cauți pe
 cea a dulapului.
 
+**Etichetă pentru dosar:** pe pagina dosarului, „Etichetă”. Pe ea scrie ce e în
+dosar (secțiunile lui sau felul actelor: facturi, asigurări…) și unde îi e locul
+(sertarul și dulapul), ca să știi unde îl pui înapoi.
+
 **Cu camera telefonului:** în Setări › „Codul QR de pe etichete”:
 
 - **Camera telefonului** (implicit): codul QR e un link de etichetă Home
@@ -261,6 +265,10 @@ de expirare și lotul: îl citești cu „Scanează”. „L-am deschis azi” n
 iar aplicația îți amintește când nu mai e bun. Un medicament expirat nu se
 aruncă în chiuvetă sau la WC: întrebi la farmacie unde îl duci.
 
+Pe pagina sertarului cu medicamente (și a dulapului în care e) vezi sus ce a
+expirat (în roșu) și ce expiră în următoarele 30 de zile, cu data. Merge la fel
+pentru spray-uri, vopsele sau orice are o dată de expirare.
+
 ## Mașini și roți
 
 În „Mașini și roți” adaugi fiecare mașină: numărul, luna TÜV-ului, ultimul schimb
@@ -291,7 +299,14 @@ când în când, aplicația estimează când vine schimbul de ulei.
   le vede. La asigurare pui firma, până când e valabilă și telefonul de
   asistență, care se poate suna direct de pe pagina mașinii.
 - **Seturi de roți:** când adaugi al doilea set, aplicația te întreabă care e
-  montat și unde stă celălalt.
+  montat și unde stă celălalt. În lista „Seturi de roți” fiecare set are
+  „Modifică” și „Șterge”.
+- **Datele din talon:** „Citește datele tehnice din talon” trimite pozele
+  talonului o dată la AI (prin Google), doar când apeși. Se iau doar datele
+  mașinii, nu numele și adresa, și se pun pe pagină după „Da”. Un set de roți cu
+  altă mărime decât cea din talon e semnalat până spui „Sunt permise”.
+- **În caz de accident sau pană:** pe pagina mașinii, cu 112, 110, asistența
+  asigurării și datele de care ai nevoie la telefon.
 
 ## Mementouri pe telefon
 

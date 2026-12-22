@@ -488,6 +488,23 @@ Răspunde DOAR cu JSON:
   "shopping": [{{"size": "L", "count": 6}}], "tips": ["..."]}}"""
 
 
+TALON = """Ai pozele unui certificat de înmatriculare german, partea I („Zulassungsbescheinigung Teil I”,
+„Fahrzeugschein”): fața și poate verso. Citește DOAR datele tehnice ale mașinii.
+NU scrie niciodată numele, adresa, data nașterii sau alte date ale proprietarului (câmpurile C.1, C.4 și altele).
+Răspunde doar cu JSON, exact cu aceste chei:
+{{"vin": "câmpul E, numărul de identificare, 17 caractere",
+ "first_reg": "câmpul B, prima înmatriculare, ca YYYY-MM-DD",
+ "make": "câmpul D.1, marca",
+ "model": "câmpul D.3, numele comercial",
+ "hsn": "câmpul 2.1, 4 cifre",
+ "tsn": "câmpul 2.2, primele 3 caractere",
+ "kw": "câmpul P.2, puterea în kW (doar primul număr)",
+ "ccm": "câmpul P.1, cilindreea în cm³",
+ "fuel": "câmpul P.3, în română: benzină, motorină, electric, hibrid benzină, hibrid motorină, GPL",
+ "tyres": ["mărimile din câmpurile 15.1 și 15.2, de exemplu 205/55 R16 91V"],
+ "color": "câmpul R, culoarea, în română"}}
+Ce nu se vede clar rămâne gol ("" sau []). Nu ghici și nu completa din ce știi despre model."""
+
 RECEIPT = """Ai poza unui bon de casă sau a unei facturi (poate fi în germană sau română).
 Obiectul din inventar pentru care e bonul: "{item}".
 Răspunde DOAR cu JSON valid:

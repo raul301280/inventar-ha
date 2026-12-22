@@ -34,6 +34,8 @@ KINDS = {
             {"k": "pressure", "label": "Presiune (bar)", "placeholder": "2,3 față / 2,1 spate"},
             {"k": "torque", "label": "Strângere (Nm)", "type": "number", "step": "5"},
             {"k": "km_total", "label": "Km făcuți cu ele (aprox.)", "type": "number", "step": "100"},
+            # 1.5.1: a size that is not in the car's papers, allowed by the user (CoC, ABE)
+            {"k": "size_ok", "label": "Mărimea e permisă la mașină, chiar dacă nu e în talon", "type": "check", "ai": False},
         ],
     },
     "filament": {
@@ -346,4 +348,55 @@ def clean_car(extra):
         log.append(e)
     if log:
         out["log"] = sorted(log, key=lambda e: e["date"])[-200:]
+    t = clean_tech(extra.get("tech"))
+    if t:
+        out["tech"] = t
+    return out
+
+
+TIRE = re.compile(r"(\d{3})\s*/\s*(\d{2})\s*Z?R\s*F?\s*(\d{2}(?:[.,]5)?)", re.I)
+
+
+def tire_size(v):
+    """205/55 R16 91V → 205/55 R16 (what has to match between a set of wheels and the car's papers)."""
+    m = TIRE.search(str(v or ""))
+    return f"{m.group(1)}/{m.group(2)} R{m.group(3).replace(',', '.')}" if m else ""
+
+
+def clean_tech(t):
+    """1.5.1: the technical data of a car, read from its registration paper (talon) and approved by the user.
+    Only the car's own data: never the owner (name, address)."""
+    if not isinstance(t, dict):
+        return {}
+    out = {}
+    vin = re.sub(r"[^A-Z0-9]", "", str(t.get("vin") or "").upper())
+    if len(vin) == 17 and not re.search(r"[IOQ]", vin):
+        out["vin"] = vin
+    hsn = re.sub(r"\D", "", str(t.get("hsn") or ""))
+    if len(hsn) == 4:
+        out["hsn"] = hsn
+    tsn = re.sub(r"[^A-Z0-9]", "", str(t.get("tsn") or "").upper())[:3]
+    if len(tsn) == 3:
+        out["tsn"] = tsn
+    d = _date(t.get("first_reg"))
+    if d and len(str(t.get("first_reg"))) >= 10:
+        out["first_reg"] = d
+    for k, n in (("make", 40), ("model", 60), ("fuel", 30), ("color", 30)):
+        v = " ".join(str(t.get(k) or "").split())[:n]
+        if v:
+            out[k] = v
+    for k, lo, hi in (("kw", 5, 2000), ("ccm", 50, 10000)):
+        try:
+            v = int(float(str(t.get(k) or "").replace(",", ".").split()[0]))
+        except (ValueError, IndexError):
+            continue
+        if lo <= v <= hi:
+            out[k] = v
+    tyres = []
+    for v in t.get("tyres") or []:
+        sz = tire_size(v)
+        if sz and sz not in tyres:
+            tyres.append(sz)
+    if tyres:
+        out["tyres"] = tyres[:4]
     return out
