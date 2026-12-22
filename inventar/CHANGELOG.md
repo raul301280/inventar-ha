@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.1
+
+- Roțile la mașină: când adaugi al doilea set (de exemplu de iarnă și de vară),
+  aplicația nu le mai pune pe amândouă pe mașină. Dacă pe mașină e deja un set,
+  te întreabă care e montat acum și unde stau celelalte (garaj, Keller, hală).
+  Un set nou e propus lângă celelalte roți depozitate.
+- „Roți schimbate” merge și la seturile adăugate înainte, care apăreau toate pe
+  mașină: alegi o dată care e montat și unde stau celelalte, apoi schimbul merge
+  normal.
+
 ## 1.4.0
 
 - Aplicația e mai compactă, cu mai puțin scris. Pe pagina unui loc stau sus doar
