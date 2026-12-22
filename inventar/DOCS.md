@@ -160,6 +160,11 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
   câte rafturi și sertare are; se fac singure, numărate de sus (dulap) sau de jos
   (raft). Apoi „Poză la loc” pentru tot dulapul și „Poze la rafturi, pe rând”;
   cu „Arată pe poză unde e fiecare” atingi pe poză raftul sau sertarul.
+- **Încă un raft:** „+ Raft” (sau „+ Sertar”, „+ Nivel”) pe pagina dulapului.
+  Dacă lipsește unul la mijloc (de ex. ai șters Raftul 3), te întreabă dacă îl
+  pui la loc sau adaugi unul nou după ultimul. La „Editează” schimbi al câtelea
+  raft e: dacă numărul e luat, le renumerotează pe celelalte sau le schimbă între
+  ele. Numele „Raftul 3” se schimbă singur cu numărul; un nume pus de tine rămâne.
 - **Zonă:** pentru ce nu încape în cutii (cort, mese, scaune), la hală sau în
   garaj. **Plasă/sac** pentru textile, **Husă/geantă** pentru undițe sau scule,
   **Dosar** pentru acte.

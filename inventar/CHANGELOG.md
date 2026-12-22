@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.3.3
+
+- Un raft sau un sertar șters se poate pune la loc cu numărul lui. Dacă lipsește
+  Raftul 3, „+ Raft” întreabă: „Raftul 3, la locul lui” sau „Raftul 7, unul nou
+  sub Raftul 6”. Înainte punea mereu Raftul 7. La fel la sertare și la nivelurile
+  unui raft deschis.
+- Un raft nou făcut din formular ia tot primul număr liber.
+- La „Editează” poți schimba al câtelea raft e. Numele dat de aplicație
+  („Raftul 7”) se schimbă odată cu numărul. Dacă numărul e deja luat, aplicația
+  întreabă: le renumerotează pe celelalte (3 → 4, 4 → 5…) sau le schimbă între
+  ele. Numele puse de tine rămân. Ce e pe rafturi rămâne pe ele.
+- Textul lung din ferestrele cu întrebări nu mai iese din buton: butoanele cresc
+  după text, iar răspunsurile lungi stau unul sub altul, pe toată lățimea.
+- Întrebările scriu corect: „Ștergi locația «Casă»?”, „Ce fac cu ce e în
+  dulapul «…»?”, „Unde muți cutia…?”, „Șterge dulapul”.
+
 ## 1.3.2
 
 - „Scanează” în aplicația Home Assistant de pe telefon deschide scanerul de
