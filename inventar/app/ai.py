@@ -251,7 +251,7 @@ class AI:
 # ---------------- prompts ----------------
 
 KIND_WORD = {"room": "cameră", "zone": "zonă", "cupboard": "dulap", "shelf": "raft", "drawer": "sertar", "box": "cutie",
-             "folder": "dosar", "car": "mașină"}
+             "folder": "dosar", "car": "mașină", "door": "ușă de dulap", "vitrine": "vitrină"}
 
 
 def kind_word(l):
@@ -362,7 +362,8 @@ def kinds_prompt(kinds):
         "e, după ce scrie pe cutie (Anwendungsgebiete, „bei Kopfschmerzen, Fieber”) sau, dacă nu scrie, după substanța activă "
         "cunoscută (ex. paracetamol → \"dureri, febră\"); dacă nu știi sigur, lasă gol; substance = substanța activă și doza; "
         "pao_days = câte zile e bun după prima deschidere, dacă scrie („nach Anbruch 6 Monate haltbar” → 180, "
-        "„4 Wochen” → 28); lot = numărul lotului (Ch.-B., Lot). Descrierea, în română: pentru ce e (ex. "
+        "„4 Wochen” → 28); lot = numărul lotului (Ch.-B., Lot); pack = câte bucăți are cutia plină (comprimate, capsule, "
+        "plicuri), dacă scrie („20 Filmtabletten” → 20, „12 comprimate filmate” → 12). Descrierea, în română: pentru ce e (ex. "
         "\"Pentru dureri de cap și febră.\"). Fără sfaturi de dozare.\n"
         "Pentru acte (facturi, contracte, scrisori, bonuri, certificate) citește documentul: from = cine l-a emis, "
         "date = data lui (YYYY-MM-DD), amount = suma totală în €, ref = numărul facturii, contractului sau de client; "
@@ -504,6 +505,29 @@ Răspunde doar cu JSON, exact cu aceste chei:
  "tyres": ["mărimile din câmpurile 15.1 și 15.2, de exemplu 205/55 R16 91V"],
  "color": "câmpul R, culoarea, în română"}}
 Ce nu se vede clar rămâne gol ("" sau []). Nu ghici și nu completa din ce știi despre model."""
+
+FRONT = """Cineva descrie un dulap văzut din față (sau ai poza lui): uși, sertare, o vitrină, pe una sau mai multe coloane.
+Ce a scris (în română, poate fără diacritice și cu greșeli de scriere): „{text}”
+Desenează-l ca JSON: coloanele de la stânga la dreapta, în fiecare coloană ce se vede de sus în jos.
+Răspunde DOAR cu JSON, exact așa:
+{{"parts": [{{"col": 1, "text": "ușă sus cu 2 sertare"}}, {{"col": 1, "text": "un sertar"}}, {{"col": 2, "text": "vitrină"}}],
+ "cols": [[{{"k": "door", "drawers": 2, "shelves": 0}}, {{"k": "drawer"}}], [{{"k": "vitrine", "shelves": 0}}]]}}
+- "parts": întâi împarte ce a scris în bucăți, în ordine și fără să sari nimic: câte o bucată pentru fiecare ușă, sertar (sau
+  câteva sertare spuse deodată) și vitrină, cu coloana ei (1 = cea din stânga). Sertarele „în” sau „din spatele” unei uși țin
+  de bucata ușii. Dintr-o poză: ce vezi, scris de tine.
+- "cols": apoi desenul, bucată cu bucată. "k": "door" pentru o ușă (cu ce e în spatele ei: "drawers" = câte sertare,
+  "shelves" = câte rafturi), "drawer" pentru un sertar care se vede din față, "vitrine" pentru o vitrină sau o ușă de sticlă
+  ("shelves" = rafturile de sticlă, dacă se spun sau se văd).
+- „ușă cu 2 sertare (în ea)” = o ușă cu "drawers": 2, NU două sertare separate. Ce nu se spune sau nu se vede: 0.
+- Numerele pot fi scrise cu litere și fără diacritice: „un”, „o” = 1, „doua”, „două” = 2, „trei” = 3, „patru” = 4, „cinci” = 5.
+- „pe mijloc”, „la mijloc” poate fi coloana din mijloc („pe mijloc o vitrină”) sau rândul din mijloc al aceleiași coloane
+  („un sertar pe mijloc”): alege după sens. „La fel”, „la fel ca în stânga” = aceeași coloană încă o dată; „iarăși o ușă…”
+  = încă un lucru ca cel de dinainte, acolo unde spune (în aceeași coloană sau în coloana nouă).
+- Exemplu: „în stânga o vitrină; în dreapta sus o ușă cu 2 sertare în ea, dedesubt trei sertare, jos iarasi o usa cu doua sertare” →
+  {{"parts": [{{"col": 1, "text": "o vitrină"}}, {{"col": 2, "text": "sus o ușă cu 2 sertare în ea"}}, {{"col": 2, "text": "dedesubt trei sertare"}},
+   {{"col": 2, "text": "jos iarasi o usa cu doua sertare"}}],
+   "cols": [[{{"k": "vitrine"}}], [{{"k": "door", "drawers": 2}}, {{"k": "drawer"}}, {{"k": "drawer"}}, {{"k": "drawer"}}, {{"k": "door", "drawers": 2}}]]}}
+- Dintr-o poză: doar ce se vede pe fața dulapului; ușile închise au 0 sertare și 0 rafturi."""
 
 RECEIPT = """Ai poza unui bon de casă sau a unei facturi (poate fi în germană sau română).
 Obiectul din inventar pentru care e bonul: "{item}".

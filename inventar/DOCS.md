@@ -103,6 +103,8 @@ Cu „Scanează” citești și codul de bare de pe un produs sau de pe cutia lu
 aplicația spune ce produs e (din Open Food Facts, Open Products Facts, Open
 Beauty Facts sau UPCitemdb), dacă îl ai deja și unde. Îl adaugi cu o atingere,
 cu poza produsului. Codul rămâne la obiect, deci data viitoare îl găsește direct.
+„Caută codul … pe internet ↗” îl caută pe Google când nu e în baze; un cod
+negăsit e căutat din nou în bazele de produse după o zi.
 
 În aplicația Home Assistant de pe telefon, „Scanează” deschide scanerul de coduri
 al aplicației, care merge și acasă, pe adresa http. „Scriu codul” din scaner te
@@ -199,6 +201,20 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
   pui la loc sau adaugi unul nou după ultimul. La „Editează” schimbi al câtelea
   raft e: dacă numărul e luat, le renumerotează pe celelalte sau le schimbă între
   ele. Numele „Raftul 3” se schimbă singur cu numărul; un nume pus de tine rămâne.
+- **Dulap cu uși, sertare și vitrină:** pe pagina dulapului, „⋯ Mai mult” ›
+  „Forma dulapului” (sau, la „Loc nou”, „Cum arată din față: Uși, sertare,
+  vitrină”). Scrii cum arată, coloană cu coloană, de la stânga la dreapta și de
+  sus în jos (de ex. „în stânga sus o ușă cu 2 sertare, dedesubt un sertar; în
+  dreapta o vitrină”) și apeși „Desenează-l”: îl desenează telefonul, și fără
+  semnal. Dacă n-a înțeles tot, „Întreabă AI-ul” trimite textul la AI. Mai poți
+  face o poză din față cu „Din poză” (merge la AI) sau îl faci de mână: „+ Ușă”,
+  „+ Sertar”, „+ Vitrină”, „Încă o coloană”, „Copiază”. Verifici
+  desenul și apeși „Creează ușile și sertarele”: ușile primesc nume ca „Ușa de
+  sus din stânga”, iar sertarele din spatele lor „Sertarul 1”, „Sertarul 2”.
+  Pe pagina dulapului atingi pe desen o ușă sau un sertar și vezi ce e înăuntru;
+  pe pagina unui lucru și la „Cum ajungi” locul lui e colorat pe desen.
+  „Etichete pentru uși și sertare” scoate câte o etichetă pentru fiecare, de lipit
+  înăuntru. „Schimbă forma” o modifică oricând; ce are lucruri în el nu se șterge.
 - **Zonă:** pentru ce nu încape în cutii (cort, mese, scaune), la hală sau în
   garaj. **Plasă/sac** pentru textile, **Husă/geantă** pentru undițe sau scule,
   **Dosar** pentru acte.
@@ -264,6 +280,11 @@ Nu dă sfaturi de dozare. Codul pătrat de pe cutie (DataMatrix) are data exact�
 de expirare și lotul: îl citești cu „Scanează”. „L-am deschis azi” notează ziua,
 iar aplicația îți amintește când nu mai e bun. Un medicament expirat nu se
 aruncă în chiuvetă sau la WC: întrebi la farmacie unde îl duci.
+
+Când scanezi un medicament apare butonul mare „Prospect și detalii pe internet
+↗”: caută prospectul după nume sau, la cutiile din Germania, după numărul PZN,
+chiar dacă produsul nu e în nicio bază de date. Codul pătrat de pe aceste cutii
+are numărul PZN, data de expirare, lotul și seria; aplicația le citește pe toate.
 
 Pe pagina sertarului cu medicamente (și a dulapului în care e) vezi sus ce a
 expirat (în roșu) și ce expiră în următoarele 30 de zile, cu data. Merge la fel

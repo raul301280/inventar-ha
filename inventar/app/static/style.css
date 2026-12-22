@@ -20,6 +20,7 @@ a{color:inherit}
 .row{display:flex;gap:10px;align-items:center}.col{display:flex;flex-direction:column;gap:8px}
 .grow{flex:1;min-width:0}.muted{color:var(--muted);font-size:14px}.small{font-size:13px}
 .i-acc{color:var(--acc)}.i-muted{color:var(--muted)}
+.btn.pri .i-acc{color:currentColor}   /* 1.5.2: icon on a filled button */
 .top{display:flex;justify-content:space-between;align-items:center;gap:10px}
 .pill{font-size:12px;font-weight:600;padding:6px 10px;border-radius:99px;background:var(--pill);color:var(--pillink);white-space:nowrap}
 .pill.off{background:var(--warnbg);color:var(--warn)}
@@ -489,3 +490,45 @@ button.link{border:0;background:none;padding:0;font:inherit;font-size:13px;color
 .exp-row:first-child{border-top:0}
 .exp-row b{font-weight:600;min-width:0}
 .exp-row.gone .small{color:var(--danger);font-weight:700}
+/* 1.5.2: a cupboard drawn from the front: doors, drawers, a vitrine, in columns */
+.front{display:flex;gap:5px;padding:6px;height:240px;border-radius:12px;background:linear-gradient(var(--plank3),var(--plank1));box-shadow:inset 0 0 0 2px var(--plank2)}
+.front.sm{height:84px;width:124px;flex-shrink:0;padding:3px;gap:3px;border-radius:7px}
+.fcol{display:flex;flex-direction:column;gap:5px;min-width:0}
+.front.sm .fcol{gap:3px}
+.fc{position:relative;flex:3;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;padding:4px;border-radius:6px;background:var(--card);color:var(--ink);text-decoration:none;text-align:center;overflow:hidden;box-shadow:inset 0 0 0 1px var(--line),0 2px 0 var(--plank2)}
+.front.sm .fc{border-radius:3px;padding:0;box-shadow:inset 0 0 0 1px var(--line)}
+.fc.drawer{background:color-mix(in srgb,var(--card) 80%,var(--plank3))}
+.fc.vitrine{background:linear-gradient(135deg,color-mix(in srgb,var(--acc2) 18%,var(--card)) 0 38%,color-mix(in srgb,var(--acc2) 8%,var(--card)) 38% 100%);box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--acc2) 45%,transparent)}
+.fc-t{font-weight:700;font-size:13px;line-height:1.15;max-width:100%;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.fc.drawer .fc-t{font-size:12px;-webkit-line-clamp:1}
+.fc-in{font-size:11.5px;line-height:1.15;color:var(--muted)}
+.fc-n{position:absolute;top:4px;right:4px;font-size:11px;font-weight:700;line-height:17px;padding:0 6px;border-radius:99px;background:var(--acc);color:var(--on-acc)}
+.fc.drawer .fc-n{top:50%;margin-top:-8.5px}
+.fc-h{position:absolute;left:33%;width:34%;bottom:8%;height:3px;border-radius:2px;background:var(--ink);opacity:.5}
+.fc.drawer .fc-h{bottom:auto;top:3px}
+.fc.vitrine .fc-h{display:none}
+.front.sm .fc-h{height:2px}
+.fc.hi{background:var(--acc);color:var(--on-acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 45%,transparent);z-index:1}
+.fc.hi .fc-in{color:inherit;opacity:.85}.fc.hi .fc-h{background:var(--on-acc);opacity:.8}
+.front.sm .fc.hi{animation:fcpulse 1.6s ease-in-out 3}
+@keyframes fcpulse{50%{box-shadow:0 0 0 4px color-mix(in srgb,var(--acc) 60%,transparent)}}
+@media (prefers-reduced-motion:reduce){.front.sm .fc.hi{animation:none}}
+.front-mini{display:flex;align-items:center;gap:12px;padding:8px 10px;background:var(--card);border:1px solid var(--line2);border-radius:14px;text-decoration:none;color:inherit}
+.r-front .front{height:150px;margin-top:6px}
+.r-step .r-front .front.sm{height:64px;width:96px}
+/* „Forma dulapului”: the editor, one card per column */
+.fe-col{background:var(--card);border:1px solid var(--line2);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
+.fe-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding-top:8px;border-top:1px solid var(--line2)}
+.fe-ic{color:var(--acc);display:flex}
+.fe-row select{font:inherit;font-weight:600;font-size:15px;padding:7px 8px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink);width:100%;min-width:0}
+.fe-sub{grid-column:2 / -1;grid-row:2;display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;min-width:0}
+.fe-ns{display:flex;gap:14px}
+.fe-n{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--muted)}
+.fe-n input{width:54px;font:inherit;font-size:16px;padding:6px 8px;border:1px solid var(--line);border-radius:10px;background:var(--field);color:var(--ink)}
+.fe-btns{display:flex;gap:4px}
+.fe-btns .chip{padding:6px 0;width:36px;justify-content:center}
+.fe-btns .chip:disabled{opacity:.3;cursor:default}
+#fe-text{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--field);color:var(--ink);resize:vertical}
+/* 1.5.2: a toast with a button („Anulează”, „Etichete”) is not a button of the action bar (.act): dark, on one row */
+.toast.act,.look-3d .toast.act{flex-direction:row;justify-content:flex-start;min-height:0;padding:10px 16px;border:0;border-radius:12px;background:var(--ink);color:var(--bg);font-size:14px;font-weight:400;line-height:1.4;text-align:left;cursor:default;box-shadow:0 10px 30px -10px var(--shadow);transform:translateX(-50%)}
+.look-3d .toast.act:active{transform:translateX(-50%)}

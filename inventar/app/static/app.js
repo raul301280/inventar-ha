@@ -42,7 +42,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + 
 const toast = (msg, ms = 2600) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), ms); return t; };
 const loc = id => S.locations.find(l => String(l.id) === String(id));
 const sites = () => S.locations.filter(l => l.kind === 'site');
-const KIND = { site: 'Locație', room: 'Cameră', zone: 'Zonă', cupboard: 'Dulap', shelf: 'Raft', drawer: 'Sertar', box: 'Cutie', folder: 'Dosar', car: 'Mașină' };
+const KIND = { site: 'Locație', room: 'Cameră', zone: 'Zonă', cupboard: 'Dulap', shelf: 'Raft', drawer: 'Sertar', box: 'Cutie', folder: 'Dosar', car: 'Mașină', door: 'Ușă', vitrine: 'Vitrină' };
 // a bag (textiles, a vacuum bag) or a case (fishing rods, a drill) is a box with another shape: same code, label and contents
 const BOX_FORMS = { bag: { chip: 'Plasă / sac', Name: 'Plasă', word: 'plasa', ph: 'ex. Haine de iarnă' },
   case: { chip: 'Husă / geantă', Name: 'Husă', word: 'husa', ph: 'ex. Undițe de crap' } };
@@ -50,14 +50,17 @@ const formOf = l => l?.kind === 'box' && BOX_FORMS[l.extra?.form] ? l.extra.form
 const isBag = l => formOf(l) === 'bag';
 const kindName = l => BOX_FORMS[formOf(l)]?.Name || KIND[l?.kind] || 'Loc';
 // inside a sentence, with the article: „Ștergi locația «Casă»?”, „Ce fac cu ce e în dulapul «Living»?”
-const KIND_ART = { site: 'locația', room: 'camera', zone: 'zona', cupboard: 'dulapul', shelf: 'raftul', drawer: 'sertarul', box: 'cutia', folder: 'dosarul', car: 'mașina' };
+const KIND_ART = { site: 'locația', room: 'camera', zone: 'zona', cupboard: 'dulapul', shelf: 'raftul', drawer: 'sertarul', box: 'cutia', folder: 'dosarul', car: 'mașina', door: 'ușa', vitrine: 'vitrina' };
 const kindArt = l => BOX_FORMS[formOf(l)]?.word || KIND_ART[l?.kind] || 'locul';
-const FEM = new Set(['site', 'room', 'zone', 'box', 'car']);   // „în ea” / „în el”, „plină” / „plin”
+const FEM = new Set(['site', 'room', 'zone', 'box', 'car', 'door', 'vitrine']);   // „în ea” / „în el”, „plină” / „plin”
 const kidsOf = id => S.locations.filter(x => String(x.parent_id) === String(id));
 // shelves and drawers of a cupboard, levels of a rack: numbered 1, 2, 3… from the top (cupboards) or from the bottom (racks)
 const LEVEL_KINDS = ['shelf', 'drawer'];
-const UNIT_KINDS = ['cupboard', 'shelf'];
-const orderOf = u => u?.extra?.order || (u?.kind === 'cupboard' ? 'top' : 'bottom');
+// 1.5.2: behind a door of a cupboard, or in a vitrine, there are shelves and drawers too, numbered from the top
+const UNIT_KINDS = ['cupboard', 'shelf', 'door', 'vitrine'];
+const SHELFY = ['cupboard', 'door', 'vitrine'];   // what they hold are „rafturi” (a rack has „niveluri”)
+const shelfy = u => SHELFY.includes(u?.kind);
+const orderOf = u => u?.extra?.order || (shelfy(u) ? 'top' : 'bottom');
 const isLevel = l => !!l && LEVEL_KINDS.includes(l.kind) && !!l.level && UNIT_KINDS.includes(loc(l.parent_id)?.kind);
 const levelKids = u => u ? kidsOf(u.id).filter(isLevel) : [];
 // as seen from the front, top to bottom: the shelves, then the drawers
@@ -72,7 +75,8 @@ const ordM = n => ORD[n] || `al ${n}-lea`;
 function posText(l) {
   const p = loc(l?.parent_id); if (!l || !p) return '';
   const spot = String(l.extra?.spot || '').trim();   // „în spate, lângă ușa mare”
-  if (isLevel(l)) return [`${ordM(+l.level)} ${l.kind === 'drawer' ? 'sertar' : p.kind === 'cupboard' ? 'raft' : 'nivel'} ${orderOf(p) === 'top' ? 'de sus' : 'de jos'}`, spot].filter(Boolean).join(', ');
+  if (isLevel(l)) return [`${ordM(+l.level)} ${l.kind === 'drawer' ? 'sertar' : shelfy(p) ? 'raft' : 'nivel'} ${orderOf(p) === 'top' ? 'de sus' : 'de jos'}`, spot].filter(Boolean).join(', ');
+  if (isFront(l)) return [frontNameOf(l) === l.name ? '' : frontPos(l), spot].filter(Boolean).join(', ');
   if (l.kind === 'box' && p.kind === 'shelf' && (l.level || l.pos)) {
     return [l.level && !isLevel(p) && !levelKids(p).length ? `nivelul ${l.level} de jos` : '', l.pos ? (+l.pos === 1 ? 'prima' : `a ${l.pos}-a`) + ' de la stânga' : '', spot].filter(Boolean).join(', ');
   }
@@ -237,8 +241,9 @@ async function flush() {
     const route = location.hash;
     await loadSnapshot();
     // a screen showing a temporary id now has a real one
-    const m = route.match(/^#(loc|item)\/(tmp-.+)$/);
-    if (m && idmap[m[2]] && m[1] === 'loc') location.hash = '#loc/' + idmap[m[2]];
+    const m = route.match(/^#(loc|item|front)\/(tmp-.+)$/);
+    if (S.front) { if (idmap[S.front.id]) S.front.id = String(idmap[S.front.id]); S.front.cols.forEach(c => c.forEach(f => { if (f.id && idmap[f.id]) f.id = idmap[f.id]; })); }
+    if (m && idmap[m[2]] && (m[1] === 'loc' || m[1] === 'front')) location.hash = `#${m[1]}/${idmap[m[2]]}`;
     else if (m && m[1] === 'item') { const it = S.items.find(i => 'tmp-' + i.client_id === m[2]); if (it) location.hash = '#item/' + it.id; }
     bgRender();
   } catch (e) { console.error('flush', e); if (!e.status) setOnline(false); else toast('Sincronizare: ' + e.message); }
@@ -478,6 +483,8 @@ const I = {
   bag: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 3h6l-1.2 3.2C17 7.6 19.5 11 19.5 15c0 3.6-3 6-7.5 6s-7.5-2.4-7.5-6c0-4 2.5-7.4 5.7-8.8z"/><path d="M9.5 6.4c1.6.6 3.4.6 5 0"/></svg>',
   drawer: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M3 12h18M10 8h4M10 16h4"/></svg>',
   cupboard: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="4" y="2.5" width="16" height="19" rx="1.5"/><path d="M12 2.5v19M10 11v2.5M14 11v2.5"/></svg>',
+  door: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="1.5"/><path d="M15.5 10.5v3"/></svg>',
+  vitrine: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="2.5" width="14" height="19" rx="1.5"/><path d="M5 9h14M5 15h14M8 6.5l2.5-2M8 12.5l3.5-2.5" stroke-width="1.2"/></svg>',
   case: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="2.5" y="9" width="19" height="7" rx="3.5"/><path d="M9 9V7.5h6V9M6 12.5h12"/></svg>',
   folder: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3h9l3 3v15H6z"/><path d="M15 3v3h3M9 3v18M11.5 10h4M11.5 13h4"/></svg>',
   tool: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 0-2-2z"/><path d="M16 4.5l3.5 3.5"/></svg>',
@@ -822,7 +829,7 @@ function kindFields(kind, x, scope) {
       return cs.length ? `<label class="f">${esc(f.label)}<select ${a}><option value="">—</option>${cs.map(c => `<option value="${esc(c.id)}" ${String(v) === String(c.id) ? 'selected' : ''}>${esc(carName(c))}</option>`).join('')}</select></label>`
         : `<div class="muted small" style="align-self:center">Adaugă mașina la „Mașini și roți”, ca s-o poți alege aici.</div>`;
     }
-    if (f.type === 'ref') return '';   // a link kept by the app (the invoice of a job), not typed
+    if (f.type === 'ref' || f.type === 'packs') return '';   // a link kept by the app (the invoice of a job), the boxes of a medicine: not typed here
     if (f.type === 'select') return `<label class="f">${esc(f.label)}<select ${a}><option value=""></option>${f.options.map(([o, l]) => `<option value="${esc(o)}" ${v === o ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
     if (f.type === 'check') return `<label class="chk"><input type="checkbox" ${a} ${v ? 'checked' : ''}><span>${esc(f.label)}</span></label>`;
     const type = f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text';
@@ -973,15 +980,16 @@ function vLoc(id) {
   const docs = isDocPlace(l), lid = esc(l.id);
   const items = S.items.filter(i => String(i.location_id) === String(l.id))
     .sort((a, b) => docs ? String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || b.created - a.created : 0);
-  const kids = kidsOf(l.id), stack = stackOf(l), other = kids.filter(k => !stack.includes(k));
+  const kids = kidsOf(l.id), stack = stackOf(l), other = kids.filter(k => !stack.includes(k) && !isFront(k));
+  const front = l.kind === 'cupboard' ? frontCells(l) : [], fstep = frontStep(l.id);   // 1.5.2: drawn from the front
   const condMode = String(S.condAt) === String(l.id);
   const pt = posText(l);
   const unit = UNIT_KINDS.includes(l.kind) && !isLevel(l);
   const sel = S.sel && String(S.sel.at) === String(l.id);
   const about = [kindName(l) + (pt ? ', ' + pt : ''), l.size && 'mărime ' + l.size, inside(l), l.full && `<b>${fullWord(l)}</b>`, l.conditions, l.season && 'de sezon: ' + l.season, l.level && !isLevel(l) && 'nivelul ' + l.level]
     .filter(Boolean).map(x => /^<b>/.test(x) ? x : esc(x)).join(' · ');
-  const levelWordPl = l.kind === 'cupboard' ? 'Rafturi și sertare' : 'Niveluri';
-  const levelChips = !unit ? '' : l.kind === 'cupboard'
+  const levelWordPl = shelfy(l) ? 'Rafturi și sertare' : 'Niveluri';
+  const levelChips = !unit ? '' : shelfy(l)
     ? `<button class="chip" data-act="l-level" data-k="shelf" data-id="${lid}">${I.plus} Raft</button><button class="chip" data-act="l-level" data-k="drawer" data-id="${lid}">${I.plus} Sertar</button>`
     : `<button class="chip" data-act="l-level" data-k="shelf" data-id="${lid}">${I.plus} Nivel</button>`;
   return `<div class="row">${backBtn(l.parent_id ? '#loc/' + l.parent_id : '#places')}<div class="muted small grow ln">${esc(pathOf(l.parent_id))}</div>${starBtn('l', l.id)}${statusPill()}</div>
@@ -992,6 +1000,7 @@ function vLoc(id) {
       l.kind === 'site' ? '' : actBtn(I.print, 'Etichetă', `data-act="${l.code ? 'l-print' : 'l-code'}" data-id="${lid}"`),
       kids.length || items.length ? actBtn(I.cube, '3D', `href="#view3d/${lid}"`) : '',
       moreBtn('loc', l.id)])}
+    ${fstep ? frontMini(fstep, '#loc/' + (String(fstep.id) === String(l.id) ? fstep.parent_id : fstep.id)) : ''}
     ${l.trip_to ? `<div class="small">Pe lista de drum: du în <b>${esc(pathOf(l.trip_to))}</b></div>` : ''}
     ${l.kind === 'site' ? '' : expiryBlock(l)}
     ${sel ? '' : `<div class="label">Adaugă aici</div><div class="adds">${docs
@@ -999,11 +1008,13 @@ function vLoc(id) {
       : `<button class="btn pri" data-act="l-add" data-id="${lid}">${I.cam}<span>Cu poză</span></button><button class="btn pri" data-act="l-voice" data-id="${lid}">${I.mic}<span>Vocal</span></button>`}
       <button class="btn" data-act="l-child" data-id="${lid}">${I.plus}<span>${docs ? 'Dosar, loc' : 'Cutie, loc'}</span></button></div>`}
     ${placePhoto(l) ? markedPhoto(l) : ''}
-    ${stack.length || unit ? `<div class="row"><h2 class="grow">${levelWordPl}</h2>${levelChips}</div>
-      ${stack.length ? `<div class="stack ${l.kind}">${stack.map(stackRow).join('')}</div>` : `<div class="muted small">${l.kind === 'cupboard' ? 'Niciun raft încă.' : 'Niciun nivel încă.'}</div>`}` : ''}
+    ${front.length ? `<div class="row"><h2 class="grow">Din față</h2><a class="chip" href="#front/${lid}">${I.edit} Schimbă forma</a></div>
+      ${frontHtml(front)}<div class="muted small">Atinge o ușă, un sertar sau vitrina: vezi ce e înăuntru.</div>` : ''}
+    ${stack.length || (unit && !front.length) ? `<div class="row"><h2 class="grow">${levelWordPl}</h2>${levelChips}</div>
+      ${stack.length ? `<div class="stack ${l.kind}">${stack.map(stackRow).join('')}</div>` : `<div class="muted small">${shelfy(l) ? 'Niciun raft încă.' : 'Niciun nivel încă.'}${l.kind === 'cupboard' ? ` Are uși cu sertare în spate sau o vitrină? <a href="#front/${lid}">Desenează-l din față</a>.` : ''}</div>`}` : ''}
     ${sel ? selBlock(l, items, other) : `${other.length ? `<h2>Conține <span class="muted small">${other.length}</span></h2><div class="cards">${other.map(k => locCard(k, null, { path: false })).join('')}</div>` : ''}
     ${items.length ? `<div class="row"><h2 class="grow">${docs ? 'Acte' : 'Obiecte'} <span class="muted small">${items.length}</span></h2><button class="chip ${condMode ? 'on' : ''}" data-act="cond-mode" data-id="${lid}">${condMode ? 'Gata cu stările' : 'Stare la fiecare'}</button></div>
-      ${condMode ? `<div class="list">${items.map(condRow).join('')}</div>` : `<div class="cards">${items.map(it => itemCard(it, '', { here: true })).join('')}</div>`}` : stack.length || other.length ? '' : `<div class="muted">${docs ? 'Niciun act încă.' : FEM.has(l.kind) ? 'Goală încă.' : 'Gol încă.'}</div>`}`}`;
+      ${condMode ? `<div class="list">${items.map(condRow).join('')}</div>` : `<div class="cards">${items.map(it => itemCard(it, '', { here: true })).join('')}</div>`}` : stack.length || other.length || front.length ? '' : `<div class="muted">${docs ? 'Niciun act încă.' : FEM.has(l.kind) ? 'Goală încă.' : 'Gol încă.'}</div>`}`}`;
 }
 // „⋯ Mai mult” on the home screen
 function homeMenu() {
@@ -1020,7 +1031,9 @@ function placeMenu(l) {
   const lid = esc(l.id), docs = isDocPlace(l), kids = kidsOf(l.id), stack = stackOf(l);
   const loose = S.items.filter(i => String(i.location_id) === String(l.id)).length + kids.filter(k => !stack.includes(k)).length;
   return [docs ? mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`) : mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`),
-    stack.length ? mRow(I.image, `Poze la ${l.kind === 'cupboard' ? 'rafturi' : 'niveluri'}, pe rând`, `data-act="l-kidphotos" data-id="${lid}"`) : '',
+    stack.length ? mRow(I.image, `Poze la ${shelfy(l) ? 'rafturi' : 'niveluri'}, pe rând`, `data-act="l-kidphotos" data-id="${lid}"`) : '',
+    l.kind === 'cupboard' ? mRow(I.grid, frontCols(l).length ? 'Schimbă forma dulapului' : 'Forma dulapului: uși, sertare, vitrină', `href="#front/${lid}"`) : '',
+    l.kind === 'cupboard' && frontCols(l).length ? mRow(I.print, 'Etichete pentru uși și sertare', `data-act="front-labels" data-id="${lid}"`) : '',
     mRow(I.cam, placePhoto(l) ? 'Altă poză la loc' : 'Poză la loc', `data-act="l-photo" data-id="${lid}"`),
     placePhoto(l) && kids.length ? mRow(I.pin, 'Arată pe poză unde e fiecare', `href="#marks/${lid}"`) : '',
     mRow(I.check, 'Verifică cu o poză', `data-act="l-scanbox" data-id="${lid}"`),
@@ -1137,7 +1150,8 @@ function routeStep(s, nxt, big) {
   return `<li><a class="r-step" href="#loc/${esc(s.id)}">
     ${ph ? `<span class="r-pic"><img src="${esc(ph)}" alt="" draggable="false">${mark ? `<span class="mk on" style="left:${mark[0]}%;top:${mark[1]}%"></span>` : ''}</span>` : big ? '' : `<span class="r-ico">${s.kind === 'box' ? I[formOf(s) || 'box'] : I[s.kind] || I.shelf}</span>`}
     <span class="col" style="gap:2px"><b>${codeBadge(s)} ${esc(placeTitle(s))}</b><span class="muted small">${esc([kindName(s), posText(s)].filter(Boolean).join(' · '))}</span>
-    ${big && there ? `<span class="small">${mark ? 'Semnul de pe poză: ' : 'Acolo: '}<b>${esc(there)}</b></span>` : ''}</span></a></li>`;
+    ${big && there ? `<span class="small">${mark ? 'Semnul de pe poză: ' : 'Acolo: '}<b>${esc(there)}</b></span>` : ''}
+    ${s.kind === 'cupboard' && isFront(nxt) ? `<span class="r-front">${frontHtml(frontCells(s), { hi: nxt.id, small: !big, links: false })}</span>` : ''}</span></a></li>`;
 }
 function vRoute(id) {
   const it = itemOf(id); if (!it) return `<div class="row">${backBtn()}<h2>Obiectul nu există</h2></div>`;
@@ -1160,6 +1174,280 @@ function vMarks(id) {
     <div class="chips">${ks.map(k => `<button class="chip ${String(k.id) === String(m.cur) ? 'on' : ''}" data-act="mk-cur" data-id="${esc(k.id)}">${m.draft[String(k.id)] ? '✓ ' : ''}${esc(placeTitle(k))}</button>`).join('')}</div>
     <div class="markpic edit" data-act="mk-tap"><img src="${esc(placePhoto(l))}" alt="Poza locului" draggable="false">${Object.entries(m.draft).map(([kid, [x, y]]) => { const k = loc(kid); return k ? `<span class="mk ${String(kid) === String(m.cur) ? 'on' : ''}" style="left:${x}%;top:${y}%">${esc(markLabel(k))}</span>` : ''; }).join('')}</div>
     <div class="grid2"><button class="btn" data-act="mk-clear">Șterge semnul</button><button class="btn pri" data-act="mk-save">Gata</button></div>`;
+}
+
+// ---------------- 1.5.2: a cupboard seen from the front: doors, drawers and a vitrine, in columns ----------------
+// Each one is a place in the cupboard with extra.col (the column, from the left) and extra.row (from the top). Behind
+// a door, or in a vitrine, there are shelves and drawers of their own (Raftul 1, Sertarul 1…, numbered from the top).
+const FRONT_KINDS = ['door', 'drawer', 'vitrine'];
+const FRONT_H = { door: 3, drawer: 1, vitrine: 7 };   // how tall each is drawn
+const isFront = l => !!l && FRONT_KINDS.includes(l.kind) && +l.extra?.col > 0 && loc(l.parent_id)?.kind === 'cupboard';
+// the columns, left to right, each from the top down
+function frontCols(u) {
+  const cols = [];
+  (u ? kidsOf(u.id) : []).filter(isFront).forEach(f => { (cols[+f.extra.col - 1] ||= []).push(f); });
+  return cols.filter(Boolean).map(c => c.sort((a, b) => (+a.extra.row || 0) - (+b.extra.row || 0)));
+}
+const FRONT_NAME = { door: 'Ușa', drawer: 'Sertarul', vitrine: 'Vitrina' };
+const colWord = (i, n) => n < 2 ? '' : i === 0 ? 'din stânga' : i === n - 1 ? 'din dreapta' : n === 3 ? 'din mijloc' : `din coloana ${i + 1}`;
+const rowWord = (i, n, fem) => n < 2 ? '' : i === 0 ? 'de sus' : i === n - 1 ? 'de jos' : n === 3 ? 'din mijloc' : fem ? `a ${i + 1}-a de sus` : `al ${i + 1}-lea de sus`;
+// „Ușa de sus din stânga”, „Sertarul din dreapta”, „Vitrina”: where it is, among the others of its kind
+function frontNames(cols) {
+  return cols.map((col, ci) => col.map(f => {
+    const same = col.filter(x => x.kind === f.kind), elsewhere = cols.some((c, cj) => cj !== ci && c.some(x => x.kind === f.kind));
+    return [FRONT_NAME[f.kind], rowWord(same.indexOf(f), same.length, f.kind !== 'drawer'), elsewhere ? colWord(ci, cols.length) : ''].filter(Boolean).join(' ');
+  }));
+}
+const frontAt = l => { const cols = frontCols(loc(l?.parent_id)); for (const [ci, c] of cols.entries()) { const ri = c.findIndex(x => String(x.id) === String(l.id)); if (ri >= 0) return { cols, ci, ri }; } return null; };
+// the name the app gives it where it is now (a name typed by hand stays)
+const frontNameOf = l => { const a = frontAt(l); return a ? frontNames(a.cols)[a.ci][a.ri] : ''; };
+// „în stânga, sus”: for one renamed by hand
+function frontPos(l) {
+  const a = frontAt(l); if (!a) return '';
+  const n = a.cols.length, m = a.cols[a.ci].length, ci = a.ci, ri = a.ri;
+  return [n < 2 ? '' : ci === 0 ? 'în stânga' : ci === n - 1 ? 'în dreapta' : n === 3 ? 'pe mijloc' : `coloana ${ci + 1}`,
+    m < 2 ? '' : ri === 0 ? 'sus' : ri === m - 1 ? 'jos' : m === 3 ? 'la mijloc' : `${ordM(ri + 1)} de sus`].filter(Boolean).join(', ');
+}
+const innerOf = (f, kind) => levelKids(f).filter(k => (k.kind === 'drawer') === (kind === 'drawer')).length;
+// what the drawing shows of each: the kind (or the name given by hand), what is behind it, how many things are in it
+const frontCells = u => frontCols(u).map(c => c.map(f => ({ id: f.id, kind: f.kind, title: placeTitle(f), label: f.name === frontNameOf(f) ? KIND[f.kind] : placeTitle(f),
+  drawers: innerOf(f, 'drawer'), shelves: innerOf(f, 'shelf'), n: countIn(f.id) })));
+function frontHtml(cols, { hi, small, links = !small } = {}) {
+  return `<div class="front ${small ? 'sm' : ''}">${cols.map(col => `<div class="fcol" style="flex:${col.length === 1 && col[0].kind === 'vitrine' ? .75 : 1}">${col.map(f => {
+    const inner = [f.drawers && nr(+f.drawers, 'sertar', 'sertare'), f.shelves && nr(+f.shelves, 'raft', 'rafturi')].filter(Boolean).join(', ');
+    const body = small ? '' : `<span class="fc-t">${esc(f.label || KIND[f.kind])}</span>${inner ? `<span class="fc-in">${esc(inner)}</span>` : ''}${f.n ? `<span class="fc-n" title="${esc(nr(f.n, 'obiect', 'obiecte'))}">${f.n}</span>` : ''}`;
+    const attrs = `class="fc ${f.kind}${hi != null && String(f.id) === String(hi) ? ' hi' : ''}" style="flex:${FRONT_H[f.kind]}"`;
+    return links && f.id ? `<a ${attrs} href="#loc/${esc(f.id)}" aria-label="${esc(f.title || f.label)}">${body}<i class="fc-h"></i></a>` : `<div ${attrs}>${body}<i class="fc-h"></i></div>`;
+  }).join('')}</div>`).join('')}</div>`;
+}
+// the cupboard drawn small, with that door (or drawer, or vitrine) lit: on the page of what is in it, on the way to a thing
+function frontMini(f, to) {
+  const u = isFront(f) && loc(f.parent_id); if (!u) return '';
+  return `<a class="front-mini" href="${esc(to || '#loc/' + f.id)}">${frontHtml(frontCells(u), { hi: f.id, small: true })}
+    <span class="small grow">În ${esc(kindArt(u))} „${esc(placeTitle(u))}”: <b>${esc(placeTitle(f))}</b>${frontNameOf(f) === f.name ? '' : ` <span class="muted">(${esc(frontPos(f))})</span>`}</span></a>`;
+}
+const frontStep = lid => routeSteps(lid).find(isFront);   // the door, drawer or vitrine on the way to a place
+// „Forma dulapului”: the columns, each from the top down, edited before anything is made
+function frontDraft(u) {
+  return frontCols(u).map(c => c.map(f => {
+    const d = innerOf(f, 'drawer'), sh = innerOf(f, 'shelf');
+    return { id: f.id, kind: f.kind, drawers: d, shelves: sh, min_d: d, min_s: sh, full: countIn(f.id) > 0 || descOf(f.id).some(x => !isLevel(x)) };
+  }));
+}
+function vFront(id) {
+  const u = loc(id); if (!u || u.kind !== 'cupboard') return `<div class="row">${backBtn()}<h2>Dulapul nu există</h2></div>`;
+  if (!S.front || String(S.front.id) !== String(id)) S.front = { id: String(id), text: '', cols: frontDraft(u) };
+  const F = S.front; if (!F.cols.length) F.cols = [[]];
+  const names = frontNames(F.cols), any = F.cols.some(c => c.length), had = frontCols(u).length;
+  const colName = (ci, n) => n < 2 ? 'Dulapul, de sus în jos' : `Coloana ${ci + 1}${ci === 0 ? ', în stânga' : ci === n - 1 ? ', în dreapta' : n === 3 ? ', pe mijloc' : ''}`;
+  const num = (f, ci, ri, k, word, min) => `<label class="fe-n"><input type="number" min="${min || 0}" max="12" inputmode="numeric" data-fe="${k}" data-c="${ci}" data-r="${ri}" value="${+f[k] || 0}" aria-label="${word}"> ${word}</label>`;
+  const row = (f, ci, ri, n) => `<div class="fe-row"><span class="fe-ic">${I[f.kind]}</span>
+    <select data-act="fe-kind" data-c="${ci}" data-r="${ri}" aria-label="Ce e: ${esc(names[ci][ri])}">${FRONT_KINDS.map(k => `<option value="${k}" ${f.kind === k ? 'selected' : ''}>${KIND[k]}</option>`).join('')}</select>
+    <span class="fe-sub"><span class="muted small ln">${esc(f.id && loc(f.id) && loc(f.id).name !== frontNameOf(loc(f.id)) ? placeTitle(loc(f.id)) : names[ci][ri])}${f.full ? ' · are lucruri în ea' : ''}</span>
+      ${f.kind === 'drawer' ? '' : `<span class="fe-ns">${num(f, ci, ri, 'drawers', 'sertare', f.min_d)}${num(f, ci, ri, 'shelves', 'rafturi', f.min_s)}</span>`}</span>
+    <span class="fe-btns"><button class="chip" data-act="fe-up" data-c="${ci}" data-r="${ri}" ${ri ? '' : 'disabled'} aria-label="Mai sus">↑</button><button class="chip" data-act="fe-down" data-c="${ci}" data-r="${ri}" ${ri < n - 1 ? '' : 'disabled'} aria-label="Mai jos">↓</button>${f.full ? '' : `<button class="chip" data-act="fe-rm" data-c="${ci}" data-r="${ri}" aria-label="Scoate">×</button>`}</span></div>`;
+  return `<div class="row">${backBtn('#loc/' + id)}<h2 class="grow">Forma dulapului</h2></div>
+    <div class="muted small">${esc(placeTitle(u))}, văzut din față: coloanele de la stânga la dreapta, în fiecare ce e de sus în jos. Fac din ele ușile, sertarele și vitrina, cu sertarele și rafturile din spatele ușilor.</div>
+    <details class="f" data-d="fe-say" ${any ? '' : 'open'}><summary class="label" style="cursor:pointer">Spune-mi cum arată și îl desenez eu</summary>
+      <div class="col" style="margin-top:8px"><textarea id="fe-text" rows="3" placeholder="ex. în stânga sus o ușă cu 2 sertare, jos 3 sertare; în dreapta o vitrină cu 4 rafturi">${esc(F.text)}</textarea>
+      ${F.busy ? spinner('Îl desenez…') : `<div class="grid2"><button class="btn pri" data-act="fe-ai">Desenează-l</button><button class="btn" data-act="fe-photo">${I.cam}<span>Din poză</span></button></div>`}
+      ${F.asked && !F.busy && online() ? `<div class="row" style="gap:8px;flex-wrap:wrap"><span class="muted small grow">${F.unsure ? 'N-am înțeles tot din cuvinte.' : 'Nu e bine?'}</span><button class="chip" data-act="fe-ask-ai">Întreabă AI-ul</button></div>` : ''}
+      <div class="muted small">Din cuvinte îl desenez pe telefon, și fără semnal. La AI ajung doar poza sau, dacă apeși „Întreabă AI-ul”, textul.</div></div></details>
+    ${any ? frontHtml(F.cols.map(c => c.map(f => ({ ...f, label: KIND[f.kind] }))), { links: false }) : ''}
+    ${F.cols.map((col, ci) => `<div class="fe-col"><div class="row" style="gap:6px"><b class="grow">${colName(ci, F.cols.length)}</b>
+      ${col.length ? `<button class="chip" data-act="fe-copy" data-c="${ci}">Copiază</button>` : ''}
+      ${F.cols.length > 1 && !col.some(f => f.full) ? `<button class="chip" data-act="fe-rmcol" data-c="${ci}" aria-label="Scoate coloana ${ci + 1}">×</button>` : ''}</div>
+      ${col.map((f, ri) => row(f, ci, ri, col.length)).join('') || '<div class="muted small">Goală încă: adaugă de sus în jos.</div>'}
+      <div class="chips">${FRONT_KINDS.map(k => `<button class="chip" data-act="fe-add" data-c="${ci}" data-k="${k}">${I.plus} ${KIND[k]}</button>`).join('')}</div></div>`).join('')}
+    <button class="btn" data-act="fe-addcol">${I.plus} Încă o coloană, în dreapta</button>
+    <button class="btn pri" data-act="fe-save" style="position:sticky;bottom:16px" ${any ? '' : 'disabled'}>${had ? 'Salvează forma' : 'Creează ușile și sertarele'}</button>`;
+}
+const feRead = () => { const t = $('#fe-text'); if (t && S.front) S.front.text = t.value; };
+// 1.5.2: the front of a cupboard read from the person's own words, on the phone: no AI and no signal needed.
+// „ușă sus cu 2 sertare, jos un sertar…; pe mijloc o vitrină; în dreapta la fel” → [[{k, drawers, shelves}]] (as the AI
+// answers), and unsure when some words were not known (then „Întreabă AI-ul” is offered).
+const FW = {
+  num: { un: 1, una: 1, unu: 1, o: 1, doi: 2, doua: 2, trei: 3, patru: 4, cinci: 5, sase: 6, sapte: 7, opt: 8, noua: 9, zece: 10 },
+  door: ['usa', 'usi', 'usile', 'usii', 'usita', 'usite', 'usiti'],
+  drawer: ['sertar', 'sertarul', 'sertare', 'sertarele', 'sertaras', 'sertarase', 'sertaru', 'sertarului'],
+  vitrine: ['vitrina', 'vitrine', 'vitrinei', 'vitrinele'],
+  shelf: ['raft', 'raftul', 'rafturi', 'rafturile', 'polita', 'polite', 'politi'],
+  left: ['stanga'], right: ['dreapta'], mid: ['mijloc', 'mijlocul', 'centru', 'centrul'], next: ['coloana', 'coloane', 'coloanei', 'langa'],
+  top: ['sus', 'deasupra', 'susul'], bottom: ['jos', 'josul'], below: ['dedesubt', 'dedesupt', 'sub', 'dedesuptul'],
+  sep: [',', 'iar', 'apoi', 'dupa', 'urmeaza'],
+  fill: ['si', 'este', 'e', 'sunt', 'are', 'au', 'avem', 'am', 'in', 'ia', 'ea', 'el', 'ei', 'ele', 'la', 'pe', 'de', 'din', 'spate', 'spatele',
+    'interior', 'interiorul', 'inauntru', 'iarasi', 'iarashi', 'nou', 'cam', 'asa', 'arata', 'dulapul', 'dulap', 'dulapului', 'mobila',
+    'partea', 'parte', 'care', 'se', 'afla', 'vede', 'vad', 'mai', 'tot', 'toata', 'ca', 'lui', 'fiecare', 'cate', 'mare', 'mari', 'mic',
+    'mica', 'mici', 'inalt', 'inalta', 'inalte', 'primul', 'prima', 'al', 'a', 'doilea', 'treia', 'treilea', 'rand', 'randul', 'nivel',
+    'etaj', 'acolo', 'aici', 'acelasi', 'aceeasi', 'ce', 'cum', 'deschis', 'deschisa', 'inchis', 'inchisa', 'unde', 'asta', 'plus', 'cu',
+    'fel', 'sticla', 'ultimul', 'ultima', 'apoi', 'dar', 'cel', 'cea', 'putin', 'cele', 'cei', 'mea', 'meu'],
+};
+const near1 = (a, b) => {   // one letter missing, added or changed: „mijoc”, „sertre”
+  const la = a.length, lb = b.length; if (Math.abs(la - lb) > 1 || Math.min(la, lb) < 4) return false;
+  let i = 0, j = 0, d = 0;
+  while (i < la && j < lb) { if (a[i] === b[j]) { i++; j++; continue; } if (++d > 1) return false; if (la > lb) i++; else if (lb > la) j++; else { i++; j++; } }
+  return d + (la - i) + (lb - j) <= 1;
+};
+function fwClass(w) {
+  if (/^\d+$/.test(w)) return 'num';
+  if (w in FW.num) return 'num';
+  const cls = ['door', 'drawer', 'vitrine', 'shelf', 'left', 'right', 'mid', 'next', 'top', 'bottom', 'below', 'sep', 'fill'];
+  for (const c of cls) if (FW[c].includes(w)) return c;
+  for (const c of cls.slice(0, 11)) if (FW[c].some(x => near1(w, x))) return c;
+  return '';
+}
+function parseFront(text) {
+  const toks = norm(text).replace(/(\d+)([a-z])/g, '$1 $2').replace(/[;.!?:()\/\n]+/g, ' , ').replace(/,/g, ' , ').split(/\s+/).filter(Boolean);
+  const cls = toks.map(fwClass), ELEM = ['door', 'drawer', 'vitrine'], POS = ['left', 'right', 'mid', 'next', 'top', 'bottom', 'below'];
+  const cols = [[]], bottom = [false];
+  let unsure = false, num = null, cu = false, group = null, clause = null, pend = [];   // clause: what was named since the last comma
+  const cur = () => cols.length - 1;
+  const newCol = () => { if (cols[cur()].length) { cols.push([]); bottom.push(false); } };
+  const goesNext = (k, marks) => marks.some(m => m === 'right' || m === 'next' || (m === 'left' && cols.length > 1))
+    || (marks.includes('mid') && (k === 'vitrine' || bottom[cur()]))
+    || (marks.includes('top') && bottom[cur()]);
+  // a word of place before a door, drawer or vitrine is about it; after one (before „cu”, a comma or the end), about that one
+  const before = i => { for (let j = i + 1; j < toks.length; j++) { const c = cls[j]; if (ELEM.includes(c) || toks[j] === 'fel') return true; if (c === 'fill' && toks[j] !== 'cu' || c === 'num' || POS.includes(c)) continue; return false; } return false; };
+  const inside = i => toks[i + 1] === 'in' && ['ea', 'ia', 'el', 'spate', 'spatele', 'interior'].includes(toks[i + 2]);
+  for (let i = 0; i < toks.length; i++) {
+    const w = toks[i], c = cls[i];
+    if (!c) { unsure = true; continue; }
+    if (c === 'sep') { cu = false; num = null; clause = null; continue; }
+    if (c === 'num') { if (toks[i - 1] !== 'a') num = Math.min(/^\d+$/.test(w) ? +w : FW.num[w], 12); continue; }   // „a doua coloană” is no count
+    if (w === 'cu') { cu = true; continue; }
+    if (w === 'fel' && toks[i - 1] === 'la') {   // „la fel (ca în stânga)”: that column once more
+      const fromLeft = toks.slice(i + 1, i + 5).includes('stanga') || pend.includes('right');   // „în dreapta la fel”: as on the left
+      const src = cols[cur()].length ? cols[cur()] : cols[cur() - 1] || [];
+      const copy = (fromLeft ? cols[0] : src).map(f => ({ ...f }));
+      if (copy.length) { newCol(); cols[cur()].push(...copy); group = clause = null; }
+      pend = []; while (i + 1 < toks.length && cls[i + 1] !== 'sep') i++;
+      continue;
+    }
+    if (w === 'sticla') { if (group && group[0].k === 'door') group.forEach(f => { f.k = 'vitrine'; delete f.drawers; }); continue; }
+    if (c === 'fill') continue;
+    if (POS.includes(c)) {
+      const m = c === 'bottom' && toks[i - 1] === 'in' ? 'below' : c;   // „în jos” = underneath, not at the very bottom
+      if (before(i) || !clause) { pend.push(m); continue; }
+      // after a door, drawer or vitrine (and before „cu”, a comma or the end): about it
+      if (m === 'bottom') bottom[cur()] = true;
+      if (['right', 'next', 'left'].includes(m) || (m === 'mid' && clause[0].k === 'vitrine')) {
+        const col = cols[cur()];
+        if (col.length > clause.length) { col.splice(col.length - clause.length, clause.length); cols.push([...clause]); bottom.push(false); }
+      }
+      continue;
+    }
+    if (c === 'shelf') {
+      const n = num ?? (w.endsWith('i') || w.endsWith('le') ? 2 : 1); num = null;
+      if (group && group[0].k !== 'drawer') group.forEach(f => { f.shelves = n; }); else unsure = true;
+      continue;
+    }
+    const plural = /(i|e|ele|ile)$/.test(w) && !['usa', 'vitrina'].includes(w);
+    let n = num ?? (plural ? 2 : 1); num = null;
+    if (c === 'drawer' && group && group[0].k !== 'drawer' && (cu || inside(i)) && !group.some(f => f.drawers)) {
+      group.forEach(f => { f.drawers = n; }); continue;   // „ușă cu 2 sertare (în ea)”: the drawers behind that door
+    }
+    if (plural && num === null && !/^\d/.test(toks[i - 1] || '') && !(toks[i - 1] in FW.num)) unsure = true;
+    if (goesNext(c, pend)) newCol();
+    if (pend.includes('bottom')) bottom[cur()] = true;
+    group = clause = Array.from({ length: n }, () => ({ k: c }));
+    cols[cur()].push(...group);
+    pend = []; cu = false;
+  }
+  return { cols: cols.filter(c => c.length), unsure };
+}
+// what the AI drew (from words or a photo) goes into the editor; what is already made keeps its place, and what has
+// things in it is never dropped
+function frontFromAI(cols) {
+  const F = S.front, old = F.cols;
+  F.cols = cols.map((c, ci) => c.map((x, ri) => {
+    const o = old[ci]?.[ri]?.id ? old[ci][ri] : null;
+    return { ...(o || {}), kind: x.k, drawers: Math.max(x.drawers || 0, o?.min_d || 0), shelves: Math.max(x.shelves || 0, o?.min_s || 0) };
+  }));
+  const used = new Set(F.cols.flat().map(f => String(f.id)));
+  old.forEach((c, ci) => c.forEach(f => { if (f.id && f.full && !used.has(String(f.id))) (F.cols[ci] ||= []).push(f); }));
+  for (let i = 0; i < F.cols.length; i++) F.cols[i] ||= [];
+}
+async function readFront(blob, ai) {
+  const F = S.front; if (!F) return; feRead();
+  if (!blob && !F.text.trim()) return toast('Scrie întâi cum arată');
+  if (!blob && !ai) {   // from words: on the phone, without AI and without signal
+    const p = parseFront(F.text);
+    F.asked = true; F.unsure = p.unsure || !p.cols.length;
+    if (!p.cols.length) { render(); return toast(online() ? 'Nu am înțeles din cuvinte. Apasă „Întreabă AI-ul” sau fă-l de mână, mai jos.' : 'Nu am înțeles. Scrie cu „ușă”, „sertar” și „vitrină”, pe coloane, sau fă-l de mână, mai jos.', 5000); }
+    frontFromAI(p.cols); render();
+    return toast(p.unsure ? 'Uite cum l-am înțeles, dar n-am știut toate cuvintele. Schimbă ce nu e bine sau apasă „Întreabă AI-ul”.' : 'Uite cum l-am înțeles. Schimbă ce nu e bine, apoi apasă jos pe buton.', 5000);
+  }
+  if (!online()) return toast(blob ? 'Poza ajunge la AI doar cu semnal. Îl poți face de mână, mai jos.' : 'AI-ul merge doar cu semnal. Îl poți face de mână, mai jos.');
+  const fd = new FormData();
+  if (blob) fd.append('photo', await shrink(blob, 1600, 0.85), 'dulap.jpg'); else fd.append('text', F.text.trim());
+  F.busy = true; render();
+  try {
+    const r = await api('api/front/read', { method: 'POST', body: fd });
+    if (S.front !== F) return;
+    frontFromAI(r.cols || []); F.asked = false;
+    toast('Uite cum l-am înțeles. Schimbă ce nu e bine, apoi apasă jos pe buton.', 4500);
+  } catch (e) { toastAction(e.message || 'AI-ul n-a răspuns', 'Încearcă din nou', () => readFront(blob, ai)); }
+  finally { F.busy = false; render(); }
+}
+// one door, drawer or vitrine more, fewer, moved: then everything is made, renamed or moved at once
+async function saveFront() {
+  const F = S.front, u = F && loc(F.id); if (!u) return; feRead();
+  const cols = F.cols.filter(c => c.length);
+  if (!cols.length) return toast('Adaugă măcar o ușă, un sertar sau o vitrină');
+  const before = frontCols(u), oldNames = new Map();
+  frontNames(before).forEach((c, ci) => c.forEach((nm, ri) => oldNames.set(String(before[ci][ri].id), nm)));
+  const names = frontNames(cols), keep = new Set(cols.flat().filter(f => f.id).map(f => String(f.id)));
+  // taken out of the drawing: only what is empty (the editor keeps the others), and only with signal
+  const gone = before.flat().filter(f => !keep.has(String(f.id)));
+  if (gone.length && !S.online) return toast('Scosul din desen merge doar cu semnal. Restul îl poți face acum: pune-le la loc.');
+  for (const f of gone) {
+    if (countIn(f.id) || descOf(f.id).some(x => !isLevel(x))) continue;
+    try { await api(`api/locations/${f.id}?contents=all&key=${binKey()}`, { method: 'DELETE' }); } catch (e) { toast(e.message); }
+  }
+  if (gone.length) await loadSnapshot();
+  const made = { door: 0, drawer: 0, vitrine: 0 }, inner = { drawer: 0, shelf: 0 };
+  for (const [ci, col] of cols.entries()) for (const [ri, f] of col.entries()) {
+    const pos = { col: ci + 1, row: ri + 1 }, was = f.id && loc(f.id);
+    let fid = f.id;
+    if (was) {
+      const data = { id: was.id };
+      if (was.kind !== f.kind) data.kind = f.kind;
+      if (+was.extra?.col !== pos.col || +was.extra?.row !== pos.row) data.extra = { ...(was.extra || {}), ...pos };
+      if (was.name === oldNames.get(String(was.id)) && was.name !== names[ci][ri]) data.name = names[ci][ri];   // a name the app gave follows the place
+      if (Object.keys(data).length > 1) await enqueue({ t: 'loc', data }, () => {});
+    } else {
+      fid = 'tmp-' + uid(); made[f.kind]++;
+      await enqueue({ t: 'loc', data: { tmp_id: fid, kind: f.kind, name: names[ci][ri], parent_id: u.id, extra: { ...pos, order: 'top' } } }, () => {});
+    }
+    if (f.kind === 'drawer') continue;
+    const unit = loc(fid);
+    for (const [k, want] of [['shelf', f.shelves], ['drawer', f.drawers]]) {
+      for (let i = innerOf(unit, k); i < Math.min(+want || 0, 12); i++) {   // more than there were: after the last one
+        const n = nextLevel(unit, k);
+        await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind: k, name: autoName(unit, k, n), parent_id: fid, level: n } }, () => {});
+        inner[k]++;
+      }
+    }
+  }
+  S.front = null;
+  location.hash = '#loc/' + u.id; render();
+  const list = a => a.length > 1 ? a.slice(0, -1).join(', ') + ' și ' + a.at(-1) : a[0] || '';
+  const front = list([made.door && nr(made.door, 'ușă', 'uși'), made.drawer && nr(made.drawer, 'sertar', 'sertare'), made.vitrine && nr(made.vitrine, 'vitrină', 'vitrine')].filter(Boolean));
+  const behind = list([inner.drawer && nr(inner.drawer, 'sertar', 'sertare'), inner.shelf && nr(inner.shelf, 'raft', 'rafturi')].filter(Boolean));
+  const msg = front ? `Gata: ${front}${behind ? `, iar înăuntru ${behind}` : ''}.` : behind ? `Gata: înăuntru încă ${behind}.` : 'Gata, forma e salvată.';
+  const kept = gone.filter(f => loc(f.id));
+  toastAction(kept.length ? `${msg} ${list(kept.map(placeTitle))} ${kept.length === 1 ? 'a rămas' : 'au rămas'}: nu s-au putut șterge.` : msg, 'Etichete pentru ele', () => frontLabels(u.id));
+}
+// a code for each door, drawer and vitrine (and the drawers and shelves behind the doors), printed all at once
+async function frontLabels(uid_) {
+  const u = loc(uid_); if (!u) return;
+  const ls = frontCols(u).flat().flatMap(f => [f, ...stackOf(f)]);
+  if (!ls.length) return toast('Dulapul nu are încă uși sau sertare desenate');
+  const fresh = ls.filter(l => !l.code);
+  for (const l of fresh) await enqueue({ t: 'loc', data: { id: l.id, code: nextCode(l.id) } }, () => {});
+  render();
+  if (fresh.length) toast(`${cap(nr(fresh.length, 'cod nou', 'coduri noi'))}. Lipește fiecare etichetă pe dinăuntru.`, 4000);
+  printPlaces(ls.map(l => l.id));
 }
 
 // main photo + the extra ones; tap one to see it large, the buttons under it act on the one shown
@@ -1194,6 +1482,7 @@ function vItem(id) {
     <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}"></label><label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="${it.min_qty ? 0 : 1}" value="${it.qty ?? 1}"></label></div>
     ${task ? '' : l ? `<a class="where" href="#loc/${esc(l.id)}">${placeIcon(l)}<span class="col grow" style="gap:2px"><span class="label">Unde e</span><span class="ln">${l.kind === 'box' ? codeBadge(l) + ' ' : ''}<b>${esc(placeTitle(l))}</b>${posText(l) ? `<span class="muted small"> · ${esc(posText(l))}</span>` : ''}</span>${pathOf(l.parent_id) ? `<span class="muted small ln">${esc(pathOf(l.parent_id))}</span>` : ''}</span>${I.caret}</a>`
       : '<div class="muted">Fără loc încă: „Mută” îi dă unul.</div>'}
+    ${!task && l && frontStep(l.id) ? frontMini(frontStep(l.id), '#route/' + iid) : ''}
     ${actBar([!task && l ? actBtn(I.pin, 'Cum ajungi', `href="#route/${iid}"`) : '',
       actBtn(I.move, 'Mută', `data-act="i-move" data-id="${iid}"`),
       task ? '' : actBtn(it.out_note ? I.back_in : I.out, it.out_note ? 'L-am pus înapoi' : 'Am scos-o', `data-act="i-out" data-id="${iid}"`, it.out_note ? 'on' : ''),
@@ -2010,15 +2299,15 @@ function vPhone() {
 // ---------------- a place: box, shelf, cupboard, room, location (one form for new and edit) ----------------
 const SEASONS = [['', 'după nume'], ['craciun', 'Crăciun'], ['paste', 'Paște'], ['iarna', 'iarnă'], ['vara', 'vară'], ['gradina', 'grădină'], ['camping', 'camping'], ['scoala', 'școală'], ['halloween', 'Halloween'], ['petrecere', 'petrecere']];
 // what the form offers; a bag is a box with another shape
-const PLACE_KINDS = [['box', 'Cutie'], ['bag', 'Plasă / sac'], ['case', 'Husă / geantă'], ['folder', 'Dosar'], ['drawer', 'Sertar'], ['shelf', 'Raft'], ['cupboard', 'Dulap'], ['zone', 'Zonă'], ['room', 'Cameră']];
+const PLACE_KINDS = [['box', 'Cutie'], ['bag', 'Plasă / sac'], ['case', 'Husă / geantă'], ['folder', 'Dosar'], ['drawer', 'Sertar'], ['shelf', 'Raft'], ['cupboard', 'Dulap'], ['door', 'Ușă'], ['vitrine', 'Vitrină'], ['zone', 'Zonă'], ['room', 'Cameră']];
 // where a place can stand: anywhere but in a car (a small box in a big one too)
 const containers = () => S.locations.filter(l => l.kind !== 'car');
 const draftOf = l => ({ id: l.id, kind: l.kind, form: l.extra?.form || '', name: l.kind === 'box' ? (l.theme || l.name) : l.name, code: l.code || '', size: l.size || 'M', parent_id: l.parent_id,
   profile: l.profile || '', seasonal: l.seasonal || '', conditions: l.conditions || '', level: l.level || '', pos: l.pos || '', spot: l.extra?.spot || '', order: l.extra?.order || '', nshelves: '', ndrawers: '' });
 // „Raftul 3”, „Sertarul 2”, „Nivelul 1”: the name a new shelf, drawer or level gets
-const autoName = (unit, kind, n) => `${kind === 'drawer' ? 'Sertarul' : unit?.kind === 'cupboard' ? 'Raftul' : 'Nivelul'} ${n}`;
+const autoName = (unit, kind, n) => `${kind === 'drawer' ? 'Sertarul' : shelfy(unit) ? 'Raftul' : 'Nivelul'} ${n}`;
 const AUTO_NAME = /^(Raftul|Sertarul|Nivelul) \d+$/;   // a name the app gave: it follows the number when that changes
-const levelWord = (unit, kind) => kind === 'drawer' ? 'sertar' : unit?.kind === 'cupboard' ? 'raft' : 'nivel';
+const levelWord = (unit, kind) => kind === 'drawer' ? 'sertar' : shelfy(unit) ? 'raft' : 'nivel';
 const LEVEL_PL = { raft: 'rafturi', sertar: 'sertare', nivel: 'niveluri' };
 // the other shelves (or the other drawers) of the same cupboard or rack
 const levelSibs = (unit, kind, except) => levelKids(unit).filter(k => (k.kind === 'drawer') === (kind === 'drawer') && String(k.id) !== String(except));
@@ -2041,19 +2330,19 @@ function vPlace(id) {
   const unit = UNIT_KINDS.includes(k) && !levelKid;                                    // a cupboard or a rack: has shelves/levels of its own
   const oldRack = k === 'box' && par?.kind === 'shelf' && !isLevel(par) && !levelKids(par).length;   // boxes straight on a rack
   const onShelf = k === 'box' && par?.kind === 'shelf';
-  const word = k === 'drawer' ? 'sertar' : par?.kind === 'cupboard' ? 'raft' : 'nivel';
+  const word = k === 'drawer' ? 'sertar' : shelfy(par) ? 'raft' : 'nivel';
   const opts = containers().filter(c => String(c.id) !== String(d.id) && !pathIds(c.id).includes(String(d.id)))
     .sort((a, b) => pathOf(a.id).localeCompare(pathOf(b.id)))
     .map(c => `<option value="${esc(c.id)}" ${String(c.id) === String(d.parent_id) ? 'selected' : ''}>${esc(pathOf(c.id))}${posText(c) ? ' (' + esc(posText(c)) + ')' : ''}</option>`).join('');
   const ph = { box: fm ? fm.ph : 'ex. Unelte electrice', folder: 'ex. Mașina, asigurări', shelf: levelKid ? autoName(par, k, nextLevel(par, k, d.id)) : 'ex. Raftul metalic', drawer: levelKid ? autoName(par, k, nextLevel(par, k, d.id)) : 'ex. Sertarul de sus',
-    cupboard: 'ex. Dulapul din living', zone: 'ex. Lângă ușă', room: 'ex. Dormitor', site: 'ex. Garaj' }[k];
+    cupboard: 'ex. Dulapul din living', door: 'ex. Ușa din stânga', vitrine: 'ex. Vitrina', zone: 'ex. Lângă ușă', room: 'ex. Dormitor', site: 'ex. Garaj' }[k];
   const kindOn = v => BOX_FORMS[v] ? k === 'box' && d.form === v : v === k && !(v === 'box' && fm);
-  const ord = d.order || (k === 'cupboard' ? 'top' : 'bottom');
+  const ord = d.order || (SHELFY.includes(k) ? 'top' : 'bottom');
   const cur = loc(d.id), moving = !isNew && d.moving && cur && String(d.parent_id) !== String(cur.parent_id);
   const inIt = FEM.has(k) ? 'ea' : 'el';
   const spotField = k === 'site' || k === 'car' || levelKid ? '' : `<label class="f">Unde exact ${k === 'box' ? 'stă' : 'este'} acolo (opțional)<input id="pf-spot" value="${esc(d.spot || '')}" maxlength="80" placeholder="${k === 'cupboard' || k === 'shelf' ? 'ex. în spate, lângă ușa mare' : 'ex. sub banc, în stânga'}" autocomplete="off"></label>`;
   const moveNote = moving ? (() => { const n = countIn(cur.id), sub = descOf(cur.id).length, what = [sub && nr(sub, 'loc', 'locuri'), n && nr(n, 'obiect', 'obiecte')].filter(Boolean).join(' și '); return `<div class="hint">Muți ${esc(kindArt(cur))} „${esc(placeTitle(cur))}” din <b>${esc(pathOf(cur.parent_id) || 'fără loc')}</b> în <b>${esc(pathOf(d.parent_id))}</b>, cu tot ce e în ${inIt}${what ? ` (${what})` : ''}. Poți să-i dai acum alt nume și să scrii unde exact stă acolo.${cur.code ? ` Codul ${esc(cur.code)} rămâne, e pe etichetă.` : ''}</div>`; })() : '';
-  const orderSeg = `<div class="f"><span class="label">${k === 'cupboard' ? 'Rafturile și sertarele' : 'Nivelurile'} le număr</span><div class="seg">${[['top', 'de sus în jos'], ['bottom', 'de jos în sus']].map(([v, t]) => `<button class="${ord === v ? 'on' : ''}" data-act="pf-order" data-id="${v}">${t}</button>`).join('')}</div></div>`;
+  const orderSeg = `<div class="f"><span class="label">${SHELFY.includes(k) ? 'Rafturile și sertarele' : 'Nivelurile'} le număr</span><div class="seg">${[['top', 'de sus în jos'], ['bottom', 'de jos în sus']].map(([v, t]) => `<button class="${ord === v ? 'on' : ''}" data-act="pf-order" data-id="${v}">${t}</button>`).join('')}</div></div>`;
   return `<div class="row">${backBtn(d.back || (isNew ? '#places' : '#loc/' + d.id))}<h2 class="grow">${isNew ? (k === 'site' ? 'Locație nouă' : 'Loc nou') : (moving ? 'Mută: ' : 'Editează: ') + esc((fm ? fm.Name : KIND[k] || 'loc').toLowerCase())}</h2></div>
     ${moveNote}
     ${k === 'site' || k === 'car' ? '' : isNew || d.showKinds ? `<div class="chips" role="radiogroup" aria-label="Ce fel de loc">${PLACE_KINDS.map(([v, t]) => `<button class="chip ${kindOn(v) ? 'on' : ''}" data-act="pf-kind" data-id="${v}" role="radio" aria-checked="${kindOn(v)}">${t}</button>`).join('')}</div>`
@@ -2069,9 +2358,11 @@ function vPlace(id) {
       ${oldRack ? `<div class="kf"><label class="f">Pe ce nivel (de jos)<input id="pf-level" type="number" min="1" max="20" inputmode="numeric" value="${esc(d.level)}" placeholder="1 = jos"></label><label class="f">Al câtelea de la stânga<input id="pf-pos" type="number" min="1" max="30" inputmode="numeric" value="${esc(d.pos)}" placeholder="1 = primul"></label></div><div class="muted small">Pentru vederea 3D a raftului. Se poate lăsa gol.</div>`
         : onShelf ? `<label class="f">Al câtelea de la stânga (opțional)<input id="pf-pos" type="number" min="1" max="30" inputmode="numeric" value="${esc(d.pos)}" placeholder="1 = primul"></label>` : ''}
       ${spotField}
-      ${unit && isNew ? `<div class="kf">${k === 'cupboard' ? `<label class="f">Câte rafturi are<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label><label class="f">Câte sertare are<input id="pf-ndrawers" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.ndrawers)}" placeholder="0"></label>`
+      ${k === 'cupboard' && isNew ? `<div class="f"><span class="label">Cum arată din față</span><div class="seg"><button class="${d.front ? '' : 'on'}" data-act="pf-front" data-id="">Rafturi și sertare</button><button class="${d.front ? 'on' : ''}" data-act="pf-front" data-id="1">Uși, sertare, vitrină</button></div>
+        ${d.front ? '<span class="muted small">După ce îl creezi, îl desenezi din față, pe coloane: ușile (cu ce e în spatele lor), sertarele, vitrina.</span>' : ''}</div>` : ''}
+      ${unit && isNew && !d.front ? `<div class="kf">${SHELFY.includes(k) ? `<label class="f">Câte rafturi are<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label><label class="f">Câte sertare are<input id="pf-ndrawers" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.ndrawers)}" placeholder="0"></label>`
           : `<label class="f">Câte niveluri are<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label>`}</div>
-        ${orderSeg}<div class="muted small">Le fac acum: ${k === 'cupboard' ? 'Raftul 1, Raftul 2…, Sertarul 1…' : 'Nivelul 1, Nivelul 2…'} Poți adăuga sau șterge oricând.</div>`
+        ${orderSeg}<div class="muted small">Le fac acum: ${SHELFY.includes(k) ? 'Raftul 1, Raftul 2…, Sertarul 1…' : 'Nivelul 1, Nivelul 2…'} Poți adăuga sau șterge oricând.</div>`
         : unit && levelKids(loc(d.id)).length ? orderSeg : ''}
       ${k === 'box' ? `<label class="f">De sezon<select id="pf-season">${SEASONS.map(([v, t]) => `<option value="${v}" ${d.seasonal === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
       : `<label class="f">Condiții (opțional)<input id="pf-cond" value="${esc(d.conditions)}" placeholder="ex. rece, umed"></label>`}
@@ -2107,7 +2398,7 @@ async function savePlace() {
     data.extra = { spot: levelKid ? '' : String(d.spot || '').trim().slice(0, 80) };
     if (k === 'box') { data.theme = name; data.size = d.size || 'M'; data.seasonal = d.seasonal || ''; data.extra.form = BOX_FORMS[d.form] ? d.form : ''; } else data.conditions = d.conditions.trim();
     if (['box', 'shelf', 'drawer'].includes(k)) { data.level = level; data.pos = d.pos ? +d.pos : null; }
-    if (unit) data.extra.order = d.order || (k === 'cupboard' ? 'top' : 'bottom');
+    if (unit) data.extra.order = d.order || (SHELFY.includes(k) ? 'top' : 'bottom');
     const was = d.id && loc(d.id);
     if (was && was.trip_to && String(was.parent_id) !== String(d.parent_id)) data.trip_to = null;   // it got there: off the trip list
   }
@@ -2119,10 +2410,10 @@ async function savePlace() {
   // a new cupboard or rack gets its shelves, drawers or levels at once
   if (!d.id && unit) {
     const u = { kind: k }, mk = async (kind, n) => { for (let i = 1; i <= Math.min(+n || 0, 20); i++) await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name: autoName(u, kind, i), parent_id: id, level: i } }, () => {}); };
-    await mk('shelf', d.nshelves); if (k === 'cupboard') await mk('drawer', d.ndrawers);
+    await mk('shelf', d.nshelves); if (SHELFY.includes(k)) await mk('drawer', d.ndrawers);
   }
   for (const [x, n] of moves) await enqueue({ t: 'loc', data: { id: x.id, level: n, ...(AUTO_NAME.test(x.name || '') ? { name: autoName(par, x.kind, n) } : {}) } }, () => {});
-  if (after) after(id); else if (location.hash !== '#loc/' + id) location.hash = '#loc/' + id;
+  if (after) after(id); else if (!d.id && d.front && k === 'cupboard') location.hash = '#front/' + id; else if (location.hash !== '#loc/' + id) location.hash = '#loc/' + id;
   render();
   if (moves.length) toast(`Gata. ${cap(nr(moves.length, levelWord(par, k), LEVEL_PL[levelWord(par, k)]))} ${moves.length === 1 ? 'are' : 'au'} acum alt număr`);
   if (d.moving && d.id && String(d.moved_from) !== String(d.parent_id)) toast(`Mutat în ${pathOf(d.parent_id)}, cu tot ce e în ${FEM.has(k) ? 'ea' : 'el'}`);
@@ -2209,7 +2500,7 @@ function homeOf(l) {
   return [...up, site].filter(Boolean).join(' · ');
 }
 const labelOf = l => l.kind === 'folder' ? { code: l.code, title: [placeTitle(l), folderInside(l)].filter(Boolean).join(': '), sub: homeOf(l) }
-  : { code: l.code, title: placeTitle(l), sub: siteOf(l.id)?.name || '' };
+  : { code: l.code, title: placeTitle(l), sub: frontStep(l.id) ? homeOf(l) : siteOf(l.id)?.name || '' };
 function printPlaces(ids) {
   const ls = ids.map(loc).filter(l => l && l.code); if (!ls.length) return toast('Locul nu are cod');
   InvPrint.open(ls.map(labelOf), { sheet: () => pageUrl('labels', { ids: ls.map(l => l.id).filter(x => !String(x).startsWith('tmp-')).join(',') }) });
@@ -2294,14 +2585,15 @@ function dictate(input, btn) {
 async function scanAny() {
   const raw = await camera('code', 'Îndreaptă camera spre eticheta cutiei sau spre codul de bare al produsului'); if (!raw) return;
   const med = medCode(raw);
-  if (med) { S.med = med; location.hash = '#product/' + med.code; return; }
+  if (med) { S.med = med; goHash('#product/' + med.code); return; }
+  S.med = null;
   const digits = raw.replace(/\s+/g, '');
-  if (/^\d{8,14}$/.test(digits)) { location.hash = '#product/' + digits; return; }
+  if (/^\d{8,14}$/.test(digits)) { goHash('#product/' + codeKey(digits)); return; }
   const l = await scanCode(null, raw); if (l) location.hash = '#loc/' + l.id;
 }
 async function loadProduct(code) {
   S.product = { code, loading: S.online, data: null, name: null };
-  if (code.startsWith('PZN')) { S.product.loading = false; if (location.hash === '#product/' + code) render(); return; }   // a German medicine number: in no product database
+  if (code.startsWith('PZN') || pznOf(code)) { S.product.loading = false; if (location.hash === '#product/' + code) render(); return; }   // a German medicine number: in no product database
   if (S.online) {
     try { S.product.data = await api('api/barcode/' + code); }
     catch (e) { S.product.error = e.status ? e.message : 'Fără semnal: nu pot afla acum ce produs e. Îl poți adăuga cu numele tău.'; if (!e.status) setOnline(false); }
@@ -2314,13 +2606,17 @@ async function loadProduct(code) {
 const productImg = (code, pr) => pr?.image ? `api/barcode/${encodeURIComponent(code)}/image` : '';
 const productDesc = pr => [pr?.brand, pr?.info].filter(Boolean).join(' · ');
 function vProduct(code) {
-  const med = S.med?.code === code ? S.med : null;
-  const head = `<div class="row">${backBtn('#')}<h2 class="grow">${med ? 'Medicament' : 'Cod de bare'}</h2>${statusPill()}</div>` + (med ? medCard(med) : '');
   if (!S.product || S.product.code !== code) { S.product = { code, loading: true }; setTimeout(() => loadProduct(code)); }
   const p = S.product, pr = p.no ? null : p.data?.product;   // „Nu e acesta”: as if nothing was found
-  const mine = S.items.filter(i => i.ean && i.ean === code.replace(/^PZN/, ''));
+  // 1.5.2: a medicine (by its square code, its German number or its name) gets its leaflet on the internet, big
+  const pzn = pznOf(code), med = S.med && sameCode(S.med.code, code) ? S.med : pzn ? { code, pzn, exp: '', lot: '' } : null;
+  const isMed = !!med || looksMed(pr);
+  const head = `<div class="row">${backBtn('#')}<h2 class="grow">${isMed ? 'Medicament' : 'Cod de bare'}</h2>${statusPill()}</div>` + (med && (med.exp || med.lot) ? medCard(med) : '');
+  const medPhoto = med && !(med.exp || med.lot) ? `<button class="btn pri" data-act="med-photo">${I.cam} Fă o poză la cutie: AI-ul citește numele și pentru ce e</button>` : '';
+  const mine = S.items.filter(i => i.ean && sameCode(i.ean, code));
   const extra = (p.data?.have || []).filter(h => !mine.some(i => String(i.id) === String(h.id)));
-  const web = `<a class="${pr ? 'chip' : 'btn'}" href="https://www.google.com/search?q=${encodeURIComponent(code)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;align-self:${pr ? 'flex-start' : 'stretch'}">${I.search}${pr ? 'Caută codul și pe internet' : 'Nu-l găsesc în baze: caută codul pe internet'}</a>`;
+  const leaflet = isMed ? `<a class="btn" href="${esc(googleUrl(pzn ? 'PZN ' + pzn + (pr?.name ? ' ' + pr.name : '') : pr?.name ? pr.name + ' prospect' : codeKey(code)))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">${I.search}<span>Prospect și detalii pe internet ↗</span></a>` : '';
+  const web = isMed && !pr ? leaflet : `${leaflet}<a class="${pr ? 'chip' : 'btn'}" href="${esc(googleUrl(codeKey(code) || code))}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;align-self:${pr ? 'flex-start' : 'stretch'}">${I.search}${pr ? 'Caută codul ' + esc(codeText(code)) + ' pe internet ↗' : 'Nu-l găsesc în baze: caută codul pe internet ↗'}</a>`;
   const have = mine.length || extra.length ? `<h2>Ai deja</h2>${mine.map(it => itemCard(it)).join('')}${extra.map(h => `<a class="card" href="#item/${esc(h.id)}" style="text-decoration:none"><b>${esc(h.name)}</b><span class="muted small">${esc(h.path || '')}</span></a>`).join('')}`
     : p.loading ? '' : '<div class="muted">Nu e încă în inventar.</div>';
   if (pr) {
@@ -2328,19 +2624,20 @@ function vProduct(code) {
     return head + `<div class="sugg found"><div class="label" style="color:var(--acc)">Am găsit după cod</div>
       <div class="card" style="cursor:default;align-items:flex-start">${img ? `<img class="thumb prod" src="${esc(img)}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="thumb">${I.box}</div>`}
         <div class="col grow" style="gap:2px;min-width:0"><b>${esc(pr.name)}</b>${productDesc(pr) ? `<span class="small">${esc(productDesc(pr))}</span>` : ''}
-        <span class="muted small">${esc(code)}${pr.source ? ' · după ' + esc(pr.source) : ''}</span>
-        ${pr.link ? `<a class="small prod-link" href="${esc(pr.link)}" target="_blank" rel="noopener noreferrer">Vezi produsul ↗</a>` : ''}</div></div>
+        <span class="muted small">${esc(codeText(code))}${pr.source ? ' · după ' + esc(pr.source) : ''}</span>
+        ${pr.link ? `<a class="chip prod-link" href="${esc(pr.link)}" target="_blank" rel="noopener noreferrer" style="align-self:flex-start;text-decoration:none">Vezi produsul ↗</a>` : ''}</div></div>
+      ${isMed ? leaflet : ''}
       <b class="ask-q">E acesta?</b>
       <label class="f">Nume în inventar<input id="pr-name" value="${esc(p.name ?? pr.name)}" autocomplete="off"></label>
       <label class="f">Descriere<input id="pr-desc" value="${esc(p.desc ?? productDesc(pr))}" autocomplete="off"></label>
       ${img ? `<label class="row small" style="gap:8px"><input type="checkbox" id="pr-photo" ${p.photo === false ? '' : 'checked'}> Pune și poza produsului</label>` : ''}
       <div class="grid2"><button class="btn" data-act="pr-no">Nu e acesta</button><button class="btn pri" data-act="pr-add">${mine.length ? 'Da, mai adaug unul' : 'Da, îl adaug'}</button></div></div>
-      ${have}${web}`;
+      ${have}${isMed ? web.replace(leaflet, '') : web}`;
   }
   return head + `<div class="card" style="cursor:default"><div class="thumb">${I.box}</div>
-      <div class="col grow" style="gap:2px"><b>${p.loading ? 'Caut produsul…' : 'Produs necunoscut'}</b><span class="muted small">${esc(code)}</span></div></div>
+      <div class="col grow" style="gap:2px"><b>${p.loading ? 'Caut produsul…' : pzn ? 'Medicament din Germania' : 'Produs necunoscut'}</b><span class="muted small">${esc(codeText(code))}${pzn ? ' · numărul lui din farmacie' : ''}</span></div></div>
     ${p.loading ? spinner('Caut în bazele de produse…') : ''}${p.error ? `<div class="muted small">${esc(p.error)}</div>` : ''}
-    ${p.loading ? '' : web}
+    ${p.loading ? '' : web}${medPhoto}
     ${have}
     <label class="f">Nume în inventar<input id="pr-name" value="${esc(p.name ?? '')}" placeholder="ex. Șurubelniță cu acumulator" autocomplete="off"></label>
     <div class="grid2"><button class="btn" data-act="pr-search">Caută în inventar</button><button class="btn pri" data-act="pr-add">${mine.length ? 'Mai adaug unul' : 'Adaugă în inventar'}</button></div>`;
@@ -2354,17 +2651,18 @@ function addProduct() {
   Object.assign(p, { name, desc: description, photo });
   openPicker({ back: '#product/' + p.code, title: `Unde pui ${name}?`, allowSite: true, onOk: async lid => {
     const cid = uid();
-    const med = S.med?.code === p.code ? S.med : null;
+    const med = S.med && sameCode(S.med.code, p.code) ? S.med : null, isMed = !!med || !!pznOf(p.code) || looksMed(pr);
     await enqueue({ t: 'item', data: { client_id: cid, name, qty: 1, tags: '', description, ean: p.code, location_id: lid, product_photo: photo,
-      ...(med ? { kind: 'medicament', expires: med.exp, extra: med.lot ? { lot: med.lot } : {} } : {}) } });
+      ...(isMed ? { kind: 'medicament', expires: med?.exp || '', extra: med?.lot ? { lot: med.lot } : {} } : {}) } });
     touchRecent(lid); S.product = null; location.hash = '#loc/' + lid;
     toast(`Am pus ${name} în ${loc(lid)?.code || loc(lid)?.name || ''}${photo ? ', cu poza produsului' : ''}`); followUp([cid]);
   } });
 }
 // a medicine's square code: the date and batch read from it, and a photo of the box for the rest (name, what it is for)
 function medCard(m) {
-  return `<div class="sugg found"><div class="label" style="color:var(--acc)">Din codul pătrat de pe cutie</div>
-    <div class="small">${[m.exp && `Expiră pe <b>${esc(fmtDate(m.exp))}</b>`, m.lot && 'lot ' + esc(m.lot)].filter(Boolean).join(' · ')}</div>
+  const facts = [m.exp && `Expiră pe <b>${esc(fmtDate(m.exp))}</b>`, m.lot && 'lot ' + esc(m.lot), m.pzn && 'PZN ' + esc(m.pzn)].filter(Boolean).join(' · ');
+  return `<div class="sugg found"><div class="label" style="color:var(--acc)">${m.exp || m.lot ? 'Din codul pătrat de pe cutie' : 'Medicament'}</div>
+    ${facts ? `<div class="small">${facts}</div>` : ''}
     <button class="btn pri" data-act="med-photo">${I.cam} Fă o poză la cutie: AI-ul citește numele și pentru ce e</button></div>`;
 }
 // the barcode of something already in the inventory: the product it is, after „Da”, fills in what is missing
@@ -2378,13 +2676,14 @@ async function eanScan(id) {
     if (ex?.closest('details')) ex.closest('details').open = true;
     return toast(`Din codul pătrat: ${[med.exp && 'expiră pe ' + fmtDate(med.exp), med.lot && 'lot ' + med.lot].filter(Boolean).join(', ')}. Apasă „Salvează”.`, 6000);
   }
-  const dg = c.replace(/\s+/g, ''); if (!/^\d{8,14}$/.test(dg)) return toast('Nu e un cod de bare de produs');
+  const dg = codeKey(c.replace(/\s+/g, '')); if (!/^\d{8,14}$/.test(dg)) return toast('Nu e un cod de bare de produs');
   $('#i-ean').value = dg; dirty = location.hash;
   let pr = null;
-  if (S.online) { try { pr = (await api('api/barcode/' + dg)).product; } catch { } }
+  if (S.online && !pznOf(dg)) { try { pr = (await api('api/barcode/' + dg)).product; } catch { } }
   if (!pr) return toast(`Cod citit: ${dg}${S.online ? '. Nu-l găsesc în bazele de produse' : ''}. Apasă „Salvează”.`);
   const add = productDesc(pr);
   const ch = await sheetAsk({ q: `Am găsit: ${pr.name}. E acesta?`, text: [add, pr.source && 'după ' + pr.source].filter(Boolean).join(' · '), img: productImg(dg, pr),
+    link: pr.link ? [pr.link, 'Vezi produsul ↗'] : [googleUrl(looksMed(pr) ? pr.name + ' prospect' : dg), looksMed(pr) ? 'Prospect și detalii ↗' : 'Caută pe internet ↗'],
     choices: [['fill', pr.image ? 'Da: completează descrierea și pune poza' : 'Da: completează descrierea'], ['code', 'Nu e acesta: păstrez doar codul']] });
   if (ch !== 'fill') return toast('Cod citit. Apasă „Salvează”.');
   const di = $('#i-desc');
@@ -2496,7 +2795,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.1</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.2</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -2555,6 +2854,7 @@ function render() {
   else if (h.startsWith('#view3d/')) html = v3d(decodeURIComponent(h.slice(8)));
   else if (h.startsWith('#route/')) { const rid = decodeURIComponent(h.slice(7)); markUsed(rid); html = vRoute(rid); }
   else if (h.startsWith('#marks/')) html = vMarks(decodeURIComponent(h.slice(7)));
+  else if (h.startsWith('#front/')) html = vFront(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#task/')) { const [c, t] = h.slice(6).split('/'); html = vTask(decodeURIComponent(c), t === 'idee' ? 'idee' : 'problema'); }
   else if (h === '#acte' || h === '#acte/vechi') html = vDocs(h === '#acte/vechi' ? 'vechi' : '');
   else if (h === '#stari') html = vStates();
@@ -2787,7 +3087,7 @@ async function scanCode(after, raw) {
   return null;
 }
 const SCAN_MSG = { box: 'Fotografiază cutia deschisă sau prin capac', bag: 'Deschide plasa și fotografiază ce e în ea', case: 'Deschide husa și fotografiază ce e în ea, întins',
-  drawer: 'Deschide sertarul și fotografiază-l de sus', shelf: 'Fotografiază raftul, să se vadă tot ce e pe el', cupboard: 'Deschide dulapul și fotografiază-l tot',
+  drawer: 'Deschide sertarul și fotografiază-l de sus', shelf: 'Fotografiază raftul, să se vadă tot ce e pe el', cupboard: 'Deschide dulapul și fotografiază-l tot', door: 'Deschide ușa și fotografiază tot ce e în spatele ei', vitrine: 'Fotografiază vitrina, să se vadă tot ce e în ea',
   folder: 'Fotografiază actele din dosar, desfăcute' };
 const scanMsg = l => SCAN_MSG[formOf(l) || l?.kind] || 'Fotografiază locul, să se vadă lucrurile';
 async function startFrames(locationId, mode) {
@@ -3122,11 +3422,11 @@ async function saveThings(th, lid, o = {}) {
 }
 // Questions in the app's own look (3D, dark, big buttons) instead of the browser's prompt()/confirm() boxes, which
 // carry the server's address as their title. ask → the text, or null; sure → true/false; choose → a value, or null.
-function sheetAsk({ q, text = '', value = null, ok = 'OK', no = 'Renunță', danger = false, num = false, choices = null, date = false, img = '' }) {
+function sheetAsk({ q, text = '', value = null, ok = 'OK', no = 'Renunță', danger = false, num = false, choices = null, date = false, img = '', link = null }) {
   return new Promise(res => {
     const wide = !!choices && choices.some(([, t]) => String(t).length > 22);   // long answers: one per row, full width
     const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', q);
-    ov.innerHTML = `<form class="v-box">${img ? `<img class="ask-img" src="${esc(img)}" alt="" onerror="this.remove()">` : ''}${value === null ? `<b class="ask-q">${esc(q)}</b>` : `<label class="f"><b class="ask-q">${esc(q)}</b><input name="v" value="${esc(value)}" autocomplete="off"${num ? ' inputmode="decimal"' : ''}${date ? ' type="date"' : ''}></label>`}${text ? `<div class="ask-text">${esc(text)}</div>` : ''}
+    ov.innerHTML = `<form class="v-box">${img ? `<img class="ask-img" src="${esc(img)}" alt="" onerror="this.remove()">` : ''}${value === null ? `<b class="ask-q">${esc(q)}</b>` : `<label class="f"><b class="ask-q">${esc(q)}</b><input name="v" value="${esc(value)}" autocomplete="off"${num ? ' inputmode="decimal"' : ''}${date ? ' type="date"' : ''}></label>`}${text ? `<div class="ask-text">${esc(text)}</div>` : ''}${link ? `<a class="chip" href="${esc(link[0])}" target="_blank" rel="noopener noreferrer" style="align-self:flex-start;text-decoration:none">${esc(link[1])}</a>` : ''}
       ${choices ? `<div class="${wide ? 'grid1' : 'grid2'}">${choices.map(([v, t], i) => `<button type="button" class="btn" data-c="${i}">${esc(t)}</button>`).join('')}</div>` : ''}
       ${no === null ? '' : `<div class="${wide ? 'grid1' : 'grid2'}"><button type="button" class="btn" data-c="no">${esc(no)}</button>${choices ? '' : `<button class="btn ${danger ? 'danger' : 'pri'}">${esc(ok)}</button>`}</div>`}</form>`;
     const end = v => { ov.remove(); removeEventListener('keydown', key, true); off(); res(v); };
@@ -3342,12 +3642,30 @@ async function markOpened(id) {
   const ex = effExp({ ...it, extra: x });
   toast(!x.opened ? 'Notat: nedeschis' : ex ? `Notat. E bun până pe ${fmtDate(ex)}; îți amintesc înainte.` : 'Notat: deschis azi');
 }
+// 1.5.2: the German medicine number (PZN): 8 digits, the last one a check digit (mod 11, weights 1 to 7; 10 is never given).
+// In a barcode it is the NTIN 4150 + PZN + check digit, the code used here for a German medicine (shown as „PZN …”).
+const pznOk = p => { if (!/^\d{8}$/.test(p)) return false; let s = 0; for (let i = 0; i < 7; i++) s += +p[i] * (i + 1); return s % 11 === +p[7]; };
+const gtinCheck = b => { let s = 0; for (let i = 0; i < b.length; i++) s += +b[b.length - 1 - i] * (i % 2 ? 1 : 3); return (10 - s % 10) % 10; };
+const ntinOf = pzn => '4150' + pzn + gtinCheck('4150' + pzn);
+const codeKey = c => String(c || '').replace(/\D/g, '').replace(/^0(?=\d{13}$)/, '');
+const pznOf = code => { const s = String(code || ''); if (/^PZN\d{8}$/.test(s)) return s.slice(3); const d = codeKey(s); return /^4150\d{9}$/.test(d) && pznOk(d.slice(4, 12)) && +d[12] === gtinCheck(d.slice(0, 12)) ? d.slice(4, 12) : ''; };
+const codeText = c => pznOf(c) ? 'PZN ' + pznOf(c) : codeKey(c) || String(c || '');
+const sameCode = (a, b) => { const pa = pznOf(a), pb = pznOf(b); return pa || pb ? pa === pb : !!codeKey(a) && codeKey(a) === codeKey(b); };
+const googleUrl = q => 'https://www.google.com/search?q=' + encodeURIComponent(q);
+// a medicine by its name or what the product databases say about it
+const MED_WORDS = /\b(\d+ ?(mg|µg|mcg)|comprimat|tablet|kapsel|capsul|drajeu|pastil|plicuri|sirop|saft|tropfen|picaturi|supozit|zapfchen|unguent|salbe|spray nazal|nasenspray|ibuprofen|paracetamol|aspirin|diclofenac|nurofen|algocalmin|no-spa|voltaren|panadol|coldrex|theraflu|fervex|strepsils|olynth|nasivin|otrivin|bepanthen|fenistil|ambroxol|sinupret|grippostad|ben-u-ron|thomapyrin|buscopan|imodium|loperamid|cetirizin|loratadin|omeprazol|pantoprazol|arzneimittel|medicament)/;
+const looksMed = pr => !!pr && MED_WORDS.test(norm([pr.name, pr.info, pr.brand].filter(Boolean).join(' ')));
+const goHash = h => { if (location.hash === h) render(); else location.hash = h; };
 /* 1.5: the square code on a medicine box (in the EU since 2019): product number, batch, expiry date, serial number.
    GS1 (01 GTIN, 17 expiry YYMMDD, 10 batch, 21 serial, 710 PZN) or, in Germany, IFA (9N PPN with the PZN, D expiry,
-   1T batch, S serial). Returns { code, exp, lot } or null. */
+   1T batch, S serial). 1.5.2: also the PZN barcode (Code 39, „-12345678”) and the NTIN 4150… alone.
+   Returns { code, exp, lot, sn, pzn } or null. */
 function medCode(raw) {
   let s = String(raw || ''); if (s.startsWith(']d2')) s = s.slice(3);
   const GS = '\x1d', out = {};
+  const c39 = s.trim().match(/^(?:PZN\s*[-:]?\s*|-)(\d{7,8})$/i);
+  if (c39) { const p = c39[1].padStart(8, '0'); return pznOk(p) ? { code: ntinOf(p), exp: '', lot: '', sn: '', pzn: p } : null; }
+  if (/^\d{13,14}$/.test(s.trim())) { const p = pznOf(s.trim()); return p ? { code: ntinOf(p), exp: '', lot: '', sn: '', pzn: p } : null; }
   const day = v => { if (!/^\d{6}$/.test(v)) return ''; const y = 2000 + +v.slice(0, 2), m = +v.slice(2, 4); let d = +v.slice(4, 6);
     if (m < 1 || m > 12) return ''; if (!d) d = new Date(y, m, 0).getDate(); return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`; };
   if (s.startsWith('[)>')) {
@@ -3356,6 +3674,7 @@ function medCode(raw) {
       else if (f.startsWith('1T')) out.lot = f.slice(2);
       else if (/^D\d{6}$/.test(f)) out.exp = day(f.slice(1));
       else if (f.startsWith('8P')) out.gtin = f.slice(2);
+      else if (/^S./.test(f) && !out.sn) out.sn = f.slice(1);
     }
   } else if (/^01\d{14}/.test(s)) {
     let i = 0;
@@ -3366,14 +3685,14 @@ function medCode(raw) {
       else if (ai2 === '17') { out.exp = day(s.slice(i + 2, i + 8)); i += 8; }
       else if (ai2 === '10' || ai2 === '21' || /^71[0-4]$/.test(ai3)) {
         const st = i + (ai2 === '10' || ai2 === '21' ? 2 : 3), j = s.indexOf(GS, st), v = s.slice(st, j < 0 ? undefined : j);
-        if (ai2 === '10') out.lot = v; if (ai3 === '710') out.pzn = v;
+        if (ai2 === '10') out.lot = v; if (ai2 === '21') out.sn = v; if (ai3 === '710') out.pzn = v;
         i = j < 0 ? s.length : j + 1;
       } else break;
     }
   } else return null;
-  const g = out.gtin && out.gtin.replace(/^0(?=\d{13}$)/, '');
-  const code = g || (out.pzn ? 'PZN' + out.pzn : '');
-  return code && (out.exp || out.lot || out.pzn) ? { code, exp: out.exp || '', lot: out.lot || '' } : null;
+  const g = out.gtin && codeKey(out.gtin), pzn = pznOk(out.pzn || '') ? out.pzn : pznOf(g);
+  const code = pzn ? ntinOf(pzn) : g;
+  return code && (out.exp || out.lot || pzn) ? { code, exp: out.exp || '', lot: out.lot || '', sn: out.sn || '', pzn } : null;
 }
 function stockRow(it) {
   const all = [it, ...twinsOf(it)], min = Math.max(0, ...all.map(x => +x.min_qty || 0)); if (!min) return '';
@@ -3459,6 +3778,8 @@ document.addEventListener('input', e => {
   if (t.id === 'p-note' && S.pending) S.pending.note = t.value;
   if (t.id === 'p-qty' && S.pending) S.pending.qty = +t.value || 1;
   if (t.id === 'pf-code' && S.placeDraft) S.placeDraft.autoCode = false;
+  if (t.id === 'fe-text' && S.front) S.front.text = t.value;
+  if (t.dataset.fe && S.front) { const f = S.front.cols[+t.dataset.c]?.[+t.dataset.r]; if (f) f[t.dataset.fe] = Math.max(+t.min || 0, Math.min(12, Math.round(+t.value) || 0)); }
   if (t.id === 'pr-name' && S.product) S.product.name = t.value;
   if (t.id === 'pr-desc' && S.product) S.product.desc = t.value;
   if (t.id === 'pr-photo' && S.product) S.product.photo = t.checked;
@@ -3490,6 +3811,8 @@ document.addEventListener('change', e => {
   if (t.dataset.kind === 'p' && S.pending) { S.pending.kind = t.value; const car = S.pending.extra?.car; S.pending.extra = t.value === 'roti' && car ? { car } : {}; render(); }
   if (t.dataset.kind === 'i') { const id = decodeURIComponent(location.hash.slice(6)); saveItemForm(id, t.value).then(() => render()); }
   if (t.id === 'pf-parent' && S.placeDraft) { readPlaceForm(); render(); }
+  if (a === 'fe-kind' && S.front) { const f = S.front.cols[+t.dataset.c]?.[+t.dataset.r]; if (f) { feRead(); f.kind = t.value; render(); } }
+  if (t.dataset.fe && S.front) render();   // the drawing shows the new number
   if (a === 'share') {
     api('api/profiles/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ share: t.checked }) })
       .then(s => { useSnapshot(s); toast(t.checked ? 'Familia vede acum și locurile tale' : 'Locurile tale le vezi doar tu'); render(); })
@@ -3506,7 +3829,7 @@ async function saveItemForm(id, kind) {
     kind: k, extra: { ...refsOf(itemOf(id), k), ...readKind('i') }, ...readCommon('i') } });
 }
 // the fields of a kind that the form does not show (the invoice linked to a job), as they are now
-const refsOf = (it, k) => Object.fromEntries((S.kinds[k]?.fields || []).filter(f => f.type === 'ref' && it?.extra?.[f.k] != null).map(f => [f.k, it.extra[f.k]]));
+const refsOf = (it, k) => Object.fromEntries((S.kinds[k]?.fields || []).filter(f => (f.type === 'ref' || f.type === 'packs') && it?.extra?.[f.k] != null).map(f => [f.k, it.extra[f.k]]));
 async function tripDone(k, id) {
   if (k === 'item') { const it = S.items.find(x => String(x.id) === String(id)); if (!it) return; await enqueue({ t: 'patch', id, data: { location_id: it.trip_to, trip_to: null, out_note: '' } }); toast(`${it.name}: mutat în ${pathOf(it.location_id)}`); }
   else { const l = loc(id); if (!l) return; await enqueue({ t: 'loc', data: { id: l.id, parent_id: l.trip_to, trip_to: null } }); toast(`${l.code || l.name}: mutată în ${pathOf(l.parent_id)}`); }
@@ -3622,6 +3945,24 @@ document.addEventListener('click', async e => {
       render(); break;
     }
     case 'pf-order': readPlaceForm(); if (S.placeDraft) S.placeDraft.order = id; render(); break;
+    case 'pf-front': readPlaceForm(); if (S.placeDraft) S.placeDraft.front = !!id; render(); break;
+    // 1.5.2: the front of a cupboard
+    case 'fe-ai': readFront(); break;
+    case 'fe-ask-ai': readFront(null, true); break;
+    case 'fe-photo': { const blob = await camera('photo', 'Fotografiază dulapul din față, să se vadă tot'); if (blob && blob !== 'skip') readFront(blob); break; }
+    case 'fe-add': case 'fe-addcol': case 'fe-copy': case 'fe-rmcol': case 'fe-up': case 'fe-down': case 'fe-rm': {
+      const F = S.front; if (!F) break; feRead();
+      const c = +el.dataset.c, r = +el.dataset.r, col = F.cols[c];
+      if (a === 'fe-add' && col) col.push({ kind: el.dataset.k, drawers: 0, shelves: 0 });
+      if (a === 'fe-addcol') F.cols.push([]);
+      if (a === 'fe-copy' && col) F.cols.push(col.map(f => ({ kind: f.kind, drawers: +f.drawers || 0, shelves: +f.shelves || 0 })));
+      if (a === 'fe-rmcol') F.cols.splice(c, 1);
+      if ((a === 'fe-up' && r > 0) || (a === 'fe-down' && col && r < col.length - 1)) { const j = a === 'fe-up' ? r - 1 : r + 1; [col[r], col[j]] = [col[j], col[r]]; }
+      if (a === 'fe-rm' && col && !col[r]?.full) col.splice(r, 1);
+      render(); break;
+    }
+    case 'fe-save': saveFront(); break;
+    case 'front-labels': frontLabels(id); break;
     case 'pf-kinds': readPlaceForm(); if (S.placeDraft) S.placeDraft.showKinds = true; render(); break;
     case 'l-del': deletePlace(id); break;
     case 'l-level': addLevel(id, el.dataset.k); break;
@@ -3791,7 +4132,7 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'i-opened': markOpened(id); break;
-    case 'med-photo': { const m = S.med; if (m) startAdd(null, { kind: 'medicament', expires: m.exp, ean: m.code, extra: m.lot ? { lot: m.lot } : {} }); break; }
+    case 'med-photo': { const c = S.product?.code, m = S.med && sameCode(S.med.code, c) ? S.med : { code: c, exp: '', lot: '' }; if (m.code) startAdd(null, { kind: 'medicament', expires: m.exp, ean: m.code, extra: m.lot ? { lot: m.lot } : {} }); break; }
     case 'car-paper': carPaper(loc(id), el.dataset.k); break;
     case 'car-talon': readTalon(loc(id)); break;
     case 'tire-del': { const t = itemOf(id); if (t && await sure(`Ștergi setul „${t.name}”?`, 'Șterge', { danger: true, text: BIN_TEXT })) await delItem(t, 'Setul e șters. Stă 30 de zile în coșul de gunoi.', render); break; }
