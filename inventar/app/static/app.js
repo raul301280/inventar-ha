@@ -308,6 +308,44 @@ function pickFiles({ accept = 'image/*', multiple = false, capture = true }) {
 /* mode: 'photo' → Blob, 'frames' → Blob[] (one frame/second while recording),
    'qr' → string (a box label), 'code' → string (a box label or a product's barcode) */
 // a sheet or the camera closes when the screen changes under it (the phone's Back button), as in other apps
+// 1.5.1: a photo over the whole screen: double tap or „Mărește” to zoom in and move around, swipe or ‹ › for the next one
+function viewPhotos(urls, i = 0) {
+  if (!urls.length) return;
+  const ov = document.createElement('div'); ov.className = 'pv'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', 'Poza mare');
+  ov.innerHTML = `<div class="pv-sc"><img alt=""></div>
+    <div class="pv-top"><span class="pv-c"></span><button class="pv-b" data-pv="zoom">Mărește</button><button class="pv-b" data-pv="close" aria-label="Închide">✕</button></div>
+    ${urls.length > 1 ? '<button class="pv-b pv-p" data-pv="prev" aria-label="Poza dinainte">‹</button><button class="pv-b pv-n" data-pv="next" aria-label="Poza următoare">›</button>' : ''}`;
+  const img = ov.querySelector('img'), sc = ov.querySelector('.pv-sc'), zb = ov.querySelector('[data-pv=zoom]');
+  let z = false;
+  const setZoom = (on, x = 0.5, y = 0.5) => {
+    z = on; ov.classList.toggle('z', z); zb.textContent = z ? 'Micșorează' : 'Mărește';
+    if (z) requestAnimationFrame(() => { sc.scrollLeft = Math.max(0, img.offsetWidth * x - sc.clientWidth / 2); sc.scrollTop = Math.max(0, img.offsetHeight * y - sc.clientHeight / 2); });
+  };
+  const show = () => { setZoom(false); img.src = urls[i]; ov.querySelector('.pv-c').textContent = urls.length > 1 ? `${i + 1} din ${urls.length}` : ''; };
+  const go = d => { i = (i + d + urls.length) % urls.length; show(); };
+  const end = () => { ov.remove(); removeEventListener('keydown', key, true); off(); };
+  const off = onLeave(end);
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); end(); } else if (e.key === 'ArrowRight' && !z) go(1); else if (e.key === 'ArrowLeft' && !z) go(-1); };
+  ov.addEventListener('click', e => {
+    const a = e.target.closest('[data-pv]')?.dataset.pv;
+    if (a === 'close') end(); else if (a === 'prev') go(-1); else if (a === 'next') go(1); else if (a === 'zoom') setZoom(!z);
+    else if (e.target === sc && !z) end();   // the dark space around the photo
+  });
+  img.addEventListener('dblclick', e => { const r = img.getBoundingClientRect(); setZoom(!z, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); });
+  let t0 = null;
+  sc.addEventListener('touchstart', e => { t0 = e.touches.length === 1 ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+  sc.addEventListener('touchend', e => {
+    if (!t0 || z || urls.length < 2) return; const t = e.changedTouches[0], dx = t.clientX - t0[0], dy = t.clientY - t0[1];
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+  }, { passive: true });
+  addEventListener('keydown', key, true); document.body.append(ov); show();
+}
+document.addEventListener('click', e => {
+  const im = e.target.closest?.('#view img.big-photo[data-pv], #view .car-hero img'); if (!im) return;
+  const it = im.dataset.pv && itemOf(im.dataset.pv);
+  if (it) { const list = galList(it); viewPhotos(list.map(p => p.url || 'photos/' + p.file), Math.min(S.galIdx?.[it.id] || 0, list.length - 1)); }
+  else viewPhotos([im.getAttribute('src')]);
+});
 function onLeave(fn) {
   const at = location.hash, h = () => { if (location.hash !== at) fn(); };
   addEventListener('hashchange', h); return () => removeEventListener('hashchange', h);
@@ -951,10 +989,11 @@ function vLoc(id) {
       <span class="muted small">${about}</span>${ownerBadge(l) ? `<span>${ownerBadge(l)}</span>` : ''}</div></div>
     ${actBar([actBtn(I.edit, 'Editează', `href="#place/${lid}"`),
       l.kind === 'site' ? '' : actBtn(I.move, 'Mută', `data-act="l-move" data-id="${lid}"`),
-      l.code ? actBtn(I.print, 'Etichetă', `data-act="l-print" data-id="${lid}"`) : '',
+      l.kind === 'site' ? '' : actBtn(I.print, 'Etichetă', `data-act="${l.code ? 'l-print' : 'l-code'}" data-id="${lid}"`),
       kids.length || items.length ? actBtn(I.cube, '3D', `href="#view3d/${lid}"`) : '',
       moreBtn('loc', l.id)])}
     ${l.trip_to ? `<div class="small">Pe lista de drum: du în <b>${esc(pathOf(l.trip_to))}</b></div>` : ''}
+    ${l.kind === 'site' ? '' : expiryBlock(l)}
     ${sel ? '' : `<div class="label">Adaugă aici</div><div class="adds">${docs
       ? `<button class="btn pri" data-act="l-burst" data-id="${lid}">${I.layers}<span>Acte pe rând</span></button><button class="btn" data-act="l-add" data-id="${lid}">${I.cam}<span>Un act</span></button>`
       : `<button class="btn pri" data-act="l-add" data-id="${lid}">${I.cam}<span>Cu poză</span></button><button class="btn pri" data-act="l-voice" data-id="${lid}">${I.mic}<span>Vocal</span></button>`}
@@ -993,6 +1032,25 @@ function placeMenu(l) {
       : l.kind === 'site' ? '' : mRow(I.print, 'Cod nou și etichetă, de lipit înăuntru', `data-act="l-code" data-id="${lid}"`),
     'NDEFReader' in window ? mRow(I.tag, l.nfc ? 'NFC legat ✓' : 'Leagă un tag NFC', `data-act="l-nfc" data-id="${lid}"`) : '',
     mRow(I.trash, 'Șterge ' + kindArt(l), `data-act="l-del" data-id="${lid}"`, 'danger')].join('');
+}
+// 1.5.1: on the page of a place (a drawer with medicines, a shelf with sprays), what in it has expired or expires within 30 days
+function expiryBlock(l) {
+  const ids = new Set([String(l.id), ...descOf(l.id).map(x => String(x.id))]), today = todayIso(), soon = addDays(today, 30);
+  const list = S.items.filter(i => ids.has(String(i.location_id)) && !i.out_note).map(i => [i, effExp(i)]).filter(([, e]) => e && e <= soon)
+    .sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+  if (!list.length) return '';
+  const gone = list.filter(([, e]) => e < today).length, near = list.length - gone;
+  const days = e => { const n = Math.round((new Date(e + 'T12:00:00') - new Date(today + 'T12:00:00')) / 864e5); return n === 0 ? 'azi' : n === 1 ? 'mâine' : `în ${n} zile`; };
+  const head = [gone && (gone === 1 ? 'un lucru a expirat' : `${gone} lucruri au expirat`), near && (near === 1 ? 'unul expiră curând' : `${near} expiră curând`)].filter(Boolean).join(', ');
+  const rows = list.slice(0, 8).map(([i, e]) => {
+    const late = e < today, inner = String(i.location_id) !== String(l.id) ? loc(i.location_id) : null;
+    return `<a class="exp-row ${late ? 'gone' : ''}" href="#item/${esc(i.id)}"><b class="grow">${esc(i.name)}${inner ? ` <span class="muted small">· ${esc(placeTitle(inner))}</span>` : ''}</b>
+      <span class="small">${late ? 'expirat pe ' + fmtDate(e) : (e !== i.expires ? 'bun până pe ' : 'expiră pe ') + fmtDate(e) + ', ' + days(e)}</span></a>`;
+  }).join('');
+  const meds = list.some(([i, e]) => e < today && i.kind === 'medicament');
+  return `<div class="expw ${gone ? 'gone' : ''}"><b>Atenție: ${head}</b><div class="exp-list">${rows}</div>
+    ${list.length > 8 ? `<div class="small muted">și încă ${list.length - 8}</div>` : ''}
+    ${meds ? '<div class="small">Medicamentele expirate nu se aruncă în chiuvetă sau la WC: întreabă la farmacie unde le duci.</div>' : ''}</div>`;
 }
 // papers: a folder, or a place inside one (a section of a binder)
 const isDocPlace = l => !!l && routeSteps(l.id).some(x => x.kind === 'folder');
@@ -1105,13 +1163,14 @@ function vMarks(id) {
 }
 
 // main photo + the extra ones; tap one to see it large, the buttons under it act on the one shown
+const galList = it => [...(it.photo ? [{ id: 0, file: it.photo, thumb: it.thumb }] : it._thumb ? [{ id: -1, url: it._thumb }] : []),
+  ...(it.photos || []), ...(it._photos || []).map(u => ({ id: -1, url: u }))];
 function gallery(it) {
-  const list = [...(it.photo ? [{ id: 0, file: it.photo, thumb: it.thumb }] : it._thumb ? [{ id: -1, url: it._thumb }] : []),
-    ...(it.photos || []), ...(it._photos || []).map(u => ({ id: -1, url: u }))];
+  const list = galList(it);
   const cur = Math.min(S.galIdx?.[it.id] || 0, Math.max(0, list.length - 1)), sel = list[cur];
   const src = p => p.url || 'photos/' + p.file, small = p => p.url || 'photos/' + (p.thumb || p.file);
   const real = !String(it.id).startsWith('tmp-');
-  return `<div class="gal">${sel ? `<img class="big-photo" src="${esc(src(sel))}" alt="Poza ${cur + 1} din ${list.length}">` : ''}
+  return `<div class="gal">${sel ? `<img class="big-photo" data-pv="${esc(it.id)}" src="${esc(src(sel))}" alt="Poza ${cur + 1} din ${list.length}" title="Atinge ca s-o vezi mare">` : ''}
     ${list.length > 1 ? `<div class="gal-row">${list.map((p, i) => `<button class="gal-t ${i === cur ? 'on' : ''}" data-act="gal" data-id="${esc(it.id)}" data-i="${i}" aria-label="Poza ${i + 1}"><img src="${esc(small(p))}" alt=""></button>`).join('')}</div>` : ''}
     <div class="row" style="flex-wrap:wrap;gap:8px"><button class="chip" data-act="i-photo" data-id="${esc(it.id)}">${list.length ? '+ Încă o poză' : '+ Poză'}</button>
     ${sel && sel.id > 0 && real ? `<button class="chip" data-act="i-photo-main" data-id="${esc(it.id)}" data-pid="${sel.id}">Fă-o principală</button>` : ''}
@@ -1447,7 +1506,7 @@ function carLines(c, links) {
     ['Ulei', oilNext(x) ? 'următorul ' + oilNext(x) : '<span class="muted">necompletat</span>'],
     ['Km', x.km ? fmtKm(x.km) + (x.km_date ? ` <span class="muted">(${fmtDate(x.km_date)})</span>` : '') : '<span class="muted">necompletat</span>'],
     ...(x.deadlines || []).map(d => [esc(d.name), 'până pe ' + fmtDate(d.due)]),
-    ['Roți', sets.length ? [on.length ? 'pe mașină: ' + on.map(tire).join(', ') : '', ...off.map(s => tire(s) + ` <span class="muted">în ${esc(pathOf(s.location_id) || 'fără loc')}</span>`)].filter(Boolean).join('<br>') : '<span class="muted">niciun set adăugat</span>'],
+    ...(links ? [] : [['Roți', sets.length ? [on.length ? 'pe mașină: ' + on.map(tire).join(', ') : '', ...off.map(s => tire(s) + ` <span class="muted">în ${esc(pathOf(s.location_id) || 'fără loc')}</span>`)].filter(Boolean).join('<br>') : '<span class="muted">niciun set adăugat</span>']]),
   ].map(([k, v]) => `<span class="muted small">${k}</span><span class="small">${v}</span>`).join('');
 }
 function vCars() {
@@ -1512,15 +1571,18 @@ const PAPER = {
 };
 const paperOf = (c, t) => carDocs(c).find(d => d.extra?.doctype === t);
 function paperSlots(c) {
-  const ins = paperOf(c, 'asigurare'), tel = ins?.extra?.phone;
   return `<div class="papers">${PAPERS.map(([t, label, hint]) => {
     const d = paperOf(c, t);
     if (!d) return `<button class="paper add" data-act="car-paper" data-id="${esc(c.id)}" data-k="${t}"><span class="pi">${I.plus}</span><b>${label}</b><span class="muted small">${hint}</span></button>`;
     const th = thumbSrc(d), n = nPhotos(d), x = d.extra || {}, late = d.expires && d.expires < todayIso();
-    const sub = t === 'asigurare' && (x.from || d.expires) ? [x.from, d.expires && (late ? 'expirată pe ' : 'până pe ') + fmtDate(d.expires)].filter(Boolean).join(' · ') : n === 1 ? 'o poză' : n + ' poze';
+    const ln = loanOf(d), sub = ln ? 'la ' + ln.to + (ln.due ? ' până pe ' + fmtDate(ln.due) : '')
+      : t === 'asigurare' && (x.from || d.expires) ? [x.from, d.expires && (late ? 'expirată pe ' : 'până pe ') + fmtDate(d.expires)].filter(Boolean).join(' · ')
+      : (n === 1 ? 'o poză' : n + ' poze') + (d.location_id ? '' : d.description?.startsWith('Îl ții la tine') ? ' · în portofel' : ' · fără loc încă');
     return `<a class="paper" href="#item/${esc(d.id)}">${th ? `<img src="${esc(th)}" alt="">` : `<span class="pi">${I.doc}</span>`}<b>${label}</b><span class="small ${late ? 'late' : 'muted'}">${esc(sub)}</span></a>`;
   }).join('')}</div>
-  ${tel ? `<a class="chip" href="tel:${esc(String(tel).replace(/[^\d+]/g, ''))}" style="align-self:flex-start">Asistență, daune: ${esc(tel)}</a>` : ''}`;
+  ${paperOf(c, 'talon') ? `<button class="chip" data-act="car-talon" data-id="${esc(c.id)}" style="align-self:flex-start">${I.ai} ${c.extra?.tech ? 'Citește din nou datele din talon' : 'Citește datele tehnice din talon'}</button>` : ''}
+  ${c.extra?.tech ? `<div class="card kv" style="cursor:default">${techLines(c.extra.tech).map(([k, v]) => `<span class="muted small">${k}</span><span class="small">${esc(v)}</span>`).join('')}</div>` : ''}
+  ${sosCard(c)}`;
 }
 // photos of the paper (the talon: front, then back), where it is kept, and nothing sent to the AI
 async function carPaper(c, type) {
@@ -1532,22 +1594,81 @@ async function carPaper(c, type) {
     shots.push(b);
     if (i + 1 >= P.shots.length && await choose(`${P.name}: ${shots.length === 1 ? 'o poză' : shots.length + ' poze'}. Mai faci una?`, [['done', 'Gata'], ['more', 'Încă o pagină']]) !== 'more') break;
   }
-  const where = await choose(P.where, type === 'carte' ? [['folder', 'Într-un dosar'], ['none', 'Altundeva']] : [['car', 'În mașină'], ['me', 'La mine, în portofel'], ['folder', 'Într-un dosar']], P.hint);
+  const where = await choose(P.where, type === 'carte' ? [['folder', 'Într-un dosar'], ['bank', 'La bancă: mașina e finanțată'], ['later', 'Nu știu încă']]
+    : [['car', 'În mașină'], ['me', 'La mine, în portofel'], ['folder', 'Într-un dosar'], ['later', 'Nu știu încă']], P.hint);
   if (!where) return;
+  // 1.5.1: the book of a financed car stays at the bank until the last rate: noted like a loan, with a reminder to get it back
+  let loan = null;
+  if (where === 'bank') {
+    const bank = await ask('La ce bancă e cartea mașinii?', 'Banca', { ok: 'Mai departe' }); if (bank === null) return;
+    const due = await sheetAsk({ q: 'Când se termină finanțarea? Atunci îți ceri cartea înapoi.', date: true, value: '', ok: 'Salvează', no: 'Nu știu' });
+    loan = { to: (bank || '').trim() || 'Banca', dir: 'out', since: Math.round(nowS()), ...(/^\d{4}-\d{2}-\d{2}$/.test(due || '') ? { due } : {}) };
+  }
   const save = async lid => {
     const cid = uid(), [first, ...rest] = shots;
-    await enqueue({ t: 'item', data: { client_id: cid, name: `${P.name} ${c.name}`, description: where === 'me' ? 'Îl ții la tine, în portofel.' : '', qty: 1, tags: '',
+    const desc = where === 'me' ? 'Îl ții la tine, în portofel.' : where === 'later' ? 'Locul nu e ales încă: „Mută” când știi unde stă.' : '';
+    await enqueue({ t: 'item', data: { client_id: cid, name: `${P.name} ${c.name}`, description: desc, qty: 1, tags: '',
       location_id: lid, kind: 'act', extra: { car: c.id, doctype: type, no_ai: true } }, blob: first, thumbUrl: await blobToDataUrl(await shrink(first, 480, 0.7)) }, () => {});
     for (const b of rest) await enqueue({ t: 'iphoto', id: 'tmp-' + cid, blob: b, thumbUrl: await blobToDataUrl(await shrink(b, 480, 0.7)) }, () => {});
+    if (loan) await enqueue({ t: 'patch', id: 'tmp-' + cid, data: { loan, out_note: 'la ' + loan.to } }, () => {});
     location.hash = '#loc/' + c.id; render();
     toast(`${P.name}: ${shots.length === 1 ? 'o poză. Stă doar în Home Assistant, AI-ul n-o vede.' : shots.length + ' poze. Stau doar în Home Assistant, AI-ul nu le vede.'}`, 5000);
   };
   if (where === 'car') return save(c.id);
-  if (where !== 'folder') return save(null);
+  if (where !== 'folder') return save(null);   // with me, at the bank, not decided yet
   const f0 = loc(c.extra?.folder), fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));
   const fx = f0 ? await choose('În ce dosar?', [[String(f0.id), pathOf(f0.id)], ['other', 'În alt dosar']]) : 'other'; if (!fx) return;
   if (fx !== 'other') return save(fx);
   openPicker({ back: '#loc/' + c.id, title: `În ce dosar e ${P.name === 'Talon' ? 'talonul' : P.name === 'Asigurare' ? 'asigurarea' : 'cartea mașinii'}?`, prefer: fs, onOk: lid => save(lid) });
+}
+// 1.5.1: the technical data read from the talon (after „Da”), the tyre sizes allowed, what to do after an accident
+const TIRE_RE = /(\d{3})\s*\/\s*(\d{2})\s*Z?R\s*F?\s*(\d{2}(?:[.,]5)?)/i;
+const tireSize = v => { const m = String(v || '').match(TIRE_RE); return m ? `${m[1]}/${m[2]} R${m[3].replace(',', '.')}` : ''; };
+function techLines(t) {
+  t = t || {};
+  return [['Marca, modelul', [t.make, t.model].filter(Boolean).join(' ')], ['VIN', t.vin], ['Prima înmatriculare', t.first_reg && fmtDate(t.first_reg)],
+    ['HSN / TSN', t.hsn && t.tsn ? t.hsn + ' / ' + t.tsn : t.hsn || ''], ['Putere', t.kw && `${t.kw} kW (${Math.round(t.kw * 1.35962)} CP)`],
+    ['Cilindree', t.ccm && t.ccm + ' cm³'], ['Combustibil', t.fuel], ['Anvelope', (t.tyres || []).join(', ')], ['Culoare', t.color]].filter(([, v]) => v);
+}
+// a set whose size is not in the talon, and not allowed by the user yet
+function tireMismatch(c, t) {
+  const ok = (c.extra?.tech?.tyres || []); const sz = tireSize(t.size) || tireSize(t.name);
+  return ok.length && sz && !ok.includes(sz) && !t.extra?.size_ok ? sz : '';
+}
+async function readTalon(c) {
+  if (!S.online) return toast('Trebuie semnal: talonul îl citește AI-ul din Home Assistant.', 4000);
+  if (!await sure('Citesc datele tehnice din talon?', 'Citește', { text: 'Pozele talonului trec o dată prin Google AI, doar pentru citire. Se iau doar datele mașinii: numele și adresa nu se copiază. Nimic nu se salvează până nu spui „Da”.' })) return;
+  const t0 = toast('Citesc talonul…', 30000); let r;
+  try { r = await api(`api/cars/${c.id}/talon`, { method: 'POST' }); } catch (e) { t0.remove(); return toast(e.message, 6000); }
+  t0.remove();
+  const lines = techLines(r.tech).map(([k, v]) => `${k}: ${v}`).join('\n');
+  if (!await sure('Am citit din talon. Le pun pe pagina mașinii?', 'Da, le pun', { text: lines + '\n\nVerifică-le cu talonul: AI-ul poate greși o cifră.' })) return;
+  const car = loc(c.id); await enqueue({ t: 'loc', data: { id: c.id, extra: { ...(car.extra || {}), tech: r.tech } } });
+  toast('Pus pe pagina mașinii');
+}
+// 1.5.1: each set of wheels of a car, with where it is, „Modifică” and „Șterge” (into the bin, with „Anulează”)
+function tireRows(c) {
+  const sets = tireSets(c).sort((a, b) => (String(b.location_id) === String(c.id)) - (String(a.location_id) === String(c.id)));
+  if (!sets.length) return '';
+  return `<div class="row"><h2 class="grow">Seturi de roți <span class="muted small">${sets.length}</span></h2></div><div class="list tires">${sets.map(t => {
+    const on = String(t.location_id) === String(c.id), kl = kindLine({ ...t, extra: { ...(t.extra || {}), car: null } });
+    return `<div class="tire-row"><a href="#item/${esc(t.id)}" class="row grow" style="min-width:0;color:inherit;text-decoration:none;gap:10px">
+        ${itemThumb(t)}
+        <div class="col grow" style="gap:2px;min-width:0"><b>${esc(t.name)}</b>${kl ? `<span class="muted small">${esc(kl)}</span>` : ''}
+          <span class="small ${on ? 'on-car' : 'muted'}">${on ? 'pe mașină' : 'în ' + esc(pathOf(t.location_id) || 'fără loc')}</span></div></a>
+      <div class="col" style="gap:6px"><a class="chip" href="#item/${esc(t.id)}">${I.edit} Modifică</a><button class="chip" data-act="tire-del" data-id="${esc(t.id)}">${I.trash} Șterge</button></div></div>`;
+  }).join('')}</div>`;
+}
+function sosCard(c) {
+  const ins = paperOf(c, 'asigurare'), x = ins?.extra || {}, t = c.extra?.tech || {}, tel = v => String(v).replace(/[^\d+]/g, '');
+  const info = [['Număr', c.extra?.plate], ['Asigurare', [x.from, x.ref && 'polița ' + x.ref].filter(Boolean).join(', ')], ['VIN', t.vin],
+    ['HSN / TSN', t.hsn && t.tsn && t.hsn + ' / ' + t.tsn]].filter(([, v]) => v);
+  return `<details class="card sos"><summary><b>În caz de accident sau pană</b></summary>
+    <div class="chips"><a class="chip danger" href="tel:112">Urgență 112</a><a class="chip" href="tel:110">Poliția 110</a>
+      ${x.phone ? `<a class="chip pri" href="tel:${esc(tel(x.phone))}">Asistență: ${esc(x.phone)}</a>` : ''}</div>
+    ${info.length ? `<div class="kv">${info.map(([k, v]) => `<span class="muted small">${k}</span><span class="small">${esc(v)}</span>`).join('')}</div>` : ''}
+    <div class="small muted">Luminile de avarie, vesta, triunghiul. Poze la mașini, la locul accidentului și la numerele celorlalți. Fără răniți, se poate completa constatarea amiabilă (Europäischer Unfallbericht).${x.phone ? '' : ' Pune telefonul de asistență la asigurare („Asigurare” mai sus).'}</div>
+  </details>`;
 }
 function vCar(c) {
   const items = S.items.filter(i => String(i.location_id) === String(c.id) && i.kind !== 'roti' && i.kind !== 'lucrare' && i.kind !== 'act');
@@ -1557,7 +1678,8 @@ function vCar(c) {
   const hist = carHistory(c), year = String(new Date().getFullYear()), spent = hist.filter(e => String(e.date).startsWith(year) && e.cost).reduce((a, e) => a + +e.cost, 0);
   const slot = new Set(PAPERS.map(([t]) => paperOf(c, t)?.id).filter(Boolean));
   const total = hist.filter(e => e.cost).reduce((a, e) => a + +e.cost, 0), docs = carDocs(c).filter(d => !slot.has(d.id));
-  const warns = tireSets(c).flatMap(t => tireWarn(t).map(w => `<div class="warnline"><b>${esc(t.name)}</b>: ${esc(w)}</div>`)).join('');
+  const warns = tireSets(c).flatMap(t => tireWarn(t).map(w => `<div class="warnline"><b>${esc(t.name)}</b>: ${esc(w)}</div>`)).join('')
+    + tireSets(c).map(t => { const sz = tireMismatch(c, t); return sz ? `<div class="warnline"><b>${esc(t.name)}</b>: au ${esc(sz)}, în talon scrie ${esc(c.extra.tech.tyres.join(' sau '))}. Pot fi permise și altele (CoC, ABE la jante). <button class="chip" data-act="tire-ok" data-id="${esc(t.id)}">Sunt permise</button></div>` : ''; }).join('');
   const svcs = x.services || [];
   const ph = c._photo || (c.photo ? 'photos/' + c.photo : '');
   const cid = esc(c.id);
@@ -1583,6 +1705,7 @@ function vCar(c) {
       <button class="btn" data-act="car-tires" data-id="${cid}">${I.plus}<span>Set de roți</span></button>
       <a class="btn" href="#car-edit/${cid}">${I.edit}<span>Editează</span></a>
     </div>
+    ${tireRows(c)}
     <h2>Actele mașinii</h2>${paperSlots(c)}
     ${svcs.length ? `<h2>Întreținere</h2><div class="list">${svcs.map((sv, i) => `<div><div class="col grow" style="gap:2px"><b>${esc(sv.name)}</b>
         <span class="muted small">${esc([svcNext(sv) && 'următoarea ' + svcNext(sv), sv.last_date && 'ultima ' + fmtDate(sv.last_date) + (sv.last_km ? ', ' + fmtKm(sv.last_km) : '')].filter(Boolean).join(' · ') || 'completează la „Editează” ultima dată')}</span></div>
@@ -2070,7 +2193,23 @@ async function putBack(key, to) {
 }
 
 // ---------------- labels on the label printer (print.js) ----------------
-const labelOf = l => ({ code: l.code, title: placeTitle(l), sub: siteOf(l.id)?.name || '' });
+const DOC_WORDS = { factura: 'facturi', bon: 'bonuri', contract: 'contracte', asigurare: 'asigurări', talon: 'talon', carte: 'cartea mașinii', scrisoare: 'scrisori',
+  banca: 'bancă', taxe: 'taxe', salariu: 'salariu', medical: 'acte medicale', oficial: 'acte oficiale', garantie: 'garanții' };
+// 1.5.1: a folder's label says what is in it (its sections, or the kinds of papers) and where it belongs (most precise first)
+function folderInside(l) {
+  const kids = kidsOf(l.id).map(placeTitle);
+  if (kids.length) return kids.slice(0, 4).join(', ') + (kids.length > 4 ? '…' : '');
+  const ids = new Set([String(l.id), ...descOf(l.id).map(x => String(x.id))]), its = S.items.filter(i => ids.has(String(i.location_id)));
+  const w = [...new Set(its.map(i => DOC_WORDS[i.extra?.doctype]).filter(Boolean))];
+  return w.length ? w.slice(0, 4).join(', ') : its.slice(0, 3).map(i => i.name).join(', ');
+}
+function homeOf(l) {
+  const up = []; let p = loc(l.parent_id), site = '';
+  while (p) { if (p.kind === 'site') { site = p.name; break; } up.push(placeTitle(p)); p = loc(p.parent_id); }
+  return [...up, site].filter(Boolean).join(' · ');
+}
+const labelOf = l => l.kind === 'folder' ? { code: l.code, title: [placeTitle(l), folderInside(l)].filter(Boolean).join(': '), sub: homeOf(l) }
+  : { code: l.code, title: placeTitle(l), sub: siteOf(l.id)?.name || '' };
 function printPlaces(ids) {
   const ls = ids.map(loc).filter(l => l && l.code); if (!ls.length) return toast('Locul nu are cod');
   InvPrint.open(ls.map(labelOf), { sheet: () => pageUrl('labels', { ids: ls.map(l => l.id).filter(x => !String(x).startsWith('tmp-')).join(',') }) });
@@ -2357,7 +2496,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.0</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.1</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -3654,6 +3793,9 @@ document.addEventListener('click', async e => {
     case 'i-opened': markOpened(id); break;
     case 'med-photo': { const m = S.med; if (m) startAdd(null, { kind: 'medicament', expires: m.exp, ean: m.code, extra: m.lot ? { lot: m.lot } : {} }); break; }
     case 'car-paper': carPaper(loc(id), el.dataset.k); break;
+    case 'car-talon': readTalon(loc(id)); break;
+    case 'tire-del': { const t = itemOf(id); if (t && await sure(`Ștergi setul „${t.name}”?`, 'Șterge', { danger: true, text: BIN_TEXT })) await delItem(t, 'Setul e șters. Stă 30 de zile în coșul de gunoi.', render); break; }
+    case 'tire-ok': { const t = itemOf(id); if (t && await sure(`„${t.name}” sunt permise la mașină?`, 'Da, sunt permise', { text: 'Nu te mai întreb de mărimea lor. Poți schimba la „Tip, stare, mărime” pe pagina setului.' })) await enqueue({ t: 'patch', id: t.id, data: { kind: 'roti', extra: { ...(t.extra || {}), size_ok: true } } }); break; }
     case 'qr-mode': if (id === 'ha' && S.qr?.mode !== 'ha') { S.qr = { ...S.qr, mode: 'ha' }; render(); } else await saveQr(id); break;
     case 'qr-save': await saveQr('ha'); break;
     case 'nt-save': try { await api('api/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets: S.notify.targets }) }); toast(S.notify.targets.length ? 'Salvat' : 'Salvat: nu mai trimit pe niciun telefon'); } catch (err) { toast(err.message); } break;

@@ -451,3 +451,41 @@ button.link{border:0;background:none;padding:0;font:inherit;font-size:13px;color
 .paper .pi{width:100%;aspect-ratio:3/2;display:grid;place-items:center;border-radius:9px;background:color-mix(in srgb,var(--line) 45%,transparent);color:var(--muted)}
 .paper.add{border-style:dashed}
 .paper .pi svg{width:26px;height:26px}
+/* 1.5.1: what to do after an accident, on the car page */
+.sos{display:block;cursor:default;border-color:color-mix(in srgb,var(--danger) 30%,var(--line))}
+.sos summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+.sos summary::-webkit-details-marker{display:none}
+.sos summary::after{content:'▾';margin-left:auto;color:var(--muted)}
+.sos[open] summary::after{content:'▴'}
+.chip.danger{background:var(--danger);border-color:var(--danger);color:#fff}
+.chip.pri{background:var(--acc);border-color:var(--acc);color:var(--on-acc,#06231d)}
+.warnline .chip{margin-top:6px}
+.sos>*+*{margin-top:10px}
+/* 1.5.1: the sets of wheels of a car */
+.tire-row{display:flex;align-items:center;gap:10px}
+.tire-row .on-car{color:var(--acc);font-weight:700}
+.tire-row .chip{padding:6px 10px;font-size:13px;justify-content:center}
+.tire-row .chip svg{width:14px;height:14px}
+/* 1.5.1: a photo over the whole screen */
+.big-photo[data-pv],.car-hero img{cursor:zoom-in}
+.pv{position:fixed;inset:0;z-index:80;background:#000;display:flex}
+.pv-sc{flex:1;overflow:hidden;display:flex;align-items:center;justify-content:center;touch-action:pan-x pan-y}
+.pv-sc img{max-width:100%;max-height:100%;object-fit:contain;cursor:zoom-in;user-select:none;-webkit-user-select:none}
+.pv.z .pv-sc{overflow:auto;display:block}
+.pv.z .pv-sc img{max-width:none;max-height:none;width:260%;cursor:zoom-out}
+.pv-top{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top)) 12px 10px;background:linear-gradient(#000c,#0000);pointer-events:none}
+.pv-top>*{pointer-events:auto}
+.pv-c{flex:1;color:#fff;font-size:14px;font-weight:600}
+.pv-b{border:1px solid #fff4;background:#0009;color:#fff;border-radius:99px;min-width:44px;height:44px;padding:0 14px;font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.pv-p,.pv-n{position:absolute;top:50%;transform:translateY(-50%);font-size:26px;padding:0}
+.pv-p{left:10px}.pv-n{right:10px}
+.pv.z .pv-p,.pv.z .pv-n{display:none}
+/* 1.5.1: what in a place has expired or expires soon */
+.expw{background:var(--warnbg);color:var(--warn);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.expw.gone{background:var(--overdue);color:var(--ink);outline:1px solid color-mix(in srgb,var(--danger) 35%,transparent)}
+.expw.gone>b{color:var(--danger)}
+.exp-list{display:flex;flex-direction:column;gap:2px}
+.exp-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;color:inherit;text-decoration:none;padding:4px 0;border-top:1px solid color-mix(in srgb,currentColor 15%,transparent)}
+.exp-row:first-child{border-top:0}
+.exp-row b{font-weight:600;min-width:0}
+.exp-row.gone .small{color:var(--danger);font-weight:700}
