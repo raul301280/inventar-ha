@@ -332,3 +332,74 @@ button.hist{width:100%;border:0;border-bottom:1px solid var(--row);background:no
 .car-hero .chip{position:absolute;right:10px;bottom:10px;background:rgba(0,0,0,.55);color:#fff;border-color:transparent;backdrop-filter:blur(4px)}
 .car-hero .chip svg{color:#fff}
 button.thumb{border:1.5px dashed color-mix(in srgb,var(--acc) 45%,transparent);cursor:pointer;padding:0;font:inherit}
+
+/* ---------- 1.4: compact screens ---------- */
+.cards{gap:8px}
+.card{padding:10px;gap:10px;border-radius:14px}
+.card.sel{padding:9px}
+.thumb{width:48px;height:48px}
+.thumb>svg{width:26px;height:26px}
+.thumb.ic{color:var(--ic);background:color-mix(in srgb,var(--ic) 15%,var(--soft))}
+.ln{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.row.ln{flex-wrap:nowrap}
+.row.ln .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.row.ln .code,.row.ln .own{flex-shrink:0}
+.name .cond{margin-left:2px}
+/* one row of chips that slides sideways instead of breaking into two rows */
+.chips.scroll{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:2px 16px 4px;-webkit-overflow-scrolling:touch}
+.chips.scroll::-webkit-scrollbar{display:none}
+.chips.scroll>*{flex-shrink:0}
+.chip svg{width:16px;height:16px}
+/* the main actions of a page: an icon over a short word */
+.acts{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.act{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:60px;padding:8px 4px;border-radius:14px;border:1px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-size:12.5px;font-weight:600;line-height:1.15;text-align:center;text-decoration:none;cursor:pointer}
+.act svg{width:22px;height:22px;color:var(--acc);flex-shrink:0}
+.act.on{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+.act.on svg{color:inherit}
+/* „Adaugă aici”: three buttons in one row */
+.adds{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.adds .btn{min-height:48px;padding:6px 8px;gap:6px;font-size:15px}
+.adds .btn svg{width:20px;height:20px;color:currentColor}
+.adds+.label,.label+.adds{margin-top:-6px}
+/* „⋯ Mai mult”: one action per row */
+.voice.menu{z-index:35}
+.m-list{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line2);border-radius:16px;overflow:hidden}
+.m-row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px;border:0;border-bottom:1px solid var(--row);background:none;color:var(--ink);font:inherit;font-size:16px;font-weight:600;line-height:1.3;text-align:left;text-decoration:none;cursor:pointer;width:100%}
+.m-row:last-child{border-bottom:0}
+.m-row svg{width:22px;height:22px;color:var(--acc);flex-shrink:0}
+.m-row.danger,.m-row.danger svg{color:var(--danger)}
+.m-row:hover,.m-row:focus-visible{background:var(--soft);outline:0}
+/* home: the sections as tiles */
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:78px;padding:10px 6px;border-radius:16px;border:1px solid var(--line2);background:var(--card);color:var(--ink);font:inherit;font-size:13px;font-weight:600;line-height:1.2;text-align:center;text-decoration:none;cursor:pointer}
+.tile svg{width:26px;height:26px;color:var(--acc)}
+@media (min-width:700px){.tiles{grid-template-columns:repeat(5,minmax(0,1fr))}}
+/* places as a tree */
+.tree{display:flex;flex-direction:column;gap:6px}
+.t-row{display:flex;align-items:center;gap:2px;padding-left:calc(var(--d) * 20px)}
+.t-row>.card{flex:1;min-width:0}
+.t-tog{width:34px;min-height:44px;flex-shrink:0;border:0;background:none;color:var(--muted);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;cursor:pointer;font:inherit;font-size:11px;font-weight:700;border-radius:10px}
+.t-tog svg{width:18px;height:18px;transition:transform .15s}
+.t-tog.on{color:var(--acc)}
+.t-tog.on svg{transform:rotate(90deg)}
+.site-h{margin-top:6px}
+.site-h h2 a{color:inherit;text-decoration:none}
+/* a thing's page: where it is, in one card */
+.where{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:var(--card);border:1px solid var(--line2);color:inherit;text-decoration:none;min-width:0}
+.where .thumb{width:40px;height:40px}
+.where>svg:last-child{width:18px;height:18px;color:var(--muted);flex-shrink:0}
+.use-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--line2);border-radius:14px;background:var(--card)}
+.use-box .row{gap:8px;flex-wrap:wrap}
+.use-box .chip{padding:6px 12px;font-size:13px}
+.use-box .fate{margin:0 -4px;padding:8px 10px;border-radius:10px}
+.use-box .fate .chip{margin-left:0}
+.st-ic{width:26px;height:26px;border-radius:6px;display:flex;align-items:center;justify-content:center;color:var(--ic);background:color-mix(in srgb,var(--ic) 15%,var(--soft))}
+.st-ic svg{width:17px;height:17px}
+.look-3d .act,.look-3d .tile,.look-3d .where,.look-3d .use-box{border-color:transparent;background:linear-gradient(180deg,color-mix(in srgb,var(--card) 92%,#fff),var(--card));
+  box-shadow:0 1px 0 color-mix(in srgb,#fff 55%,transparent) inset,0 10px 22px -16px var(--shadow),0 2px 6px -3px var(--shadow);transition:transform .12s ease}
+.look-3d .act.on{background:linear-gradient(180deg,color-mix(in srgb,var(--acc) 82%,#fff),var(--acc))}
+.look-3d .act:active,.look-3d .tile:active{transform:scale(.97)}
+.look-3d .m-list{border-color:transparent;box-shadow:0 14px 30px -22px var(--shadow)}
+@media (prefers-reduced-motion:reduce){.look-3d .act,.look-3d .tile{transition:none}.t-tog svg{transition:none}}
+a.chip{text-decoration:none}
+#pf-code::placeholder{text-transform:none}

@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.4.0
+
+- Aplicația e mai compactă, cu mai puțin scris. Pe pagina unui loc stau sus doar
+  Editează, Mută, Etichetă, 3D și „⋯ Mai mult”. Restul (lucruri pe rând, poze,
+  verifică, filmează, marchează plin, lista de drum, eticheta A4, Șterge) e în
+  „Mai mult”, câte unul pe rând. „Adaugă aici” are trei butoane: cu poză, vocal,
+  cutie sau loc.
+- „+ Raft” și „+ Sertar” stau lângă „Rafturi și sertare”, și la un dulap încă gol.
+- Rândurile din liste sunt mai scurte și nu mai repetă locul în care ești. În
+  căutare, locul cel mai precis e primul: „Raftul 3 · Casă › Dulap înalt”.
+- „Locuri și cutii” e un arbore: săgeata arată ce e într-un loc, iar aplicația
+  ține minte ce ai deschis. „Deschide tot” și „Închide tot”.
+- Prima pagină: secțiunile sunt dale, sus. Locurile folosite recent stau pe un
+  singur rând.
+- Pagina unui lucru: unde e, într-un singur card, apoi Cum ajungi, Mută, Am
+  scos-o și „Mai mult”. „Nu-l mai folosești? Vând / Dau / Arunc” merge dintr-o
+  atingere. Cuvintele de căutare, setul și codul de bare stau pliate.
+- Un lucru fără poză are o iconiță după ce e: sticlă la vin, baterie, cablu,
+  sculă, haine, cort, undiță, roată și altele (după nume, fel sau cuvintele de
+  căutare). Cu poză, se vede poza.
+- Mașina arată doar secțiunile care au ceva. Celelalte sunt butoane mici în
+  „Adaugă la mașină”.
+- La „Editează”, felul locului e un singur rând, cu „Schimbă felul”. Textele de
+  ajutor sunt mai scurte.
+- Ce deschizi de mână (de exemplu „Tip, stare…”) nu se mai închide singur când
+  aplicația se sincronizează.
+
 ## 1.3.3
 
 - Un raft sau un sertar șters se poate pune la loc cu numărul lui. Dacă lipsește

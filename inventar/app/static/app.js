@@ -429,10 +429,138 @@ const I = {
   bulb: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>',
   zone: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2.4" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M8 15l3-5 2.5 3 1.5-2 2 4z" stroke-dasharray="none"/></svg>',
 };
+// line icons for the action bars, the home tiles and the „Mai mult” sheet
+const svg = d => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+Object.assign(I, {
+  edit: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
+  move: svg('<path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>'),
+  more: svg('<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>'),
+  pin: svg('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>'),
+  out: svg('<path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M4 14v6h16v-6"/>'),
+  back_in: svg('<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M4 14v6h16v-6"/>'),
+  trash: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>'),
+  video: svg('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/>'),
+  image: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/>'),
+  check: svg('<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 12.5l3 3 5-6.5"/>'),
+  truck: svg('<path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/>'),
+  tag: svg('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>'),
+  layers: svg('<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  caret: svg('<path d="M9 6l6 6-6 6"/>'),
+  flag: svg('<path d="M5 21V4h12l-2.5 4 2.5 4H5"/>'),
+  clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  bell: svg('<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/>'),
+  grid: svg('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'),
+  recycle: svg('<path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5"/>'),
+  ai: svg('<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8zM18.5 15.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z"/>'),
+});
+// A thing without a photo gets a drawing of what it is (a wine bottle for wine, a battery for batteries…),
+// found from its name, then from its search words, then from its kind. With a photo, the photo is shown.
+const ico = d => `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ITEM_ICONS = {
+  bottle: ['#D0507A', '<path d="M10 2.5h4M10.5 2.5v4.2C10.5 8 8 9 8 11.5V20a1.5 1.5 0 0 0 1.5 1.5h5A1.5 1.5 0 0 0 16 20v-8.5c0-2.5-2.5-3.5-2.5-4.8V2.5"/><path d="M8 13.5h8v4H8z"/>'],
+  battery: ['#D9A21B', '<rect x="2.5" y="7" width="17" height="10" rx="2"/><path d="M22 10.5v3M6.5 10v4M10 10v4"/>'],
+  drill: ['#E0742B', '<path d="M3 6.5h11a2 2 0 0 1 2 2v1a2 2 0 0 1-2 2H3z"/><path d="M16 8.5h3M19 9h2.5M7 11.5L6 20h4l1-8.5M5.5 17H10"/>'],
+  spray: ['#E0742B', '<rect x="7" y="8" width="10" height="13" rx="2"/><path d="M9.5 8V5h5v3M14.5 5H17M19 3.5l1.5-1M19 5h2M19 6.5l1.5 1"/>'],
+  plug: ['#D9A21B', '<path d="M9 2.5v5M15 2.5v5M6.5 7.5h11V11a5.5 5.5 0 0 1-11 0zM12 16.5v5"/>'],
+  monitor: ['#4C8DF6', '<rect x="2.5" y="4" width="19" height="12.5" rx="1.5"/><path d="M8.5 20.5h7M12 16.5v4"/>'],
+  mouse: ['#4C8DF6', '<rect x="6.5" y="2.5" width="11" height="19" rx="5.5"/><path d="M12 2.5v6"/>'],
+  phone: ['#4C8DF6', '<rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>'],
+  gamepad: ['#4C8DF6', '<path d="M7 7.5h10a5 5 0 0 1 5 5V14a3 3 0 0 1-5.2 2L15 14H9l-1.8 2A3 3 0 0 1 2 14v-1.5a5 5 0 0 1 5-5z"/><path d="M7.5 10v3.5M5.75 11.75h3.5"/><circle cx="15.5" cy="11" r="1" fill="currentColor" stroke="none"/><circle cx="18" cy="13" r="1" fill="currentColor" stroke="none"/>'],
+  headphones: ['#4C8DF6', '<path d="M3.5 16v-4a8.5 8.5 0 0 1 17 0v4"/><rect x="2.5" y="14" width="5" height="7" rx="1.5"/><rect x="16.5" y="14" width="5" height="7" rx="1.5"/>'],
+  camera: ['#4C8DF6', '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'],
+  printer: ['#4C8DF6', '<path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/>'],
+  chip: ['#4C8DF6', '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9.5 3.5V7M14.5 3.5V7M9.5 17v3.5M14.5 17v3.5M3.5 9.5H7M3.5 14.5H7M17 9.5h3.5M17 14.5h3.5"/>'],
+  spool: ['#13A89E', '<rect x="4" y="3" width="3" height="18" rx="1"/><rect x="17" y="3" width="3" height="18" rx="1"/><path d="M7 7h10M7 10h10M7 13h10M7 16h10"/>'],
+  bulb: ['#D9A21B', '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>'],
+  tools: ['#E0742B', '<path d="M14.5 6.5a4 4 0 0 0 5 5L12 19a2.1 2.1 0 0 1-3-3l7.5-7.5a4 4 0 0 0-2-2z"/><path d="M16 4.5l3.5 3.5"/>'],
+  screw: ['#E0742B', '<path d="M8 3.5h8l-1 3H9zM10 6.5v12l2 2.5 2-2.5v-12M10 9.5l4 1.5M10 12.5l4 1.5M10 15.5l4 1.5"/>'],
+  tire: ['#7A8A99', '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v5M12 16v5M3 12h5M16 12h5"/>'],
+  tent: ['#2FA36B', '<path d="M2.5 20.5L12 4l9.5 16.5zM9 20.5l3-6 3 6"/>'],
+  fishing: ['#2FA36B', '<path d="M4 20.5L18.5 3.5v10"/><path d="M18.5 13.5a2 2 0 1 1-2 2"/><circle cx="7.5" cy="16.5" r="2"/>'],
+  skate: ['#2FA36B', '<path d="M6 3.5h5l1 6 5.5 2a3 3 0 0 1 2 2.8V16H6zM4 16h17"/><circle cx="8" cy="19.5" r="1.5"/><circle cx="17" cy="19.5" r="1.5"/>'],
+  bike: ['#2FA36B', '<circle cx="5.5" cy="16.5" r="3.5"/><circle cx="18.5" cy="16.5" r="3.5"/><path d="M5.5 16.5L9 9h7l2.5 7.5M9 9l3.5 7.5h-7M14.5 5.5H17l-1 3.5"/>'],
+  ball: ['#2FA36B', '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.6 3.6 3.6 9.2 0 12.8M18.4 5.6c-3.6 3.6-3.6 9.2 0 12.8"/>'],
+  plant: ['#2FA36B', '<path d="M12 21v-8.5M12 12.5c0-4.5 3-7.5 8-7.5 0 4.5-3 7.5-8 7.5zM12 15c0-3.5-2.5-6-7-6 0 3.5 2.5 6 7 6z"/>'],
+  shoe: ['#9B6BDF', '<path d="M2.5 17.5V10l4-1 3.5 3.5 6.5 1.5a5 5 0 0 1 5 4v.5zM2.5 20.5h19M8 12l1.5-1.5M10.5 13.5L12 12"/>'],
+  shirt: ['#9B6BDF', '<path d="M8.5 3L3 6l2 4.5 2.5-1V21h9V9.5l2.5 1L21 6l-5.5-3a3.5 3.5 0 0 1-7 0z"/>'],
+  suitcase: ['#9B6BDF', '<rect x="3.5" y="7.5" width="17" height="12.5" rx="2"/><path d="M9 7.5v-3h6v3M3.5 12.5h17"/>'],
+  tree: ['#2FA36B', '<path d="M12 2.5l5.5 7h-3l4.5 6h-14l4.5-6h-3zM12 15.5v5M9 20.5h6"/>'],
+  kitchen: ['#E05A4F', '<path d="M4.5 9.5h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5zM16.5 11H18a2.5 2.5 0 0 1 0 5h-1.5M8.5 3.5c0 1.5 1.5 1.5 1.5 3M12.5 3.5c0 1.5 1.5 1.5 1.5 3"/>'],
+  medkit: ['#E05A4F', '<rect x="3" y="6.5" width="18" height="14" rx="2"/><path d="M9 6.5V4h6v2.5M12 10.5v6M9 13.5h6"/>'],
+  chair: ['#B07A4F', '<path d="M7 2.5v19M7 12.5h10.5v9M7 7.5h9.5v5"/>'],
+  toy: ['#E05A4F', '<rect x="3.5" y="12.5" width="8" height="8" rx="1.5"/><rect x="12.5" y="12.5" width="8" height="8" rx="1.5"/><rect x="8" y="3.5" width="8" height="8" rx="1.5"/>'],
+  book: ['#B07A4F', '<path d="M12 6.5C10.5 5 8 4.5 3.5 4.5v14c4.5 0 7 .5 8.5 2 1.5-1.5 4-2 8.5-2v-14c-4.5 0-7 .5-8.5 2zM12 6.5v14"/>'],
+  doc: ['#6B8BA4', '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'],
+};
+// words in Romanian and German, written without diacritics; the first match wins (the precise ones first)
+const ICON_WORDS = [
+  ['bottle', /\b(vin(ul|uri|urile)?|wein|sampani|sekt|prosecco|champagner|bere|bier|whisky|vodka|tuica|palinca|lichior|schnaps|coniac|sticl[aei] de)\b/],
+  ['battery', /\b(bateri|acumulator|akku|batterie|powerbank)/],
+  ['drill', /\b(bormasin|bohrmaschin|flex\b|polizor|slefuitor|fierastrau|autofiletant|akkuschrauber|stichsag|schleifer|makita|dewalt|hilti|rotopercutor|bohrhammer|pistol de lipit)/],
+  ['spray', /\b(vopse|spray|lac\b|lacuri|farbe|lack|silicon|adeziv|kleber|diluant|grund|amorsa|wd-?40|spuma|ulei\b|uleiuri|motoroel|antigel|lichid)/],
+  ['chip', /\b(procesor|cpu\b|placa (video|de baza)|grafikkarte|mainboard|ram\b|memori|ssd\b|hdd\b|hard ?disk|stick usb|router|raspberry|arduino|sursa (pc|atx))/],
+  ['plug', /\b(cablu|kabel|incarcator|ladegerat|ladekabel|charger|adaptor|alimentator|netzteil|prelungitor|verlangerung|usb\b|hdmi|priza|stecker)/],
+  ['mouse', /\b(tastatur|maus|mouse|keyboard)/],
+  ['bike', /\b(biciclet|fahrrad|bike|trotinet)/],
+  ['gamepad', /\b(manet|joystick|gamepad|controller|volan\b|lenkrad|pedale|consol|playstation|xbox|nintendo|simulator)/],
+  ['headphones', /\b(casti\b|kopfhorer|headset|boxa|boxe\b|difuzor|lautsprecher|soundbar|amplificator)/],
+  ['monitor', /\b(monitor|televizor|fernseher|tv\b|ecran|laptop|notebook|pc\b|calculator|computer|desktop)/],
+  ['phone', /\b(telefon|smartphone|handy|tablet|ipad)/],
+  ['camera', /\b(aparat foto|camera foto|kamera|obiectiv|gopro|dron)/],
+  ['printer', /\b(imprimant|drucker|printer)/],
+  ['spool', /\b(filament|pla\+?(?=\s|$)|petg|abs\b|tpu\b|rasina|resin)/],
+  ['bulb', /\b(bec\b|becuri|lamp|lanterna|led\b|leduri|gluhbirne|taschenlamp|veioza|lumin)/],
+  ['tools', /\b(ciocan|hammer|surubelnit|schraubendreher|clest|zange|cheie (franceza|fixa|inelara|tubulara)|chei (fixe|tubulare)|scule|werkzeug|nivela|ruleta|cutter|patent\b|menghina|dalta|pila\b)/],
+  ['screw', /\b(surub|cuie\b|dibl|piulit|saib|schraube|nagel|dubel|holsurub)/],
+  ['tire', /\b(roti\b|rotile|roata|anvelop|cauciuc|reifen|jant|felge)/],
+  ['chair', /\b(scaun|masa\b|mese\b|stuhl|tisch|taburet|fotoliu|sezlong)/],
+  ['tent', /\b(cort|zelt|camping|sac de dormit|schlafsack|izopren|saltea gonflabil|luftmatratze)/],
+  ['fishing', /\b(undit|lanset|pescuit|mulinet|angel|nada\b|carlig|plumbi|fir de pescuit|minciog|juvelnic|vobler|naluc|feeder|spinning|momeal)/],
+  ['skate', /\b(patin|role\b|inline|skate)/],
+  ['ball', /\b(minge|ball\b|fotbal|baschet|tenis\b|badminton|schi\b|schiuri|clapari|ski\b|snowboard|sanie|schlitten|gantere?|hantel|fitness)/],
+  ['shoe', /\b(pantof|ghete|gheata|adidasi|tenisi|cizm|bocanc|papuc|sandal|schuh|stiefel|sneaker)/],
+  ['shirt', /\b(haine|tricou|bluz|camas|geac|jacke|pantalon|hose\b|rochi|fust|pulover|hanorac|imbracamint|textil|lenjeri|prosop|asternut|perde|fular|caciul|manusi|sosete|costum|kleidung|bettwasche|handtuch)/],
+  ['suitcase', /\b(valiz|geant|rucsac|koffer|rucksack|tasche)/],
+  ['tree', /\b(craciun|brad\b|ornament|globur|weihnacht|christbaum)/],
+  ['kitchen', /\b(vase\b|farfuri|oala|oale|tigai|tacamur|pahar|cana\b|cani\b|cesti|ceasca|bucatari|teller|topf|pfanne|besteck|glaser|tasse|mixer|blender|cafea|kaffee|ceainic|espressor)/],
+  ['medkit', /\b(medicament|pastil|prim ajutor|trusa medical|bandaj|plasture|medikament|verband|pflaster|termometru)/],
+  ['toy', /\b(jucari|lego|papus|puzzle|spielzeug|joc de societate|jocuri de societate|brettspiel)/],
+  ['book', /\b(carte\b|carti\b|buch|bucher|manual|revist|caiet|dictionar|album)/],
+  ['plant', /\b(gradin|furtun|garten|plant|ghivec|seminte|samen|grebla|stropitoare|ingrasamant)/],
+];
+const KIND_ICON = { roti: 'tire', filament: 'spool', electronic: 'chip', chimice: 'spray', act: 'doc', lucrare: 'tools', sport: 'ball' };
+const SPORT_ICON = { pescuit: 'fishing', patinaj: 'skate', camping: 'tent', bicicleta: 'bike' };
+function iconKey(it) {
+  const find = t => { const h = norm(t); return t ? ICON_WORDS.find(([, re]) => re.test(h))?.[0] : ''; };
+  return find(it.name) || (it.kind === 'sport' && SPORT_ICON[it.extra?.activity]) || KIND_ICON[it.kind] || find([it.tags, it.description, it.set_name].join(' ')) || '';
+}
+function itemThumb(it) {
+  const t = thumbSrc(it); if (t) return `<img class="thumb" src="${esc(t)}" alt="" loading="lazy">`;
+  const k = iconKey(it), ic = ITEM_ICONS[k];
+  return ic ? `<div class="thumb ic" style="--ic:${ic[0]}" data-ic="${k}">${ico(ic[1])}</div>` : `<div class="thumb">${I.box}</div>`;
+}
 const backBtn = (to = '#') => `<a class="back" href="${to}" aria-label="Înapoi">${I.back}</a>`;
+// The page's main actions: an icon over a short word, in one row. The others wait in „⋯ Mai mult”, a sheet from the bottom.
+const actBtn = (icon, label, attrs, cls = '') => /^href=/.test(attrs) ? `<a class="act ${cls}" ${attrs}>${icon}<span>${label}</span></a>` : `<button class="act ${cls}" ${attrs}>${icon}<span>${label}</span></button>`;
+const actBar = btns => `<div class="acts">${btns.filter(Boolean).join('')}</div>`;
+const moreBtn = (m, id = '') => actBtn(I.more, 'Mai mult', `data-act="more" data-m="${m}" data-id="${esc(id)}" aria-haspopup="dialog"`);
+const mRow = (icon, label, attrs, cls = '') => /^href=/.test(attrs) ? `<a class="m-row ${cls}" ${attrs}>${icon}<span>${label}</span></a>` : `<button class="m-row ${cls}" ${attrs}>${icon}<span>${label}</span></button>`;
+function menuSheet(title, rows) {
+  document.querySelectorAll('.voice.menu').forEach(x => x.remove());
+  const ov = document.createElement('div'); ov.className = 'voice menu'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', title);
+  ov.innerHTML = `<div class="v-box"><b class="ask-q">${esc(title)}</b><div class="m-list">${rows}</div><button type="button" class="btn" data-m="close">Închide</button></div>`;
+  const end = () => { ov.remove(); removeEventListener('keydown', key, true); off(); };
+  const off = onLeave(end);
+  const key = e => { if (e.key === 'Escape') { e.stopPropagation(); end(); } };
+  // a row closes the sheet; its action then runs as if it had been pressed on the page
+  ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('[data-m=close], [data-act], [data-go], a[href]')) end(); });
+  addEventListener('keydown', key, true); document.body.append(ov);
+  ov.querySelector('.m-row')?.focus();
+}
 const spinner = msg => `<div class="row muted"><div class="spin" style="margin:0;flex-shrink:0"></div> ${esc(msg)}</div>`;
 const statusPill = () => S.online ? (S.queue ? `<span class="pill">Se trimit ${S.queue}…</span>` : `<span class="pill">Online${S.ai ? ' · AI' : ''}</span>`) : `<span class="pill off">Offline${S.queue ? ' · ' + S.queue + ' în așteptare' : ''}</span>`;
-const siteChips = (act = 'site') => `<div class="chips"><button class="chip ${!S.site ? 'on' : ''}" data-act="${act}" data-id="">Toate</button>${sites().map(s => `<button class="chip ${String(S.site) === String(s.id) ? 'on' : ''}" data-act="${act}" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>`;
+const siteChips = (act = 'site') => `<div class="chips scroll"><button class="chip ${!S.site ? 'on' : ''}" data-act="${act}" data-id="">Toate</button>${sites().map(s => `<button class="chip ${String(S.site) === String(s.id) ? 'on' : ''}" data-act="${act}" data-id="${s.id}">${esc(s.name)}</button>`).join('')}</div>`;
 const placeTitle = l => l ? (l.kind === 'box' ? (l.theme || l.name) : l.name) : '';
 // the small picture of a place: its photo, else a drawing of what it is
 function placeIcon(l) {
@@ -470,7 +598,7 @@ function seasonBlock() {
   }
   for (const [k, v] of Object.entries(se.ended || {})) {
     const bs = boxes.filter(b => b.season === k && siteOf(b.id)?.code === 'C'); if (!bs.length) continue;
-    html += `<div class="label">${esc(cap(v.reason))}</div>${bs.map(b => noteCard(b, 'încă acasă: o duci înapoi? (în cutie: „Pe lista de drum”)')).join('')}`;
+    html += `<div class="label">${esc(cap(v.reason))}</div>${bs.map(b => noteCard(b, 'încă acasă: o duci înapoi? (în cutie: ⋯ Mai mult › „Pe lista de drum”)')).join('')}`;
   }
   return html ? `<h2>De sezon, acum</h2>${html}` : '';
 }
@@ -543,22 +671,28 @@ function kindLine(it) {
   return p.filter(Boolean).join(' · ');
 }
 const condBadge = it => it.cond || it.cond_note ? ` <span class="cond">${esc([it.cond, it.cond_note].filter(Boolean).join(': '))}</span>` : '';
-function itemCard(it, note) {
-  const t = thumbSrc(it); const l = loc(it.location_id); const kl = kindLine(it);
+// A thing in a list: its name, one line of details, one line with where it is (the most precise place first).
+// On the page of its own place (o.here) the place is not repeated.
+function itemCard(it, note, o = {}) {
+  const l = loc(it.location_id); const kl = kindLine(it);
+  const info = [kl && `<span style="color:var(--acc2)">${esc(kl)}</span>`, it.note && `<span class="muted">${I.note} ${esc(it.note)}</span>`].filter(Boolean).join(' · ');
+  const where = o.here ? '' : l ? `${l.kind === 'box' ? codeBadge(l) + ' ' : ''}<b>${esc(placeTitle(l))}</b>${pathOf(l.parent_id) ? `<span class="muted"> · ${esc(pathOf(l.parent_id))}</span>` : ''}` : '<span class="muted">fără loc</span>';
   return `<a class="card" href="#item/${esc(it.id)}" style="text-decoration:none">
-    ${t ? `<img class="thumb" src="${esc(t)}" alt="" loading="lazy">` : `<div class="thumb">${I.box}</div>`}
-    <div class="col grow" style="gap:3px"><div class="name">${esc(it.name)}${it.qty > 1 ? ` <span class="muted">×${it.qty}</span>` : ''}${condBadge(it)}${nPhotos(it) > 1 ? ` <span class="muted small">· ${nPhotos(it)} poze</span>` : ''}</div>
-    ${kl ? `<div class="small" style="color:var(--acc2)">${esc(kl)}</div>` : ''}
-    ${it.note ? `<div class="small note">${I.note} ${esc(it.note.length > 90 ? it.note.slice(0, 88) + '…' : it.note)}</div>` : ''}
-    <div class="muted small">${esc(l ? pathOf(l.parent_id) || '' : 'fără loc')}</div>
-    <div>${l ? (l.kind === 'box' ? codeBadge(l) + ' ' : '') + `<span class="small">${esc(placeTitle(l))}</span>${posText(l) ? `<span class="muted small"> · ${esc(posText(l))}</span>` : ''}` : ''}${it.out_note ? ` <span class="out">scos · ${esc(it.out_note)}</span>` : ''}</div>${note ? `<div class="small" style="color:var(--warn)">${esc(note)}</div>` : ''}</div></a>`;
+    ${itemThumb(it)}
+    <div class="col grow" style="gap:2px"><div class="name ln">${esc(it.name)}${it.qty > 1 ? ` <span class="muted">×${it.qty}</span>` : ''}${condBadge(it)}${nPhotos(it) > 1 ? ` <span class="muted small">· ${nPhotos(it)} poze</span>` : ''}</div>
+    ${info ? `<div class="small ln">${info}</div>` : ''}
+    ${where || it.out_note ? `<div class="small ln">${it.out_note ? `<span class="out">scos · ${esc(it.out_note)}</span>${where ? ' · ' : ''}` : ''}${where}</div>` : ''}${note ? `<div class="small" style="color:var(--warn)">${esc(note)}</div>` : ''}</div></a>`;
 }
-function locCard(l, act) {
-  const n = S.items.filter(i => String(i.location_id) === String(l.id)).length;
+// what is in a place, everything at any depth: „5 obiecte”, or „gol” / „goală”
+const inside = l => { const n = countIn(l.id); return n ? nr(n, 'obiect', 'obiecte') : ['car', 'site'].includes(l.kind) ? '' : FEM.has(l.kind) ? 'goală' : 'gol'; };
+// A place in a list. o.path === false: the list already shows where it is (a tree, the places inside a place).
+function locCard(l, act, o = {}) {
+  const path = o.path === false ? '' : pathOf(l.parent_id);
+  const what = path || [kindName(l), posText(l)].filter(Boolean).join(', ') + (l.size ? ' ' + l.size : '');
   return `<${act ? 'button' : 'a'} class="card ${l.full ? 'dim' : ''} ${S.picker && String(S.picker.sel) === String(l.id) ? 'sel' : ''}" ${act ? `data-act="${act}" data-id="${esc(l.id)}"` : `href="#loc/${esc(l.id)}" style="text-decoration:none"`}>
     ${placeIcon(l)}
-    <div class="col grow" style="gap:3px"><div class="row" style="gap:8px;flex-wrap:wrap">${codeBadge(l)}<span class="name">${esc(placeTitle(l))}</span>${ownerBadge(l)}</div>
-    <div class="muted small">${esc(pathOf(l.parent_id))} · ${kindName(l)}${posText(l) ? ', ' + esc(posText(l)) : ''}${l.size ? ' ' + esc(l.size) : ''} · ${n} obiecte${l.full ? ' · ' + fullWord(l) : ''}</div></div></${act ? 'button' : 'a'}>`;
+    <div class="col grow" style="gap:2px"><div class="row ln" style="gap:8px">${codeBadge(l)}<span class="name">${esc(placeTitle(l))}</span>${ownerBadge(l)}</div>
+    <div class="muted small ln">${esc([what, inside(l), l.full && fullWord(l)].filter(Boolean).join(' · '))}</div></div></${act ? 'button' : 'a'}>`;
 }
 
 // On the phone address nobody is logged in: ask once whose phone it is (their own places stay theirs).
@@ -588,25 +722,22 @@ function vHome() {
     body = `<div class="muted">${r.items.length + r.locs.length} rezultate</div><div class="cards">${r.locs.map(l => locCard(l)).join('')}${r.items.map(it => itemCard(it)).join('')}</div>`;
   } else {
     const noBoxes = !S.locations.some(l => l.kind === 'box');
-    const recent = S.recent.map(loc).filter(l => l && (!S.site || String(siteOf(l.id)?.id) === String(S.site)));
-    const latest = S.items.filter(it => !S.site || String(siteOf(it.location_id)?.id) === String(S.site)).slice(0, 8);
+    const recent = S.recent.map(loc).filter(l => l && (!S.site || String(siteOf(l.id)?.id) === String(S.site))).slice(0, 6);
+    const latest = S.items.filter(it => !S.site || String(siteOf(it.location_id)?.id) === String(S.site)).slice(0, 6);
     const nTrip = tripEntries().length;
+    const tile = (icon, label, attrs) => /^href=/.test(attrs) ? `<a class="tile" ${attrs}>${icon}<span>${label}</span></a>` : `<button class="tile" ${attrs}>${icon}<span>${label}</span></button>`;
     body = `${remBlock()}${seasonBlock()}
-      ${nTrip ? `<a class="card" href="#trip" style="text-decoration:none"><div class="thumb">${I.box}</div><div class="col grow" style="gap:2px"><b>Listă de drum: ${nTrip}</b><span class="muted small">De dus sau de adus între casă, Keller și hală. Merge și fără semnal.</span></div></a>` : ''}
+      ${nTrip ? `<a class="card" href="#trip" style="text-decoration:none"><div class="thumb">${I.truck}</div><div class="col grow" style="gap:2px"><b>Listă de drum: ${nTrip}</b><span class="muted small ln">De dus sau de adus între casă, Keller și hală</span></div></a>` : ''}
       ${alreadyBlock()}
       ${noBoxes ? `<div class="sugg"><div class="label" style="color:var(--acc)">Cum începi</div>
         <button class="card" data-act="plan"><b>1.</b><span class="grow">Plan de cutii: filmezi grămezile și rafturile, afli câte cutii și ce mărimi îți trebuie.</span></button>
         <button class="card" data-act="print-blank"><b>2.</b><span class="grow">Tipărești etichete goale (K-01, K-02…), pe foaie A4 sau la imprimanta de etichete, și le lipești pe cutii.</span></button>
         <button class="card" data-go="triage"><b>3.</b><span class="grow">Grămadă: o poză la mai multe lucruri, iar AI-ul le împarte pe cutii.</span></button></div>` : ''}
-      ${recent.length ? `<h2>Folosite recent</h2><div class="cards">${recent.map(l => locCard(l)).join('')}</div>` : ''}
-      <h2>Adăugate ultima dată</h2>${latest.length ? `<div class="cards">${latest.map(it => itemCard(it)).join('')}</div>` : '<div class="muted">Încă nimic.</div>'}
-      <div class="grid2"><a class="btn" href="#places">Locuri și cutii</a><a class="btn" href="#cars">Mașini și roți</a>
-        <a class="btn" href="#acte">Acte și dosare</a><a class="btn" href="#stari">Stări: rezervă, de reparat</a>
-        <button class="btn" data-act="findphoto">Unde îi e locul? (poză)</button><button class="btn" data-go="triage">Grămadă (o poză, multe lucruri)</button>
-        <button class="btn" data-act="plan">Plan de cutii</button><a class="btn" href="#notify">Mementouri pe telefon</a>
-        <a class="btn" href="#ordine">Ce nu mai folosești</a><a class="btn" href="#mutari">Ce merită mutat</a></div>
-      ${sites().length ? `<div class="label">Vedere 3D</div><div class="chips">${sites().map(st => `<a class="chip" href="#view3d/${esc(st.id)}" style="text-decoration:none">${I.cube} ${esc(st.name)}</a>`).join('')}</div>` : ''}
-      ${standalone() || onTailnet() ? '' : `<a class="card" href="#phone" style="text-decoration:none"><div class="thumb">${I.phone}</div><div class="col grow" style="gap:2px"><b>Pe telefon, și fără semnal</b><span class="muted small">Instalezi aplicația pe telefon, ca să meargă și în Keller sau la hală.</span></div></a>`}`;
+      <div class="tiles">${tile(I.shelf, 'Locuri și cutii', 'href="#places"')}${tile(I.car, 'Mașini și roți', 'href="#cars"')}${tile(I.folder, 'Acte și dosare', 'href="#acte"')}
+        ${tile(I.tool, 'Stări: rezervă, de reparat', 'href="#stari"')}${tile(I.cam, 'Unde îi e locul?', 'data-act="findphoto"')}${tile(I.layers, 'Grămadă', 'data-go="triage"')}
+        ${tile(I.clock, 'Ce nu mai folosești', 'href="#ordine"')}${tile(I.move, 'Ce merită mutat', 'href="#mutari"')}${tile(I.more, 'Mai mult', 'data-act="more" data-m="home" aria-haspopup="dialog"')}</div>
+      ${recent.length ? `<div class="label">Folosite recent</div><div class="chips scroll">${recent.map(l => `<a class="chip" href="#loc/${esc(l.id)}" style="text-decoration:none">${l.kind === 'box' && l.code ? `<b>${esc(l.code)}</b> ` : ''}${esc(placeTitle(l))}</a>`).join('')}</div>` : ''}
+      <h2>Adăugate ultima dată</h2>${latest.length ? `<div class="cards">${latest.map(it => itemCard(it)).join('')}</div>` : '<div class="muted">Încă nimic.</div>'}`;
   }
   return `<div class="top"><h1>Unde e?</h1><div class="row" style="gap:8px">${statusPill()}<a class="back" href="#settings" aria-label="Setări">${I.gear}</a></div></div>
     ${whoCard()}
@@ -651,7 +782,7 @@ function readKind(scope) {
 }
 function readCommon(scope) { const o = {}; document.querySelectorAll(`[data-scope="${scope}"][data-cf]`).forEach(el => { o[el.dataset.cf] = el.value.trim(); }); return o; }
 const detailsOpen = o => !!(o.kind || o.cond || o.cond_note || o.owner || o.size || o.expires);
-const detailsBox = (o, scope) => `<details class="f" ${detailsOpen(o) ? 'open' : ''}><summary class="label" style="cursor:pointer">Tip, stare, mărime, expiră${o.kind && S.kinds[o.kind] ? ': ' + esc(S.kinds[o.kind].label) : ''}</summary>
+const detailsBox = (o, scope) => `<details class="f" data-d="${scope}-kind" ${detailsOpen(o) ? 'open' : ''}><summary class="label" style="cursor:pointer">Tip, stare, mărime, expiră${o.kind && S.kinds[o.kind] ? ': ' + esc(S.kinds[o.kind].label) : ''}</summary>
   <div class="col" style="margin-top:8px">${kindSelect(o.kind, scope)}${kindFields(o.kind, o.extra, scope)}${commonFields(o, scope)}</div></details>`;
 
 function vNew() {
@@ -773,46 +904,64 @@ function vLoc(id) {
   const l = loc(id); if (!l) return `<div class="row">${backBtn()}<h2>Locul nu există</h2></div>`;
   if (l.kind === 'car') return vCar(l);
   touchRecent(l.id);
-  const docs = isDocPlace(l);
+  const docs = isDocPlace(l), lid = esc(l.id);
   const items = S.items.filter(i => String(i.location_id) === String(l.id))
     .sort((a, b) => docs ? String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || b.created - a.created : 0);
   const kids = kidsOf(l.id), stack = stackOf(l), other = kids.filter(k => !stack.includes(k));
   const condMode = String(S.condAt) === String(l.id);
-  const cond = l.conditions ? ' · ' + esc(l.conditions) : '', pt = posText(l);
+  const pt = posText(l);
   const unit = UNIT_KINDS.includes(l.kind) && !isLevel(l);
   const sel = S.sel && String(S.sel.at) === String(l.id);
-  return `<div class="row">${backBtn(l.parent_id ? '#loc/' + l.parent_id : '#places')}<div class="muted small grow">${esc(pathOf(l.parent_id))}</div>${statusPill()}</div>
-    <div class="row">${codeBadge(l, true)}<div class="col" style="gap:2px"><h1 style="font-size:22px">${esc(placeTitle(l))}</h1>
-      <span class="muted small">${kindName(l)}${pt ? ' · ' + esc(pt) : ''}${l.size ? ' · mărime ' + esc(l.size) : ''} · ${items.length} obiecte${l.full ? ` · <b>${fullWord(l)}</b>` : ''}${cond}${l.season ? ' · de sezon: ' + esc(l.season) : ''}${l.level && !isLevel(l) ? ' · nivelul ' + esc(l.level) : ''}</span>${ownerBadge(l) ? `<span>${ownerBadge(l)}</span>` : ''}</div></div>
-    ${l.code || kids.length || items.length ? `<div class="grid2">${l.code ? `<button class="btn" data-act="l-print" data-id="${esc(l.id)}">${I.print} Tipărește eticheta</button>` : ''}${kids.length || items.length ? `<a class="btn" href="#view3d/${esc(l.id)}">${I.cube} Vedere 3D</a>` : ''}</div>` : ''}
+  const about = [kindName(l) + (pt ? ', ' + pt : ''), l.size && 'mărime ' + l.size, inside(l), l.full && `<b>${fullWord(l)}</b>`, l.conditions, l.season && 'de sezon: ' + l.season, l.level && !isLevel(l) && 'nivelul ' + l.level]
+    .filter(Boolean).map(x => /^<b>/.test(x) ? x : esc(x)).join(' · ');
+  const levelWordPl = l.kind === 'cupboard' ? 'Rafturi și sertare' : 'Niveluri';
+  const levelChips = !unit ? '' : l.kind === 'cupboard'
+    ? `<button class="chip" data-act="l-level" data-k="shelf" data-id="${lid}">${I.plus} Raft</button><button class="chip" data-act="l-level" data-k="drawer" data-id="${lid}">${I.plus} Sertar</button>`
+    : `<button class="chip" data-act="l-level" data-k="shelf" data-id="${lid}">${I.plus} Nivel</button>`;
+  return `<div class="row">${backBtn(l.parent_id ? '#loc/' + l.parent_id : '#places')}<div class="muted small grow ln">${esc(pathOf(l.parent_id))}</div>${statusPill()}</div>
+    <div class="row">${codeBadge(l, true)}<div class="col grow" style="gap:2px"><h1 style="font-size:22px">${esc(placeTitle(l))}</h1>
+      <span class="muted small">${about}</span>${ownerBadge(l) ? `<span>${ownerBadge(l)}</span>` : ''}</div></div>
+    ${actBar([actBtn(I.edit, 'Editează', `href="#place/${lid}"`),
+      l.kind === 'site' ? '' : actBtn(I.move, 'Mută', `data-act="l-move" data-id="${lid}"`),
+      l.code ? actBtn(I.print, 'Etichetă', `data-act="l-print" data-id="${lid}"`) : '',
+      kids.length || items.length ? actBtn(I.cube, '3D', `href="#view3d/${lid}"`) : '',
+      moreBtn('loc', l.id)])}
     ${l.trip_to ? `<div class="small">Pe lista de drum: du în <b>${esc(pathOf(l.trip_to))}</b></div>` : ''}
+    ${sel ? '' : `<div class="label">Adaugă aici</div><div class="adds">${docs
+      ? `<button class="btn pri" data-act="l-burst" data-id="${lid}">${I.layers}<span>Acte pe rând</span></button><button class="btn" data-act="l-add" data-id="${lid}">${I.cam}<span>Un act</span></button>`
+      : `<button class="btn pri" data-act="l-add" data-id="${lid}">${I.cam}<span>Cu poză</span></button><button class="btn pri" data-act="l-voice" data-id="${lid}">${I.mic}<span>Vocal</span></button>`}
+      <button class="btn" data-act="l-child" data-id="${lid}">${I.plus}<span>${docs ? 'Dosar, loc' : 'Cutie, loc'}</span></button></div>`}
     ${placePhoto(l) ? markedPhoto(l) : ''}
-    ${stack.length ? `<h2>${l.kind === 'cupboard' ? 'Rafturi și sertare' : 'Niveluri'}</h2><div class="stack ${l.kind}">${stack.map(stackRow).join('')}</div>` : ''}
-    ${sel ? selBlock(l, items, other) : `${other.length ? `<h2>Conține</h2><div class="cards">${other.map(k => locCard(k)).join('')}</div>` : ''}
-    ${items.length ? `<div class="row"><h2 class="grow">${docs ? 'Acte' : 'Obiecte'}</h2><button class="chip ${condMode ? 'on' : ''}" data-act="cond-mode" data-id="${esc(l.id)}">${condMode ? 'Gata cu stările' : 'Stare la fiecare'}</button></div>
-      ${condMode ? `<div class="list">${items.map(condRow).join('')}</div>` : `<div class="cards">${items.map(it => itemCard(it)).join('')}</div>`}` : stack.length || other.length ? '' : `<div class="muted">${docs ? 'Niciun act încă. „Acte pe rând”: fotografiezi fiecare act, iar AI-ul citește de la cine e, data și suma.' : 'Niciun obiect încă.'}</div>`}`}
-    <div class="grid2">
-      ${docs ? `<button class="btn pri" data-act="l-burst" data-id="${esc(l.id)}">Acte pe rând, cu poze</button>` : ''}
-      <button class="btn ${docs ? '' : 'pri'}" data-act="l-add" data-id="${esc(l.id)}">+ Adaugă cu poză</button>
-      <button class="btn ${docs ? '' : 'pri'}" data-act="l-voice" data-id="${esc(l.id)}">+ Adaugă vocal</button>
-      ${docs ? '' : `<button class="btn" data-act="l-burst" data-id="${esc(l.id)}">Lucruri pe rând, cu poze</button>`}
-      ${unit ? (l.kind === 'cupboard' ? `<button class="btn" data-act="l-level" data-k="shelf" data-id="${esc(l.id)}">+ Raft</button><button class="btn" data-act="l-level" data-k="drawer" data-id="${esc(l.id)}">+ Sertar</button>`
-        : `<button class="btn" data-act="l-level" data-k="shelf" data-id="${esc(l.id)}">+ Nivel</button>`) : ''}
-      ${stack.length ? `<button class="btn" data-act="l-kidphotos" data-id="${esc(l.id)}">Poze la ${l.kind === 'cupboard' ? 'rafturi' : 'niveluri'}, pe rând</button>` : ''}
-      <button class="btn" data-act="l-photo" data-id="${esc(l.id)}">${placePhoto(l) ? 'Altă poză la loc' : 'Poză la loc'}</button>
-      ${placePhoto(l) && kids.length ? `<a class="btn" href="#marks/${esc(l.id)}">Arată pe poză unde e fiecare</a>` : ''}
-      <button class="btn" data-act="l-scanbox" data-id="${esc(l.id)}">Verifică cu o poză</button>
-      <button class="btn" data-act="l-film" data-id="${esc(l.id)}">Filmează</button>
-      ${items.length + other.length > 1 && !sel ? `<button class="btn" data-act="sel-start" data-id="${esc(l.id)}">Mută mai multe</button>` : ''}
-      <button class="btn" data-act="l-full" data-id="${esc(l.id)}">${l.full ? 'Mai are loc' : 'Marchează ' + fullWord(l)}</button>
-      <button class="btn" data-act="l-move" data-id="${esc(l.id)}">Mută</button>
-      ${l.kind === 'site' ? '' : l.trip_to ? `<button class="btn" data-act="trip-rm" data-k="loc" data-id="${esc(l.id)}">Scoate de pe lista de drum</button>` : `<button class="btn" data-act="l-trip" data-id="${esc(l.id)}">Pe lista de drum</button>`}
-      <a class="btn" href="#place/${esc(l.id)}">Editează</a>
-      <button class="btn" data-act="l-child" data-id="${esc(l.id)}">+ Loc în interior</button>
-      ${l.code ? `<a class="btn" href="${esc(pageUrl('labels', { ids: l.id }))}" target="_blank">Etichetă pe foaie A4</a>` : ''}
-      ${'NDEFReader' in window ? `<button class="btn" data-act="l-nfc" data-id="${esc(l.id)}">${l.nfc ? 'NFC legat ✓' : 'Leagă un tag NFC'}</button>` : ''}
-      <button class="btn danger" data-act="l-del" data-id="${esc(l.id)}">Șterge</button>
-    </div>`;
+    ${stack.length || unit ? `<div class="row"><h2 class="grow">${levelWordPl}</h2>${levelChips}</div>
+      ${stack.length ? `<div class="stack ${l.kind}">${stack.map(stackRow).join('')}</div>` : `<div class="muted small">${l.kind === 'cupboard' ? 'Niciun raft încă.' : 'Niciun nivel încă.'}</div>`}` : ''}
+    ${sel ? selBlock(l, items, other) : `${other.length ? `<h2>Conține <span class="muted small">${other.length}</span></h2><div class="cards">${other.map(k => locCard(k, null, { path: false })).join('')}</div>` : ''}
+    ${items.length ? `<div class="row"><h2 class="grow">${docs ? 'Acte' : 'Obiecte'} <span class="muted small">${items.length}</span></h2><button class="chip ${condMode ? 'on' : ''}" data-act="cond-mode" data-id="${lid}">${condMode ? 'Gata cu stările' : 'Stare la fiecare'}</button></div>
+      ${condMode ? `<div class="list">${items.map(condRow).join('')}</div>` : `<div class="cards">${items.map(it => itemCard(it, '', { here: true })).join('')}</div>`}` : stack.length || other.length ? '' : `<div class="muted">${docs ? 'Niciun act încă.' : FEM.has(l.kind) ? 'Goală încă.' : 'Gol încă.'}</div>`}`}`;
+}
+// „⋯ Mai mult” on the home screen
+function homeMenu() {
+  return [mRow(I.grid, 'Plan de cutii', 'data-act="plan"'), mRow(I.bell, 'Mementouri pe telefon', 'href="#notify"'),
+    ...sites().map(st => mRow(I.cube, 'Vedere 3D: ' + esc(st.name), `href="#view3d/${esc(st.id)}"`)),
+    mRow(I.print, 'Etichete noi, goale', 'data-act="print-blank"'),
+    standalone() || onTailnet() ? '' : mRow(I.phone, 'Pe telefon, și fără semnal', 'href="#phone"'),
+    mRow(I.gear, 'Setări', 'href="#settings"')].join('');
+}
+// „⋯ Mai mult” on the page of a place: what is used more rarely
+function placeMenu(l) {
+  const lid = esc(l.id), docs = isDocPlace(l), kids = kidsOf(l.id), stack = stackOf(l);
+  const loose = S.items.filter(i => String(i.location_id) === String(l.id)).length + kids.filter(k => !stack.includes(k)).length;
+  return [docs ? mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`) : mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`),
+    stack.length ? mRow(I.image, `Poze la ${l.kind === 'cupboard' ? 'rafturi' : 'niveluri'}, pe rând`, `data-act="l-kidphotos" data-id="${lid}"`) : '',
+    mRow(I.cam, placePhoto(l) ? 'Altă poză la loc' : 'Poză la loc', `data-act="l-photo" data-id="${lid}"`),
+    placePhoto(l) && kids.length ? mRow(I.pin, 'Arată pe poză unde e fiecare', `href="#marks/${lid}"`) : '',
+    mRow(I.check, 'Verifică cu o poză', `data-act="l-scanbox" data-id="${lid}"`),
+    mRow(I.video, 'Filmează', `data-act="l-film" data-id="${lid}"`),
+    loose > 1 && !S.sel ? mRow(I.move, 'Mută mai multe', `data-act="sel-start" data-id="${lid}"`) : '',
+    mRow(I.flag, l.full ? 'Mai are loc' : 'Marchează ' + fullWord(l), `data-act="l-full" data-id="${lid}"`),
+    l.kind === 'site' ? '' : l.trip_to ? mRow(I.truck, 'Scoate de pe lista de drum', `data-act="trip-rm" data-k="loc" data-id="${lid}"`) : mRow(I.truck, 'Pe lista de drum', `data-act="l-trip" data-id="${lid}"`),
+    l.code ? mRow(I.print, 'Etichetă pe foaie A4', `href="${esc(pageUrl('labels', { ids: l.id }))}" target="_blank"`) : '',
+    'NDEFReader' in window ? mRow(I.tag, l.nfc ? 'NFC legat ✓' : 'Leagă un tag NFC', `data-act="l-nfc" data-id="${lid}"`) : '',
+    mRow(I.trash, 'Șterge ' + kindArt(l), `data-act="l-del" data-id="${lid}"`, 'danger')].join('');
 }
 // papers: a folder, or a place inside one (a section of a binder)
 const isDocPlace = l => !!l && routeSteps(l.id).some(x => x.kind === 'folder');
@@ -852,7 +1001,7 @@ function vDocs(sub) {
       ${types.length ? `<div class="chips"><button class="chip ${!f ? 'on' : ''}" data-act="doc-f" data-id="">Toate (${docs.length})</button>${types.map(t => `<button class="chip ${f === t ? 'on' : ''}" data-act="doc-f" data-id="${esc(t)}">${esc(cap(optLabel('act', 'doctype', t)))}</button>`).join('')}</div>` : ''}
       ${old.length ? `<a class="btn" href="#acte/vechi">Se pot arunca: ${old.length}</a>` : ''}
       ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}`}
-    <div class="cards">${list.map(it => itemCard(it)).join('')}</div>${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar: la dulapul sau sertarul lui, „+ Loc în interior” › Dosar. Apoi „Acte pe rând”: fotografiezi fiecare act, iar AI-ul citește de la cine e, data, suma și cât se păstrează.'}</div>`}
+    <div class="cards">${list.map(it => itemCard(it)).join('')}</div>${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar: la dulapul sau sertarul lui, „Cutie, loc” › Dosar. Apoi „Acte pe rând”: fotografiezi fiecare act, iar AI-ul citește de la cine e, data, suma și cât se păstrează.'}</div>`}
     ${sub === 'vechi' ? '' : `<div class="label">Dosare</div><div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}
       <button class="btn pri" data-act="doc-burst">Acte pe rând, cu poze</button>`}`;
 }
@@ -879,7 +1028,7 @@ function stackRow(k) {
   const t = placeThumb(k);
   return `<a class="st-row ${k.kind}" href="#loc/${esc(k.id)}">${t ? `<img class="st-pic" src="${esc(t)}" alt="">` : `<span class="st-n">${k.kind === 'drawer' ? I.drawer : esc(k.level)}</span>`}
     <span class="col grow" style="gap:2px"><b>${esc(placeTitle(k))}</b><span class="muted small">${esc(posText(k))} · ${n} ${n === 1 ? 'obiect' : 'obiecte'}${sub.length ? ` · ${sub.length} ${boxes ? (sub.length === 1 ? 'cutie' : 'cutii') : sub.length === 1 ? 'loc' : 'locuri'}` : ''}</span></span>
-    <span class="st-th">${its.filter(thumbSrc).slice(0, 4).map(i => `<img src="${esc(thumbSrc(i))}" alt="" loading="lazy">`).join('')}</span></a>`;
+    <span class="st-th">${its.slice(0, 4).map(i => { if (thumbSrc(i)) return `<img src="${esc(thumbSrc(i))}" alt="" loading="lazy">`; const ic = ITEM_ICONS[iconKey(i)]; return ic ? `<span class="st-ic" style="--ic:${ic[0]}">${ico(ic[1])}</span>` : ''; }).join('')}</span></a>`;
 }
 // „Mută mai multe”: tick things and boxes, then choose where they all go
 function selBlock(l, items, kids) {
@@ -906,8 +1055,8 @@ function vRoute(id) {
   const steps = routeSteps(it.location_id);
   return `<div class="row">${backBtn('#item/' + it.id)}<h2 class="grow">Cum ajungi la ${esc(it.name)}</h2></div>
     ${steps.length ? `<ol class="route big">${steps.map((s, i) => routeStep(s, steps[i + 1], true)).join('')}
-      <li><div class="r-step">${photoSrc(it) ? `<span class="r-pic"><img src="${esc(photoSrc(it))}" alt=""></span>` : ''}<span class="col" style="gap:2px"><b>${esc(it.name)}${it.qty > 1 ? ' ×' + it.qty : ''}</b>${it.out_note ? `<span class="out">scos · ${esc(it.out_note)}</span>` : '<span class="muted small">aici e</span>'}</span></div></li></ol>
-      ${steps.some(s => placePhoto(s)) ? '' : '<div class="muted small">Cu o poză la dulap și la fiecare raft („Poză la loc”, „Poze la rafturi”), drumul se vede și în poze.</div>'}`
+      <li><div class="r-step">${photoSrc(it) ? `<span class="r-pic"><img src="${esc(photoSrc(it))}" alt=""></span>` : itemThumb(it)}<span class="col" style="gap:2px"><b>${esc(it.name)}${it.qty > 1 ? ' ×' + it.qty : ''}</b>${it.out_note ? `<span class="out">scos · ${esc(it.out_note)}</span>` : '<span class="muted small">aici e</span>'}</span></div></li></ol>
+      ${steps.some(s => placePhoto(s)) ? '' : '<div class="muted small">Cu o poză la dulap și la fiecare raft (⋯ Mai mult › „Poză la loc”), drumul se vede și în poze.</div>'}`
     : '<div class="muted">Nu are loc încă.</div>'}`;
 }
 // on the photo of a place: where each shelf, drawer or box is (tap the photo)
@@ -945,44 +1094,54 @@ function paintGallery(id) {
 }
 function vItem(id) {
   const it = S.items.find(i => String(i.id) === String(id)); if (!it) return `<div class="row">${backBtn()}<h2>Obiectul nu există</h2></div>`;
-  const l = loc(it.location_id);
+  const l = loc(it.location_id), iid = esc(it.id);
   const sibs = it.set_name ? S.items.filter(x => x.set_name === it.set_name && String(x.id) !== String(it.id)) : [];
+  const task = it.kind === 'lucrare';
+  // search words, set and barcode: rarely typed, folded away unless filled in
+  const extraOpen = !!(it.set_name || it.ean);
   return `<div class="row">${backBtn(l ? '#loc/' + l.id : '#')}<div class="grow"></div>${statusPill()}</div>
     ${gallery(it)}
-    <label class="f">Nume<input id="i-name" value="${esc(it.name)}"></label>
-    <div class="row"><label class="f grow">Descriere<input id="i-desc" value="${esc(it.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="1" value="${it.qty || 1}"></label></div>
-    <label class="f">Cuvinte de căutare (română, germană…)<input id="i-tags" value="${esc(it.tags || '')}"></label>
-    <label class="f">Set (lucruri care merg împreună)<input id="i-set" value="${esc(it.set_name || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
+    <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}"></label><label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="1" value="${it.qty || 1}"></label></div>
+    ${task ? '' : l ? `<a class="where" href="#loc/${esc(l.id)}">${placeIcon(l)}<span class="col grow" style="gap:2px"><span class="label">Unde e</span><span class="ln">${l.kind === 'box' ? codeBadge(l) + ' ' : ''}<b>${esc(placeTitle(l))}</b>${posText(l) ? `<span class="muted small"> · ${esc(posText(l))}</span>` : ''}</span>${pathOf(l.parent_id) ? `<span class="muted small ln">${esc(pathOf(l.parent_id))}</span>` : ''}</span>${I.caret}</a>`
+      : '<div class="muted">Fără loc încă: „Mută” îi dă unul.</div>'}
+    ${actBar([!task && l ? actBtn(I.pin, 'Cum ajungi', `href="#route/${iid}"`) : '',
+      actBtn(I.move, 'Mută', `data-act="i-move" data-id="${iid}"`),
+      task ? '' : actBtn(it.out_note ? I.back_in : I.out, it.out_note ? 'L-am pus înapoi' : 'Am scos-o', `data-act="i-out" data-id="${iid}"`, it.out_note ? 'on' : ''),
+      moreBtn('item', it.id)])}
+    ${it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
+    ${it.trip_to ? `<div class="row"><div class="grow small">Pe lista de drum: du în <b>${esc(pathOf(it.trip_to))}</b></div><button class="chip" data-act="trip-rm" data-k="item" data-id="${iid}">Scoate</button></div>` : ''}
+    ${PLACEHOLDER.test(it.name) && it.photo ? `<button class="btn" data-act="i-reread" data-id="${iid}">${I.ai} Citește din nou cu AI</button>` : ''}
+    ${useBlock(it)}
+    <label class="f">Descriere<input id="i-desc" value="${esc(it.description || '')}"></label>
     <label class="f">De ținut minte<span class="row" style="gap:6px"><textarea id="i-note" rows="2" class="grow" placeholder="ex. acumulatorul ține puțin, de cumpărat burghie de 6">${esc(it.note || '')}</textarea>${SR ? `<button class="back" data-act="dictate" data-for="i-note" aria-label="Spune nota">${I.mic}</button>` : ''}</span></label>
     ${detailsBox(it, 'i')}
-    <label class="f">Cod de bare (EAN)<span class="row" style="gap:6px"><input id="i-ean" class="grow" inputmode="numeric" value="${esc(it.ean || '')}" placeholder="de pe cutia produsului"><button class="back" data-act="i-ean-scan" aria-label="Scanează codul de bare">${I.cam}</button></span></label>
-    <details class="f" ${it.price || it.bought || it.receipt || it._receipt ? 'open' : ''}><summary class="label" style="cursor:pointer">Bon, preț și garanție</summary>
+    <details class="f" data-d="i-more" ${extraOpen ? 'open' : ''}><summary class="label" style="cursor:pointer">Cuvinte de căutare, set, cod de bare</summary>
+      <label class="f">Cuvinte de căutare (română, germană…)<input id="i-tags" value="${esc(it.tags || '')}"></label>
+      <label class="f">Set (lucruri care merg împreună)<input id="i-set" value="${esc(it.set_name || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
+      <label class="f">Cod de bare (EAN)<span class="row" style="gap:6px"><input id="i-ean" class="grow" inputmode="numeric" value="${esc(it.ean || '')}" placeholder="de pe cutia produsului"><button class="back" data-act="i-ean-scan" aria-label="Scanează codul de bare">${I.cam}</button></span></label>
+    </details>
+    <details class="f" data-d="i-buy" ${it.price || it.bought || it.receipt || it._receipt ? 'open' : ''}><summary class="label" style="cursor:pointer">Bon, preț și garanție</summary>
       ${it.receipt ? `<a href="photos/${esc(it.receipt)}" target="_blank" class="small" style="color:var(--acc)">Vezi poza bonului</a>` : it._receipt ? '<div class="muted small">Bonul se trimite…</div>' : ''}
       <div class="row"><label class="f grow">Cumpărat pe<input id="i-bought" type="date" value="${esc(it.bought || '')}"></label><label class="f" style="width:110px">Preț (€)<input id="i-price" type="number" step="0.01" min="0" value="${it.price ?? ''}"></label></div>
       <div class="row"><label class="f grow">Magazin<input id="i-shop" value="${esc(it.shop || '')}"></label><label class="f grow">Garanție până pe<input id="i-warranty" type="date" value="${esc(it.warranty_until || '')}"></label></div>
-      <button class="btn" data-act="i-receipt" data-id="${esc(it.id)}">${it.receipt ? 'Altă poză la bon' : 'Fotografiază bonul (AI-ul citește data și prețul)'}</button>
+      <button class="btn" data-act="i-receipt" data-id="${iid}">${it.receipt ? 'Altă poză la bon' : 'Fotografiază bonul (AI-ul citește data și prețul)'}</button>
     </details>
-    <button class="btn" data-act="i-savetext" data-id="${esc(it.id)}">Salvează</button>
-    ${PLACEHOLDER.test(it.name) && it.photo ? `<button class="btn" data-act="i-reread" data-id="${esc(it.id)}">Citește din nou cu AI</button>` : ''}
+    <button class="btn pri" data-act="i-savetext" data-id="${iid}">Salvează</button>
     ${it.kind === 'act' ? docUses(it).map(u => `<div class="small">Factura pentru: <a href="${u.task != null ? '#item/' + esc(u.task) : '#loc/' + esc(u.c.id)}">${esc(u.what)}</a>${u.date ? ', ' + esc(fmtDate(u.date)) : ''} · <a href="#loc/${esc(u.c.id)}">${esc(carName(u.c))}</a></div>`).join('') : ''}
-    ${it.kind === 'lucrare' ? (() => { const d = it.extra?.doc != null && it.extra.doc !== '' && itemOf(it.extra.doc); return d
+    ${task ? (() => { const d = it.extra?.doc != null && it.extra.doc !== '' && itemOf(it.extra.doc); return d
       ? `<div class="label">Factura</div><div class="list"><a class="hist" href="#item/${esc(d.id)}"><span class="col grow" style="gap:2px;min-width:0"><b>${esc(d.name)}</b><span class="muted small">${I.doc} în ${esc(pathOf(d.location_id) || 'fără loc')}</span></span></a></div>`
-      : `<button class="btn" data-act="t-doc" data-id="${esc(it.id)}">${it.extra?.type === 'idee' ? 'Leagă o ofertă sau o factură' : 'Adaug factura'}</button>`; })() : ''}
-    ${it.kind === 'lucrare' ? `<div class="label">La mașina</div>${loc(it.extra?.car ?? it.location_id) ? locCard(loc(it.extra?.car ?? it.location_id)) : '<div class="muted">Mașina nu mai există</div>'}
-      ${it.extra?.status === 'facut' ? '' : `<div class="grid2">${it.extra?.type !== 'idee' && it.extra?.status !== 'in_lucru' ? `<button class="btn" data-act="task-doing" data-id="${esc(it.id)}">Încep</button>` : ''}<button class="btn pri" data-act="task-done" data-id="${esc(it.id)}">Gata, am făcut-o</button></div>`}`
-    : `<div class="label">Unde e</div>
-    ${l ? `<ol class="route">${routeSteps(l.id).map((s, i, a) => routeStep(s, a[i + 1], false)).join('')}</ol>
-      <a class="btn" href="#route/${esc(it.id)}">Cum ajungi, cu poze</a>` : '<div class="muted">Fără loc</div>'}`}
-    ${it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
-    ${it.trip_to ? `<div class="row"><div class="grow small">Pe lista de drum: du în <b>${esc(pathOf(it.trip_to))}</b></div><button class="chip" data-act="trip-rm" data-k="item" data-id="${esc(it.id)}">Scoate</button></div>` : ''}
-    <div class="grid2">
-      <button class="btn" data-act="i-move" data-id="${esc(it.id)}">Mută</button>
-      ${it.trip_to ? '' : `<button class="btn" data-act="i-trip" data-id="${esc(it.id)}">Pe lista de drum</button>`}
-      <button class="btn ${it.out_note ? 'pri' : ''}" data-act="i-out" data-id="${esc(it.id)}">${it.out_note ? 'L-am pus înapoi' : 'Am scos-o'}</button>
-      <button class="btn danger" data-act="i-del" data-id="${esc(it.id)}">Șterge</button>
-    </div>
-    ${useBlock(it)}
-    ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div>${sibs.map(it => itemCard(it)).join('')}` : ''}`;
+      : `<button class="btn" data-act="t-doc" data-id="${iid}">${it.extra?.type === 'idee' ? 'Leagă o ofertă sau o factură' : 'Adaug factura'}</button>`; })() : ''}
+    ${task ? `<div class="label">La mașina</div>${loc(it.extra?.car ?? it.location_id) ? locCard(loc(it.extra?.car ?? it.location_id)) : '<div class="muted">Mașina nu mai există</div>'}
+      ${it.extra?.status === 'facut' ? '' : `<div class="grid2">${it.extra?.type !== 'idee' && it.extra?.status !== 'in_lucru' ? `<button class="btn" data-act="task-doing" data-id="${iid}">Încep</button>` : ''}<button class="btn pri" data-act="task-done" data-id="${iid}">Gata, am făcut-o</button></div>`}` : ''}
+    ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div><div class="cards">${sibs.map(it => itemCard(it)).join('')}</div>` : ''}`;
+}
+// „⋯ Mai mult” on the page of a thing
+function itemMenu(it) {
+  const iid = esc(it.id), f = fateOf(it), tracked = !NOT_TRACKED.has(it.kind) && realItem(it);
+  return [it.trip_to ? mRow(I.truck, 'Scoate de pe lista de drum', `data-act="trip-rm" data-k="item" data-id="${iid}"`) : mRow(I.truck, 'Pe lista de drum', `data-act="i-trip" data-id="${iid}"`),
+    tracked ? mRow(I.recycle, f && f !== 'pastrez' ? `${FATE[f]}: schimbă` : 'Nu-l mai folosesc: îl vând, îl dau, îl arunc', `data-act="i-fate" data-id="${iid}"`) : '',
+    tracked ? mRow(I.clock, 'Când l-ai folosit ultima dată?', `data-act="i-when" data-id="${iid}"`) : '',
+    mRow(I.trash, 'Șterge', `data-act="i-del" data-id="${iid}"`, 'danger')].join('');
 }
 
 // ---------------- 1.3: what is not used any more, what to sell or give away, what to move ----------------
@@ -1107,12 +1266,12 @@ function vOrder() {
 // on the thing's page: when it was last used, and what happens to it
 function useBlock(it) {
   if (NOT_TRACKED.has(it.kind) || !realItem(it)) return '';
-  const f = fateOf(it);
-  return `<div class="use-row"><div class="grow small">Folosit ultima dată: <b>${it.used ? esc(agoText(it.used)) : 'nu știu'}</b>${it.uses ? ` <span class="muted">· de ${nr(it.uses, 'dată', 'ori')} în ultimele 6 luni</span>` : ''}</div>
-      <button class="chip" data-act="i-when" data-id="${esc(it.id)}">Când?</button><button class="chip on" data-act="i-used" data-id="${esc(it.id)}">L-am folosit</button></div>
-    ${f && f !== 'pastrez' ? `<div class="fate"><b>${esc(FATE[f])}</b>${f === 'vand' ? ` · <a href="#anunt/${esc(it.id)}">${it.ad?.title ? 'Anunțul pentru Kleinanzeigen' : 'Fă anunțul pentru Kleinanzeigen'}</a>` : ''}
-      <button class="chip" data-act="i-fate" data-id="${esc(it.id)}">Schimbă</button></div>`
-      : `<button class="btn" data-act="i-fate" data-id="${esc(it.id)}">Nu-l mai folosesc: îl vând, îl dau…</button>`}`;
+  const f = fateOf(it), iid = esc(it.id);
+  return `<div class="use-box"><div class="row"><div class="grow small">Folosit ultima dată: <b>${it.used ? esc(agoText(it.used)) : 'nu știu'}</b>${it.uses ? ` <span class="muted">· de ${nr(it.uses, 'dată', 'ori')} în ultimele 6 luni</span>` : ''}</div>
+      <button class="chip" data-act="i-when" data-id="${iid}">Când?</button><button class="chip on" data-act="i-used" data-id="${iid}">L-am folosit</button></div>
+    ${f && f !== 'pastrez' ? `<div class="row fate"><div class="grow"><b>${esc(FATE[f])}</b>${f === 'vand' ? ` · <a href="#anunt/${iid}">${it.ad?.title ? 'Anunțul pentru Kleinanzeigen' : 'Fă anunțul pentru Kleinanzeigen'}</a>` : ''}</div>
+      <button class="chip" data-act="i-fate" data-id="${iid}">Schimbă</button></div>`
+      : `<div class="row"><div class="grow small">Nu-l mai folosești?</div>${[['vand', 'Vând'], ['dau', 'Dau'], ['arunc', 'Arunc']].map(([v, t]) => `<button class="chip" data-act="i-fate-set" data-f="${v}" data-id="${iid}">${t}</button>`).join('')}</div>`}</div>`;
 }
 const WHEN = [['0', 'Azi'], ['15', 'Luna asta'], ['180', 'Anul ăsta'], ['550', 'Acum 1–2 ani'], ['1100', 'De peste 2 ani'], ['x', 'Nu știu']];
 async function askWhen(it) {
@@ -1125,6 +1284,9 @@ async function askFate(it) {
     ['pastrez', 'Îl păstrez (nu mai întreb un an)'], ...(f && f !== 'pastrez' ? [['', 'Îl folosesc în continuare']] : []), ['used', 'L-am folosit de curând']]);
   if (c == null) return;
   if (c === 'used') return enqueue({ t: 'patch', id: it.id, data: { used: Math.round(nowS()) } });
+  await setFate(it, c);
+}
+async function setFate(it, c) {
   // a condition "de vândut" / "de aruncat" from before is replaced by the decision
   const data = { fate: c, ...(['de vândut', 'de aruncat'].includes(it.cond) ? { cond: '' } : {}) };
   await enqueue({ t: 'patch', id: it.id, data });
@@ -1313,6 +1475,13 @@ function vCar(c) {
   const warns = tireSets(c).flatMap(t => tireWarn(t).map(w => `<div class="warnline"><b>${esc(t.name)}</b>: ${esc(w)}</div>`)).join('');
   const svcs = x.services || [];
   const ph = c._photo || (c.photo ? 'photos/' + c.photo : '');
+  const cid = esc(c.id);
+  // each section shows when it has something; the empty ones are only a chip in „Adaugă la mașină”
+  const add = { prob: `<a class="chip" href="#task/${cid}/problema">${I.plus} Problemă</a>`, idea: `<a class="chip" href="#task/${cid}/idee">${I.plus} Idee</a>`,
+    log: `<button class="chip" data-act="car-log" data-id="${cid}">${I.plus} Lucrare făcută</button>`, doc: `<button class="chip" data-act="car-doc" data-id="${cid}">${I.plus} Act sau factură</button>`,
+    doclink: `<button class="chip" data-act="car-doclink" data-id="${cid}">Leagă un act</button>`, thing: `<button class="chip" data-act="l-add" data-id="${cid}">${I.plus} În mașină, cu poză</button>`,
+    voice: `<button class="chip" data-act="l-voice" data-id="${cid}">${I.plus} În mașină, vocal</button>`, svc: `<a class="chip" href="#car-edit/${cid}">${I.plus} Întreținere (filtre, lichide…)</a>` };
+  const empty = [!probs.length && add.prob, !ideas.length && add.idea, !hist.length && add.log, !svcs.length && add.svc, !docs.length && add.doc + add.doclink, !items.length && add.thing + add.voice].filter(Boolean);
   return `<div class="row">${backBtn('#cars')}<div class="grow"></div>${statusPill()}</div>
     ${ph ? `<div class="car-hero"><img src="${esc(ph)}" alt=""><button class="chip" data-act="l-photo" data-id="${esc(c.id)}">${I.cam} Altă poză</button></div>` : ''}
     <div class="row">${ph ? `<div class="thumb">${I.car}</div>` : `<button class="thumb" data-act="l-photo" data-id="${esc(c.id)}" aria-label="Poza mașinii">${I.car}</button>`}<div class="col grow" style="gap:2px"><h1 style="font-size:22px">${esc(c.name)}</h1>
@@ -1321,37 +1490,27 @@ function vCar(c) {
     ${rs.map(r => remCard({ ...r, title: r.title.replace(' · ' + carName(c), '') })).join('')}
     <div class="card kv" style="cursor:default">${carLines(c, true)}</div>
     ${warns}
-    <div class="grid2">
-      <button class="btn pri" data-act="car-km" data-id="${esc(c.id)}">Km acum</button>
-      <button class="btn" data-act="car-oil" data-id="${esc(c.id)}">Schimb de ulei făcut</button>
-      <button class="btn" data-act="car-tuv" data-id="${esc(c.id)}">TÜV făcut</button>
-      <button class="btn" data-act="car-swap" data-id="${esc(c.id)}">Am schimbat roțile</button>
-      <button class="btn" data-act="car-tires" data-id="${esc(c.id)}">+ Set de roți</button>
-      <a class="btn" href="#car-edit/${esc(c.id)}">Editează, termene, întreținere</a>
+    <div class="adds">
+      <button class="btn pri" data-act="car-km" data-id="${cid}">Km acum</button>
+      <button class="btn" data-act="car-oil" data-id="${cid}">Ulei schimbat</button>
+      <button class="btn" data-act="car-tuv" data-id="${cid}">TÜV făcut</button>
+      <button class="btn" data-act="car-swap" data-id="${cid}">Roți schimbate</button>
+      <button class="btn" data-act="car-tires" data-id="${cid}">${I.plus}<span>Set de roți</span></button>
+      <a class="btn" href="#car-edit/${cid}">${I.edit}<span>Editează</span></a>
     </div>
-    <h2>Întreținere</h2>
-    ${svcs.length ? `<div class="list">${svcs.map((sv, i) => `<div><div class="col grow" style="gap:2px"><b>${esc(sv.name)}</b>
+    ${svcs.length ? `<h2>Întreținere</h2><div class="list">${svcs.map((sv, i) => `<div><div class="col grow" style="gap:2px"><b>${esc(sv.name)}</b>
         <span class="muted small">${esc([svcNext(sv) && 'următoarea ' + svcNext(sv), sv.last_date && 'ultima ' + fmtDate(sv.last_date) + (sv.last_km ? ', ' + fmtKm(sv.last_km) : '')].filter(Boolean).join(' · ') || 'completează la „Editează” ultima dată')}</span></div>
-        <button class="chip" data-act="svc-done" data-id="${esc(c.id)}" data-i="${i}">Făcut</button></div>`).join('')}</div>`
-      : `<div class="muted small">Pe lângă uleiul de motor: ulei la cutia de viteze, filtre, lichid de frână, distribuție… Le adaugi la „Editează”, cu din câți în câți km sau luni, și îți amintește la timp.</div>`}
-    <h2>De rezolvat</h2>
-    ${probs.map(taskCard).join('') || '<div class="muted small">Nimic. Notezi aici ce trebuie reparat sau refăcut (ex. iluminatul), cu poze.</div>'}
-    <h2>Idei pe viitor</h2>
-    ${ideas.map(taskCard).join('') || '<div class="muted small">Ce ai vrea să faci la mașină cândva: îmbunătățiri, accesorii, cu linkuri și poze.</div>'}
-    <div class="grid2"><a class="btn" href="#task/${esc(c.id)}/problema">+ Problemă</a><a class="btn" href="#task/${esc(c.id)}/idee">+ Idee</a></div>
-    <h2>Istoric</h2>
-    ${hist.length ? `<div class="list">${hist.slice(0, S.allHist ? 200 : 6).map(e => histRow(c, e)).join('')}</div>
+        <button class="chip" data-act="svc-done" data-id="${cid}" data-i="${i}">Făcut</button></div>`).join('')}</div>` : ''}
+    ${probs.length ? `<div class="row"><h2 class="grow">De rezolvat</h2>${add.prob}</div>${probs.map(taskCard).join('')}` : ''}
+    ${ideas.length ? `<div class="row"><h2 class="grow">Idei pe viitor</h2>${add.idea}</div>${ideas.map(taskCard).join('')}` : ''}
+    ${hist.length ? `<div class="row"><h2 class="grow">Istoric</h2>${add.log}</div><div class="list">${hist.slice(0, S.allHist ? 200 : 6).map(e => histRow(c, e)).join('')}</div>
       ${hist.length > 6 && !S.allHist ? `<button class="chip" data-act="all-hist" style="align-self:flex-start">Tot istoricul (${hist.length})</button>` : ''}
       ${spent || total ? `<div class="muted small">${[spent && `Cheltuit în ${year}: ${money(spent)}`, total && total !== spent && `în total: ${money(total)}`].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
-      <div class="muted small">Atinge o lucrare ca să-i adaugi factura sau costul.</div>` : '<div class="muted small">Aici apar schimburile de ulei, TÜV-ul, întreținerea făcută și problemele rezolvate, cu factura fiecăreia.</div>'}
-    <button class="btn" data-act="car-log" data-id="${esc(c.id)}">+ Notează o lucrare făcută</button>
-    <h2>Acte și facturi${docs.length ? ` <span class="muted small">${docs.length}</span>` : ''}</h2>
-    ${docs.length ? `<div class="list">${docs.slice(0, S.allDocs ? 300 : 5).map(docRow).join('')}</div>${docs.length > 5 && !S.allDocs ? `<button class="chip" data-act="all-docs" style="align-self:flex-start">Toate actele (${docs.length})</button>` : ''}`
-      : '<div class="muted small">Facturile de la service, asigurarea, talonul, contractul de cumpărare: le vezi aici, cu dosarul în care stă fiecare.</div>'}
-    <div class="grid2"><button class="btn" data-act="car-doc" data-id="${esc(c.id)}">+ Act sau factură, cu poză</button><button class="btn" data-act="car-doclink" data-id="${esc(c.id)}">Leagă un act pus deja</button></div>
-    <h2>În mașină</h2>
-    ${items.map(it => itemCard(it)).join('') || '<div class="muted small">Nimic încă. Trusa, triunghiul, vesta, lanțurile: cu poză, și știi și când expiră trusa.</div>'}
-    <div class="grid2"><button class="btn" data-act="l-add" data-id="${esc(c.id)}">+ Cu poză</button><button class="btn" data-act="l-voice" data-id="${esc(c.id)}">+ Vocal</button></div>`;
+      <div class="muted small">Atinge o lucrare ca să-i adaugi factura sau costul.</div>` : ''}
+    ${docs.length ? `<div class="row" style="flex-wrap:wrap"><h2 class="grow">Acte și facturi <span class="muted small">${docs.length}</span></h2>${add.doc}${add.doclink}</div>
+      <div class="list">${docs.slice(0, S.allDocs ? 300 : 5).map(docRow).join('')}</div>${docs.length > 5 && !S.allDocs ? `<button class="chip" data-act="all-docs" style="align-self:flex-start">Toate actele (${docs.length})</button>` : ''}` : ''}
+    ${items.length ? `<div class="row" style="flex-wrap:wrap"><h2 class="grow">În mașină</h2>${add.thing}${add.voice}</div><div class="cards">${items.map(it => itemCard(it, '', { here: true })).join('')}</div>` : ''}
+    ${empty.length ? `<div class="label">Adaugă la mașină</div><div class="chips">${empty.join('')}</div>` : ''}`;
 }
 // a problem to fix or an idea for later, with text and photos
 function vTask(carId, type) {
@@ -1561,21 +1720,27 @@ function vNotify() {
     <div class="label">Acum în listă</div>${(S.reminders || []).map(remCard).join('') || '<div class="muted small">Nimic de făcut.</div>'}`;
 }
 
+// the places of each location as a tree: the first level shown, the rest opened with the arrow (remembered)
+const treeOpen = new Set(JSON.parse(localStorage.getItem('treeOpen') || '[]'));
 function vPlaces() {
-  const tree = (pid, depth) => S.locations.filter(l => String(l.parent_id) === String(pid) && l.kind !== 'site')
-    .map(l => `<div style="margin-left:${depth * 14}px">${locCard(l)}</div>${tree(l.id, depth + 1)}`).join('');
-  return `<div class="row">${backBtn()}<h2 class="grow">Locuri și cutii</h2><button class="btn" data-act="print-blank" style="height:44px">${I.print} Etichete</button></div>
-    ${sites().map(s => `<div class="row" style="margin-top:8px;flex-wrap:wrap"><div class="col grow" style="gap:0"><h2>${esc(s.name)}</h2><span class="muted small">${esc(s.conditions || 'condiții normale')}</span></div><a class="chip" href="#view3d/${esc(s.id)}" style="text-decoration:none">${I.cube} 3D</a><a class="chip" href="#place/${esc(s.id)}" style="text-decoration:none">Condiții</a><button class="chip" data-act="l-child" data-id="${s.id}">+ Adaugă</button></div>${tree(s.id, 0) || '<div class="muted small">Gol.</div>'}`).join('')}
-    <div class="row" style="margin-top:8px"><h2 class="grow">Mașini</h2><a class="chip" href="#car-edit/new" style="text-decoration:none">+ Mașină</a></div>
+  const kidsSorted = l => { const st = stackOf(l); return [...st, ...kidsOf(l.id).filter(k => !st.includes(k) && k.kind !== 'car')]; };
+  const row = (l, depth) => {
+    const ks = kidsSorted(l), open = treeOpen.has(String(l.id));
+    return `<div class="t-row" style="--d:${depth}">${ks.length ? `<button class="t-tog ${open ? 'on' : ''}" data-act="tree" data-id="${esc(l.id)}" aria-expanded="${open}" aria-label="${open ? 'Ascunde' : 'Arată'} ce e în ${esc(placeTitle(l))}">${I.caret}<span>${ks.length}</span></button>` : '<span class="t-tog"></span>'}${locCard(l, null, { path: false })}</div>${open ? ks.map(k => row(k, depth + 1)).join('') : ''}`;
+  };
+  const anyKids = S.locations.some(l => l.kind !== 'site' && l.kind !== 'car' && kidsOf(l.id).length);
+  return `<div class="row">${backBtn()}<h2 class="grow">Locuri și cutii</h2>${anyKids ? `<button class="chip" data-act="tree-all">${treeOpen.size ? 'Închide tot' : 'Deschide tot'}</button>` : ''}</div>
+    ${sites().map(st => { const top = kidsOf(st.id).filter(k => k.kind !== 'car'); return `<div class="row site-h"><div class="col grow" style="gap:0"><h2><a href="#loc/${esc(st.id)}">${esc(st.name)}</a></h2>${st.conditions ? `<span class="muted small">${esc(st.conditions)}</span>` : ''}</div><a class="chip" href="#view3d/${esc(st.id)}" style="text-decoration:none" aria-label="Vedere 3D: ${esc(st.name)}">${I.cube} 3D</a><button class="chip" data-act="l-child" data-id="${st.id}">${I.plus} Adaugă</button></div>
+      <div class="tree">${top.map(k => row(k, 0)).join('') || (kidsOf(st.id).length ? `<div class="muted small">Doar ${kidsOf(st.id).length > 1 ? 'mașinile' : 'mașina'}, mai jos.</div>` : '<div class="muted small">Gol.</div>')}</div>`; }).join('')}
+    <div class="row site-h"><h2 class="grow">Mașini</h2><a class="chip" href="#car-edit/new" style="text-decoration:none">${I.plus} Mașină</a></div>
     ${cars().length ? `<div class="cards">${cars().map(c => locCard(c)).join('')}</div>` : '<div class="muted small">Nicio mașină.</div>'}
-    <button class="btn" data-act="newsite">+ Locație nouă (ex. garaj)</button>
-    <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a></div>`;
+    <button class="btn" data-act="newsite">${I.plus} Locație nouă (ex. garaj)</button>`;
 }
 
 function vTrip() {
   const es = tripEntries();
   const head = `<div class="row">${backBtn()}<h2 class="grow">Listă de drum</h2>${statusPill()}</div>`;
-  if (!es.length) return head + '<div class="muted">Nimic pe listă. În pagina unei cutii sau a unui obiect alegi „Pe lista de drum”.</div>';
+  if (!es.length) return head + '<div class="muted">Nimic pe listă. În pagina unei cutii sau a unui obiect: ⋯ Mai mult › „Pe lista de drum”.</div>';
   const groups = {};
   es.forEach(e => { const fs = siteOf(e.from), ts = siteOf(e.to); const k = (fs?.id ?? '-') + '>' + (ts?.id ?? '-'); (groups[k] ||= { fs, ts, list: [] }).list.push(e); });
   const here = g => String(g.fs?.id) === String(S.site);
@@ -1583,7 +1748,7 @@ function vTrip() {
   return head + `<div class="muted small">Bifezi ce ai luat: se mută singur la destinație, și fără semnal.</div>` + ordered.map(g =>
     `<h2>${esc(g.fs?.name || 'Fără loc')} → ${esc(g.ts?.name || '?')}</h2>` + g.list.map(e => `<div class="card" style="cursor:default">
       <input type="checkbox" data-act="trip-done" data-k="${e.k}" data-id="${esc(e.id)}" aria-label="Luat" style="width:26px;height:26px;accent-color:var(--acc);flex-shrink:0">
-      ${e.k === 'loc' ? `<div class="thumb">${I.box}</div>` : e.thumb ? `<img class="thumb" src="${esc(e.thumb)}" alt="">` : `<div class="thumb">${I.box}</div>`}
+      ${e.k === 'loc' ? (loc(e.id) ? placeIcon(loc(e.id)) : `<div class="thumb">${I.box}</div>`) : e.thumb ? `<img class="thumb" src="${esc(e.thumb)}" alt="">` : itemOf(e.id) ? itemThumb(itemOf(e.id)) : `<div class="thumb">${I.box}</div>`}
       <div class="col grow" style="gap:2px"><a href="#${e.k === 'loc' ? 'loc' : 'item'}/${esc(e.id)}" style="color:inherit;text-decoration:none">${e.k === 'loc' ? codeBadge(e.l) + ' ' : ''}<b>${esc(e.name)}</b></a>
       <span class="muted small">acum: ${esc(pathOf(e.from) || 'fără loc')}</span><span class="small">du în: ${esc(pathOf(e.to))}</span></div>
       <button class="chip" data-act="trip-rm" data-k="${e.k}" data-id="${esc(e.id)}">Scoate</button></div>`).join('')).join('');
@@ -1672,26 +1837,27 @@ function vPlace(id) {
   const orderSeg = `<div class="f"><span class="label">${k === 'cupboard' ? 'Rafturile și sertarele' : 'Nivelurile'} le număr</span><div class="seg">${[['top', 'de sus în jos'], ['bottom', 'de jos în sus']].map(([v, t]) => `<button class="${ord === v ? 'on' : ''}" data-act="pf-order" data-id="${v}">${t}</button>`).join('')}</div></div>`;
   return `<div class="row">${backBtn(d.back || (isNew ? '#places' : '#loc/' + d.id))}<h2 class="grow">${isNew ? (k === 'site' ? 'Locație nouă' : 'Loc nou') : (moving ? 'Mută: ' : 'Editează: ') + esc((fm ? fm.Name : KIND[k] || 'loc').toLowerCase())}</h2></div>
     ${moveNote}
-    ${k === 'site' || k === 'car' ? '' : `<div class="chips" role="radiogroup" aria-label="Ce fel de loc">${PLACE_KINDS.map(([v, t]) => `<button class="chip ${kindOn(v) ? 'on' : ''}" data-act="pf-kind" data-id="${v}" role="radio" aria-checked="${kindOn(v)}">${t}</button>`).join('')}</div>`}
+    ${k === 'site' || k === 'car' ? '' : isNew || d.showKinds ? `<div class="chips" role="radiogroup" aria-label="Ce fel de loc">${PLACE_KINDS.map(([v, t]) => `<button class="chip ${kindOn(v) ? 'on' : ''}" data-act="pf-kind" data-id="${v}" role="radio" aria-checked="${kindOn(v)}">${t}</button>`).join('')}</div>`
+      : `<div class="row"><span class="muted small">Fel:</span><b class="grow">${esc(fm ? fm.Name : KIND[k] || 'loc')}</b><button class="chip" data-act="pf-kinds">Schimbă felul</button></div>`}
     <label class="f">${k === 'box' ? `Ce pui în ea (tema ${fm ? fm.word.replace(/a$/, 'ei') : 'cutiei'})` : k === 'folder' ? 'Ce acte țin în el (tema dosarului)' : k === 'site' ? 'Numele locației' : 'Nume'}<input id="pf-name" value="${esc(d.name)}" placeholder="${esc(ph)}" autocomplete="off"></label>
     ${k === 'site' ? `<label class="f">Litera pentru coduri${isNew ? '' : ' (nu se mai schimbă: e pe etichete)'}<input id="pf-code" maxlength="3" value="${esc(d.code)}" placeholder="ex. G" ${isNew ? '' : 'disabled'} style="text-transform:uppercase"></label>
-      <label class="f">Condiții (ex. neîncălzit iarna, umed; gol dacă sunt normale)<input id="pf-cond" value="${esc(d.conditions)}"></label>`
+      <label class="f">Condiții (opțional)<input id="pf-cond" value="${esc(d.conditions)}" placeholder="ex. neîncălzit iarna, umed"></label>`
     : `<label class="f">Unde ${k === 'box' ? 'stă' : 'este'}<select id="pf-parent">${opts}</select></label>
       ${k === 'box' ? `<div class="row" style="align-items:flex-end;flex-wrap:wrap"><label class="f grow">Codul de pe etichetă<input id="pf-code" value="${esc(d.code)}" style="text-transform:uppercase" autocomplete="off"></label>
         <div class="f"><span class="label">Mărime</span><div class="seg">${['S', 'M', 'L', 'XL'].map(z => `<button class="${d.size === z ? 'on' : ''}" data-act="pf-size" data-id="${z}">${z}</button>`).join('')}</div></div></div>`
-      : `<label class="f">Cod (opțional${k === 'folder' ? ', pentru eticheta de pe cotor' : ', de ex. o etichetă pe interiorul ușii'})<input id="pf-code" value="${esc(d.code)}" style="text-transform:uppercase" autocomplete="off"></label>`}
+      : `<label class="f">Cod (opțional)<input id="pf-code" value="${esc(d.code)}" placeholder="${k === 'folder' ? 'pentru eticheta de pe cotor' : 'ex. o etichetă pe interiorul ușii'}" style="text-transform:uppercase" autocomplete="off"></label>`}
       ${levelKid ? `<label class="f">Al câtelea ${word} e, numărat ${orderOf(par) === 'top' ? 'de sus' : 'de jos'}<input id="pf-level" type="number" min="1" max="20" inputmode="numeric" value="${esc(d.level)}" placeholder="${nextLevel(par, k, d.id)}"></label>` : ''}
       ${oldRack ? `<div class="kf"><label class="f">Pe ce nivel (de jos)<input id="pf-level" type="number" min="1" max="20" inputmode="numeric" value="${esc(d.level)}" placeholder="1 = jos"></label><label class="f">Al câtelea de la stânga<input id="pf-pos" type="number" min="1" max="30" inputmode="numeric" value="${esc(d.pos)}" placeholder="1 = primul"></label></div><div class="muted small">Pentru vederea 3D a raftului. Se poate lăsa gol.</div>`
         : onShelf ? `<label class="f">Al câtelea de la stânga (opțional)<input id="pf-pos" type="number" min="1" max="30" inputmode="numeric" value="${esc(d.pos)}" placeholder="1 = primul"></label>` : ''}
       ${spotField}
       ${unit && isNew ? `<div class="kf">${k === 'cupboard' ? `<label class="f">Câte rafturi are<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label><label class="f">Câte sertare are<input id="pf-ndrawers" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.ndrawers)}" placeholder="0"></label>`
           : `<label class="f">Câte niveluri are<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label>`}</div>
-        ${orderSeg}<div class="muted small">Le fac acum (${k === 'cupboard' ? 'Raftul 1, Raftul 2…, Sertarul 1…' : 'Nivelul 1, Nivelul 2…'}), ca să poți spune „în raftul al treilea”. Poți adăuga sau șterge oricând.</div>`
+        ${orderSeg}<div class="muted small">Le fac acum: ${k === 'cupboard' ? 'Raftul 1, Raftul 2…, Sertarul 1…' : 'Nivelul 1, Nivelul 2…'} Poți adăuga sau șterge oricând.</div>`
         : unit && levelKids(loc(d.id)).length ? orderSeg : ''}
       ${k === 'box' ? `<label class="f">De sezon<select id="pf-season">${SEASONS.map(([v, t]) => `<option value="${v}" ${d.seasonal === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
-      : `<label class="f">Condiții (ex. rece, umed; gol dacă sunt normale)<input id="pf-cond" value="${esc(d.conditions)}"></label>`}
+      : `<label class="f">Condiții (opțional)<input id="pf-cond" value="${esc(d.conditions)}" placeholder="ex. rece, umed"></label>`}
       ${S.profiles.length ? `<div class="f"><span class="label">Al cui</span><div class="chips">${[['', 'Comun'], ...S.profiles.map(p => [p.id, p.name])].map(([v, t]) => `<button class="chip ${d.profile === v ? 'on' : ''}" data-act="pf-owner" data-id="${esc(v)}">${v ? I.lock + ' ' : ''}${esc(t)}</button>`).join('')}</div>
-        <span class="muted small">Ce e comun vede toată familia. Un loc personal îl vede doar cel căruia îi aparține (și familia, dacă alege asta în Setări); tot ce e în el ține tot de el.</span></div>` : ''}`}
+        <span class="muted small">Comun: îl vede toată familia. Personal: doar al cui e (și familia, dacă el alege asta în Setări).</span></div>` : ''}`}
     <button class="btn pri" data-act="pf-save">${isNew ? (k === 'box' ? 'Creează ' + (fm ? fm.word : 'cutia') : 'Creează') : moving ? 'Mută aici' : 'Salvează'}</button>
     ${isNew || k === 'car' ? '' : `<button class="btn danger" data-act="l-del" data-id="${esc(d.id)}">Șterge ${esc(kindArt(loc(d.id)))}</button>`}`;
 }
@@ -2022,7 +2188,7 @@ function vSettings() {
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.3.3</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.4.0</div>`;
 }
 
 // A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
@@ -2034,6 +2200,7 @@ const FORM_VIEW = /^#(item\/|new$|car-edit\/|notify$|place\/|product\/|task\/)/;
 }, true));
 // nor while typing in a list (a condition, a name): the next own action redraws it
 function bgRender() { if (dirty !== location.hash && !document.activeElement?.matches?.('#view input:not([type=checkbox]), #view textarea')) render(); }
+let shownHash = null;
 function render() {
   dirty = null;
   const h = location.hash; let html;
@@ -2067,7 +2234,12 @@ function render() {
   else html = vHome();
   const focus = document.activeElement; const fid = focus?.id || null; const fact = focus?.dataset?.act; const fi = focus?.dataset?.i; const fb = focus?.dataset?.b;
   const pos = focus?.selectionStart;
+  // a folded part opened or closed by hand stays so when the same screen is redrawn (a sync, the signal coming back)
+  const fkey = d => d.dataset.d || d.querySelector('summary')?.textContent || '';
+  const folds = h === shownHash ? new Map([...document.querySelectorAll('#view details')].map(d => [fkey(d), d.open])) : null;
   $('#view').innerHTML = html;
+  if (folds) document.querySelectorAll('#view details').forEach(d => { if (folds.has(fkey(d))) d.open = folds.get(fkey(d)); });
+  shownHash = h;
   document.body.classList.toggle('wide', /^(#?$|#places$|#cars$|#trip$|#pick$|#loc\/|#view3d\/|#acte|#stari$|#doclink$|#ordine$|#mutari$)/.test(h));   // lists: two columns on a PC
   $('#bar').style.display = ['#new', '#pick', '#scanres', '#triage', '#plan'].includes(h) || h.startsWith('#car-edit/') || h.startsWith('#place/') || h.startsWith('#task/') ? 'none' : '';
   // keep the cursor where it was while typing
@@ -2698,6 +2870,15 @@ document.addEventListener('click', async e => {
     case 'i-used': { const it = itemOf(id); if (!it) break; await enqueue({ t: 'patch', id: it.id, data: { used: Math.round(nowS()) } }); toast('Notat: l-ai folosit azi'); break; }
     case 'i-when': { const it = itemOf(id); if (it) await askWhen(it); break; }
     case 'i-fate': case 'o-what': { const it = itemOf(id); if (it) await askFate(it); break; }
+    case 'i-fate-set': { const it = itemOf(id); if (it) await setFate(it, el.dataset.f); break; }
+    case 'more': {
+      if (el.dataset.m === 'loc') { const l = loc(id); if (l) menuSheet(cap(kindArt(l)) + ' „' + placeTitle(l) + '”', placeMenu(l)); }
+      else if (el.dataset.m === 'item') { const it = itemOf(id); if (it) menuSheet(it.name, itemMenu(it)); }
+      else if (el.dataset.m === 'home') menuSheet('Mai mult', homeMenu());
+      break;
+    }
+    case 'tree': { const k = String(id); treeOpen.has(k) ? treeOpen.delete(k) : treeOpen.add(k); localStorage.setItem('treeOpen', JSON.stringify([...treeOpen])); render(); break; }
+    case 'tree-all': { if (treeOpen.size) treeOpen.clear(); else S.locations.forEach(l => { if (l.kind !== 'site' && kidsOf(l.id).length) treeOpen.add(String(l.id)); }); localStorage.setItem('treeOpen', JSON.stringify([...treeOpen])); render(); break; }
     case 'o-span': localStorage.setItem('unusedMonths', id); render(); break;
     case 'o-gone': { const it = itemOf(id); if (!it) break;
       if (!await sure(`Ștergi „${it.name}” din inventar? Nu-l mai ai.`, 'Da, șterge-l')) break;
@@ -2782,6 +2963,7 @@ document.addEventListener('click', async e => {
       render(); break;
     }
     case 'pf-order': readPlaceForm(); if (S.placeDraft) S.placeDraft.order = id; render(); break;
+    case 'pf-kinds': readPlaceForm(); if (S.placeDraft) S.placeDraft.showKinds = true; render(); break;
     case 'l-del': deletePlace(id); break;
     case 'l-level': addLevel(id, el.dataset.k); break;
     case 'l-kidphotos': {
@@ -2907,7 +3089,7 @@ document.addEventListener('click', async e => {
     case 'cond-mode': S.condAt = String(S.condAt) === String(id) ? null : id; render(); break;
     case 'doc-f': S.docFilter = id || ''; render(); break;
     case 'doc-burst': { const fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));
-      if (!fs.length) { toast('Fă întâi un dosar: la sertarul sau dulapul lui, „+ Loc în interior” › Dosar', 5000); break; }
+      if (!fs.length) { toast('Fă întâi un dosar: la sertarul sau dulapul lui, „Cutie, loc” › Dosar', 5000); break; }
       openPicker({ back: '#acte', title: 'În ce dosar pui actele?', prefer: fs, onOk: lid => { location.hash = '#loc/' + lid; burstAdd(lid); } }); break; }
     case 'i-reread': { el.disabled = true; try { await api(`api/items/${id}/reread`, { method: 'POST' }); await loadSnapshot(); render(); } catch (e) { toast(e.message); el.disabled = false; } break; }
     case 'car-tires': startAdd(null, { kind: 'roti', extra: { car: loc(id).id } }); break;
