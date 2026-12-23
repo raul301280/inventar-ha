@@ -456,23 +456,65 @@ const aiPlan = blobs => api('api/ai/plan', { method: 'POST', body: form(blobs, {
 
 // ---------------- search ----------------
 // "becurile" finds "Becuri", "bormașina mea" finds "Bormașină": endings and filler words don't count
-const FILL = new Set(['mea', 'meu', 'mele', 'mei', 'lui', 'de', 'la', 'cu', 'din', 'in', 'un', 'o', 'niste', 'e', 'este', 'sunt', 'am', 'pus', 'the', 'der', 'die', 'das']);
+const FILL = new Set(['mea', 'meu', 'mele', 'mei', 'lui', 'de', 'la', 'cu', 'din', 'in', 'un', 'o', 'niste', 'e', 'este', 'sunt', 'am', 'pus', 'the', 'der', 'die', 'das',
+  'si', 'spre', 'catre', 'to', 'auf', 'zu', '-', '–', '→']);
+// 1.5.7: a connector written in many ways is one word: „usb c”, „USB Type-C”, „Typ-C” → usb-c; „micro usb” → micro-usb
+// (the same rules as conn_norm in kinds.py)
+const CONN_RE = [[/\bmicro[\s-]*usb[\s-]*3(?:[.,]0)?\b/g, 'micro-usb3'], [/\bmicro[\s-]*usb\b/g, 'micro-usb'], [/\bmini[\s-]*usb\b/g, 'mini-usb'],
+  [/(?<![\w-])usb[\s-]*(?:type|typ|tip)?[\s-]*c\b/g, 'usb-c'], [/(?<![\w-])usb[\s-]*(?:type|typ|tip)?[\s-]*a\b/g, 'usb-a'],
+  [/(?<![\w-])usb[\s-]*(?:type|typ|tip)?[\s-]*b\b/g, 'usb-b'], [/\btype?[\s-]*c\b/g, 'usb-c'], [/\btype[\s-]*a\b/g, 'usb-a'],
+  [/\bmicro[\s-]*hdmi\b/g, 'micro-hdmi'], [/\bmini[\s-]*hdmi\b/g, 'mini-hdmi'], [/\bmini[\s-]*(?:dp|display[\s-]*port)\b/g, 'mini-displayport'],
+  [/(?<![\w-])(?:dp|display[\s-]*port)\b/g, 'displayport'], [/\brj[\s-]*45\b/g, 'rj45']];
+const connNorm = t => CONN_RE.reduce((x, [re, w]) => x.replace(re, w), t);
+const connOpts = () => S.kinds.cablu?.fields.find(f => f.k === 'end1')?.options || [];
+const connShort = k => connOpts().find(o => o[0] === k)?.[2] ?? '';
+// a thing's details as words for the search: the answers about it („alimentare baterii AA”), no lists of boxes
+const extraText = x => Object.entries(x || {}).map(([k, v]) => k === 'facts' && Array.isArray(v) ? v.map(f => `${f.k} ${f.v}`).join(' ') : v && typeof v === 'object' ? '' : v).join(' ');
+// the list's label and the other words used for each end („ethernet”, „AUX”), for the search
+const cableWords = x => [x?.end1, x?.end2].map(k => connOpts().find(o => o[0] === k)).filter(Boolean).map(o => [o[1], ...(o[3] || [])].join(' ')).join(' ');
+const CABLE_WHAT = { cablu: 'Cablu', adaptor: 'Adaptor', prelungitor: 'Prelungitor', hub: 'Hub' };
+const CABLE_SAME = { rj45: 'de rețea', coaxial: 'de antenă', toslink: 'optic' };
+// „1.5m” → „1,5 m”, as the server keeps it (clean_length)
+const lenText = v => { const t = String(v ?? '').trim(), m = t.match(/^(\d+(?:[.,]\d+)?)\s*(m|cm|mm|metri|metru|meter|metre)\.?$/i);
+  return m ? `${m[1].replace('.', ',')} ${/^met/i.test(m[2]) ? 'm' : m[2].toLowerCase()}` : t; };
+// „Cablu USB-A – USB-C, 1 m”, „Adaptor USB-C – HDMI”, „Cablu de rețea, 5 m”: from what it is, its ends and its length
+function cableName(x) {
+  const a = connShort(x.end1), b = connShort(x.end2); if (!a && !b) return '';
+  const mid = a && b && x.end1 === x.end2 && CABLE_SAME[x.end1] ? CABLE_SAME[x.end1] : [a, b].filter(Boolean).join(' – ');
+  return `${CABLE_WHAT[x.what] || 'Cablu'} ${mid}${x.length ? ', ' + lenText(x.length) : ''}`;
+}
+// the name follows the ends and the length while it is the one the app or the AI made; a name typed by hand stays
+function autoCableName(scope) {
+  const el = $(`#${scope}-name`), kind = scope === 'p' ? S.pending?.kind : $('[data-kind="i"]')?.value;
+  if (!el || kind !== 'cablu') return;
+  const v = el.value.trim(); if (scope === 'p' ? S.pending?.nameTyped : v && v !== (el.dataset.auto || '')) return;
+  const n = cableName(readKind(scope)); if (!n) return;
+  el.value = n; el.dataset.auto = n; if (scope === 'p' && S.pending) S.pending.name = n;
+}
 function stem(w) {
+  if (/\d/.test(w)) return w;   // 1.5.7: a model, a size, a connector: no ending to cut
+  if (w.includes('-')) return w.replace(/-(urilor|urile|uri|ului|ul|ii|le|lor)$/, '');   // „usb-a” stays usb-a; „cd-uri” → cd
   for (const e of ['urilor', 'urile', 'ilor', 'elor', 'ului', 'ele', 'ile', 'uri', 'ul', 'le', 'lui', 'ii', 'a', 'e', 'i']) {
     if (w.length - e.length >= (e.length >= 4 ? 3 : 4) && w.endsWith(e)) return w.slice(0, -e.length);
   }
   return w;
 }
 // a longer start also counts, for words whose vowels change: "telefoane" finds "Telefon", but not "Televizor"
-const hit = (h, w) => h.includes(stem(w)) || (w.length >= 6 && h.includes(w.slice(0, Math.max(5, w.length - 3))));
+const hit = (h, w) => h.includes(stem(w)) || (w.length >= 6 && !/[\d-]/.test(w) && h.includes(w.slice(0, Math.max(5, w.length - 3))));
 function search(q, terms) {
-  let words = terms ? null : norm(q).replace(/[?!.,]/g, ' ').split(/\s+/).filter(Boolean);
+  let words = terms ? null : connNorm(norm(q)).replace(/[?!.,]/g, ' ').split(/\s+/).filter(Boolean);
   if (words && words.length > 1) words = words.filter(w => !FILL.has(w));
-  const hay = it => norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme,
-    it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), Object.values(it.extra || {}).join(' ')].join(' '));
-  const ok = h => terms ? terms.some(t => norm(t).split(/\s+/).every(w => h.includes(w))) : words.every(w => hit(h, w));
+  const hay = it => connNorm(norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme,
+    it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), extraText(it.extra), it.kind === 'cablu' ? cableWords(it.extra) : ''].join(' ')));
+  // 1.5.7: the connectors asked for are the two ends of a cable, in any order; „usb-c usb-c” is only USB-C at both ends
+  const keys = new Set(connOpts().map(o => o[0]).filter(k => k !== 'altul')), conn = (words || []).filter(w => keys.has(w)), rest = (words || []).filter(w => !keys.has(w));
+  const ends = it => { const e = [it.extra?.end1, it.extra?.end2]; return conn.every(w => { const j = e.indexOf(w); if (j < 0) return false; e[j] = null; return true; }); };
+  const pair = conn.length > new Set(conn).size;   // the same connector twice: both ends, so only a cable or an adapter
+  const ok = (h, it) => terms ? terms.some(t => norm(t).split(/\s+/).every(w => h.includes(w)))
+    : it?.kind === 'cablu' && conn.length && it.extra?.end1 && it.extra?.end2 ? ends(it) && rest.every(w => hit(h, w))
+    : !(pair && it?.kind !== 'cablu') && words.every(w => hit(h, w));
   const inSite = id => !S.site || String(siteOf(id)?.id) === String(S.site);
-  const items = S.items.filter(it => inSite(it.location_id) && ok(hay(it)));
+  const items = S.items.filter(it => inSite(it.location_id) && ok(hay(it), it));
   const locs = terms ? [] : S.locations.filter(l => l.kind !== 'site' && inSite(l.id) && ok(norm([l.code, l.name, l.theme, pathOf(l.id)].join(' '))));
   return { items, locs };
 }
@@ -611,7 +653,7 @@ const ICON_WORDS = [
   ['book', /\b(carte\b|carti\b|buch|bucher|manual|revist|caiet|dictionar|album)/],
   ['plant', /\b(gradin|furtun|garten|plant|ghivec|seminte|samen|grebla|stropitoare|ingrasamant)/],
 ];
-const KIND_ICON = { roti: 'tire', filament: 'spool', electronic: 'chip', chimice: 'spray', act: 'doc', lucrare: 'tools', sport: 'ball', medicament: 'medkit' };
+const KIND_ICON = { roti: 'tire', filament: 'spool', electronic: 'chip', cablu: 'plug', chimice: 'spray', act: 'doc', lucrare: 'tools', sport: 'ball', medicament: 'medkit' };
 const SPORT_ICON = { pescuit: 'fishing', patinaj: 'skate', camping: 'tent', bicicleta: 'bike' };
 function iconKey(it) {
   const find = t => { const h = norm(t); return t ? ICON_WORDS.find(([, re]) => re.test(h))?.[0] : ''; };
@@ -746,9 +788,15 @@ function kindLine(it) {
       x.parts && 'trebuie: ' + x.parts, x.cost != null && x.cost !== '' && money(x.cost), x.due && x.status !== 'facut' && 'până pe ' + fmtDate(x.due), x.done && 'făcut pe ' + fmtDate(x.done));
   } else if (it.kind === 'filament') p.push([x.material, x.color].filter(Boolean).join(' '), x.left != null && x.left + '%', x.dry && 'la uscat');
   else if (it.kind === 'electronic') p.push(x.specs, x.power, x.for_device && 'merge cu ' + x.for_device);
+  else if (it.kind === 'cablu') {   // 1.5.7: the ends and the length, unless the name says them already
+    const nm = connNorm(norm(it.name)), has = t => t && nm.includes(connNorm(norm(t)));
+    const e = [x.end1, x.end2].filter(Boolean).map(connShort).filter(Boolean);
+    p.push(e.length && !e.every(has) ? e.join(' – ') : '', !has(x.length) && x.length, x.spec, x.for_device && 'merge cu ' + x.for_device);
+  }
   else if (it.kind === 'chimice') p.push(x.frost && 'ferit de îngheț');
   else if (it.kind === 'medicament') p.push(x.for && 'pentru ' + x.for, x.substance, x.opened && 'deschis pe ' + fmtDate(x.opened));
   else if (it.kind === 'sport' && x.activity && x.activity !== 'altul') p.push(x.activity);
+  for (const f of x.facts || []) p.push(`${f.k}: ${f.v}`);   // 1.5.7: the answers to the AI's questions
   if (it.kind !== 'roti') p.push(it.size);
   p.push(it.owner);
   const ex = effExp(it);
@@ -882,8 +930,29 @@ function readCommon(scope) {
 }
 const detailsOpen = o => !!(o.kind || o.cond || o.cond_note || o.owner || o.size || o.expires);
 const detailsBox = (o, scope) => `<details class="f" data-d="${scope}-kind" ${detailsOpen(o) ? 'open' : ''}><summary class="label" style="cursor:pointer">Tip, stare, mărime, expiră${o.kind && S.kinds[o.kind] ? ': ' + esc(S.kinds[o.kind].label) : ''}</summary>
-  <div class="col" style="margin-top:8px">${kindSelect(o.kind, scope)}${kindFields(o.kind, o.extra, scope)}${commonFields(o, scope)}</div></details>`;
+  <div class="col" style="margin-top:8px">${kindSelect(o.kind, scope)}${kindFields(o.kind, o.extra, scope)}${commonFields(o, scope)}${scope === 'i' ? factFields(o) : ''}</div></details>`;
+// 1.5.7: the answers about it, given when it was added: each can be changed, or cleared to drop it
+const factFields = o => (o.extra?.facts || []).length ? `<div class="kf">${o.extra.facts.map(f => `<label class="f">${esc(cap(f.k))}<input data-fact="${esc(f.k)}" value="${esc(f.v)}" autocomplete="off"></label>`).join('')}</div>` : '';
+const readFacts = () => [...document.querySelectorAll('#view [data-fact]')].map(el => ({ k: el.dataset.fact, v: el.value.trim() })).filter(f => f.v);
 
+// 1.5.7: the AI's questions about this very thing (a mouse: how it is powered, whether it is complete, whether it works),
+// answered with one tap; a second tap on the same answer takes it back
+const askBox = p => (p.ask || []).length ? `<div class="sugg qbox" role="group" aria-label="Despre el"><div class="label">Despre el</div>${p.ask.map((q, i) =>
+  `<div class="qa"><span class="q">${esc(q.q)}</span><div class="chips">${q.a.map(a => `<button class="chip ${p.answers?.[q.q] === a ? 'on' : ''}" data-act="p-ans" data-i="${i}" data-v="${esc(a)}" aria-pressed="${p.answers?.[q.q] === a}">${esc(a)}</button>`).join('')}</div></div>`).join('')}</div>` : '';
+// what an answer changes: „Funcționează?” the condition, „E complet?” what is missing, a field of its kind (a cable's length)
+function applyAnswer(p, q, v, prev) {
+  const k = norm(q.k);
+  if (k === 'stare') {
+    const c = S.conditions.find(([key, label]) => norm(label) === norm(v) || (key && norm(key) === norm(v)));
+    if (v && c) p.cond = c[0]; else if (!v && prev) p.cond = '';
+  } else if (k === 'complet') {
+    if (/^(lipses|nu are|fara)/.test(norm(v))) { p.cond_note = v; if (!p.cond) p.cond = 'incomplet'; }
+    else if (prev && p.cond_note === prev) { p.cond_note = ''; if (p.cond === 'incomplet') p.cond = ''; }
+  } else if (q.field) { p.extra ||= {}; if (v) p.extra[q.field] = v; else delete p.extra[q.field]; }
+}
+// the answers kept with the thing: all but the condition and a missing part (they have their own fields) and a field's
+const askFacts = p => (p.ask || []).map(q => [q, p.answers?.[q.q]]).filter(([q, v]) => v && !q.field && norm(q.k) !== 'stare'
+  && !(norm(q.k) === 'complet' && /^(lipses|nu are|fara)/.test(norm(v)))).map(([q, v]) => ({ k: q.k, v }));
 function vNew() {
   const p = S.pending; if (!p) { location.hash = ''; return ''; }
   const top = p.suggestions?.[0]; const tl = top && loc(top.location_id);
@@ -897,7 +966,8 @@ function vNew() {
     ${retryBox(p, 'p-retry')}
     ${p.same_id && itemOf(p.same_id) && !p.sameSeen ? `<div class="sugg" style="border-color:var(--warn)"><b>Pare că îl ai deja</b>${itemCard(itemOf(p.same_id))}
       <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div></div>` : ''}
-    ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : 'ex. Bormașină Bosch'}"></label>
+    ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" data-auto="${esc(p.kind === 'cablu' ? cableName(p.extra || {}) : '')}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : p.kind === 'cablu' ? 'se face singur din capete' : 'ex. Bormașină Bosch'}"></label>
+    ${p.loading ? '' : askBox(p)}
     <div class="row"><label class="f grow">Descriere<input id="p-desc" value="${esc(p.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="p-qty" type="number" min="1" value="${p.qty || 1}"></label></div>
     <label class="f">Set (lucruri care merg împreună, opțional)<input id="p-set" value="${esc(p.set || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
     <label class="f">De ținut minte (opțional)<input id="p-note" value="${esc(p.note || '')}" placeholder="ex. lipsește un burghiu" autocomplete="off"></label>
@@ -1508,7 +1578,7 @@ function vItem(id) {
   const extraOpen = !!(it.set_name || it.ean || it.min_qty);
   return `<div class="row">${backBtn(l ? '#loc/' + l.id : '#')}<div class="grow"></div>${starBtn('i', it.id)}${statusPill()}</div>
     ${gallery(it)}
-    <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}"></label>${packsOf(it) ? `<label class="f" style="width:80px">Cutii<input id="i-qty" type="number" value="${it.qty ?? 0}" readonly tabindex="-1" aria-readonly="true"></label>` : `<label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="${it.min_qty ? 0 : 1}" value="${it.qty ?? 1}"></label>`}</div>
+    <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}" data-auto="${esc(it.kind === 'cablu' ? cableName(it.extra || {}) : '')}"></label>${packsOf(it) ? `<label class="f" style="width:80px">Cutii<input id="i-qty" type="number" value="${it.qty ?? 0}" readonly tabindex="-1" aria-readonly="true"></label>` : `<label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="${it.min_qty ? 0 : 1}" value="${it.qty ?? 1}"></label>`}</div>
     ${task ? '' : l ? `<a class="where" href="#loc/${esc(l.id)}">${placeIcon(l)}<span class="col grow" style="gap:2px"><span class="label">Unde e</span><span class="ln">${l.kind === 'box' ? codeBadge(l) + ' ' : ''}<b>${esc(placeTitle(l))}</b>${posText(l) ? `<span class="muted small"> · ${esc(posText(l))}</span>` : ''}</span>${pathOf(l.parent_id) ? `<span class="muted small ln">${esc(pathOf(l.parent_id))}</span>` : ''}</span>${I.caret}</a>`
       : '<div class="muted">Fără loc încă: „Mută” îi dă unul.</div>'}
     ${!task && l && frontStep(l.id) ? frontMini(frontStep(l.id), '#route/' + iid) : ''}
@@ -2838,7 +2908,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.6</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.7</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -3075,6 +3145,7 @@ async function savePending() {
   }
   let target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
   Object.assign(p.extra ||= {}, readKind('p')); Object.assign(p, readCommon('p'));
+  const facts = askFacts(p); if (facts.length) p.extra.facts = facts; else delete p.extra.facts;
   const season = { vara: 'de vară', iarna: 'de iarnă', all: 'pentru toate anotimpurile' }[p.extra?.season];
   p.name = $('#p-name').value.trim();   // kept if a question below goes back to the form
   const name = p.name || (p.kind === 'roti' ? ['Roți', season, p.size].filter(Boolean).join(' ') : 'Obiect fără nume');
@@ -4100,13 +4171,14 @@ document.addEventListener('input', e => {
   const t = e.target, a = t.dataset.act, i = t.dataset.i, b = t.dataset.b;
   if (t.id === 'q') { S.q = t.value; S.photoHits = null; render(); return; }
   if (t.id === 'all-q') { S.allQ = t.value; render(); return; }
-  if (t.id === 'p-name' && S.pending) S.pending.name = t.value;
+  if (t.id === 'p-name' && S.pending) { S.pending.name = t.value; S.pending.nameTyped = !!t.value.trim(); }
   if (t.id === 'p-desc' && S.pending) S.pending.description = t.value;
   if (t.id === 'p-set' && S.pending) S.pending.set = t.value;
   if (t.id === 'p-note' && S.pending) S.pending.note = t.value;
   if (t.id === 'p-qty' && S.pending) S.pending.qty = +t.value || 1;
   if (t.dataset.mb && S.pending) { const ps = pendPacks(S.pending), q = ps[+t.dataset.i]; if (q) { q[t.dataset.mb] = t.dataset.mb === 'exp' ? fromMonth(t.value, t.dataset.old) : t.value; S.pending.packsTouched = true; } }
   if (t.dataset.xk && t.dataset.scope === 'p' && S.pending && t.type !== 'checkbox') (S.pending.extra ||= {})[t.dataset.xk] = t.type === 'number' && t.value !== '' ? +t.value : t.value;
+  if (['what', 'end1', 'end2', 'length'].includes(t.dataset.xk) && ['p', 'i'].includes(t.dataset.scope)) autoCableName(t.dataset.scope);   // 1.5.7
   if (t.dataset.xk === 'form' && t.dataset.scope === 'p' && S.pending) {   // 1.5.6: counted or not; the boxes and their dates stay
     const u = medPieces(S.pending), of = +S.pending.extra?.pack || '';
     if (S.pending.packs) S.pending.packs = S.pending.packs.map(q => u ? { ...q, n: q.n ?? of, of: q.of ?? of } : (({ n, of, ...r }) => r)(q));
@@ -4161,7 +4233,7 @@ async function saveItemForm(id, kind) {
   await enqueue({ t: 'patch', id, data: { name: $('#i-name').value.trim(), description: $('#i-desc').value.trim(), qty: q > 0 || (q === 0 && min) ? q : 1, min_qty: min, tags: $('#i-tags').value.trim(), set_name: $('#i-set').value.trim(),
     note: $('#i-note').value.trim(), ean: $('#i-ean').value.replace(/\D/g, ''),
     bought: $('#i-bought').value, price: price === '' ? null : +price, shop: $('#i-shop').value.trim(), warranty_until: $('#i-warranty').value,
-    kind: k, extra: { ...refsOf(itemOf(id), k), ...readKind('i') }, ...readCommon('i') } });
+    kind: k, extra: { ...refsOf(itemOf(id), k), ...readKind('i'), facts: $('#view [data-fact]') ? readFacts() : itemOf(id)?.extra?.facts }, ...readCommon('i') } });
 }
 // the fields of a kind that the form does not show (the invoice linked to a job), as they are now
 const refsOf = (it, k) => Object.fromEntries((S.kinds[k]?.fields || []).filter(f => (f.type === 'ref' || f.type === 'packs') && it?.extra?.[f.k] != null).map(f => [f.k, it.extra[f.k]]));
@@ -4448,6 +4520,13 @@ document.addEventListener('click', async e => {
     case 'car-sv-rm': readCarForm(); S.carDraft.extra.services.splice(+i, 1); render(); break;
     case 'p-photo': addPendingPhoto(); break;
     case 'p-notsame': if (S.pending) { S.pending.sameSeen = true; render(); } break;
+    case 'p-ans': {   // 1.5.7: an answer to one of the AI's questions
+      const p = S.pending, q = p?.ask?.[+el.dataset.i]; if (!q) break;
+      Object.assign(p, readCommon('p')); Object.assign(p.extra ||= {}, readKind('p'));
+      const prev = p.answers?.[q.q] || '', v = prev === el.dataset.v ? '' : el.dataset.v;
+      (p.answers ||= {})[q.q] = v; applyAnswer(p, q, v, prev); render(); if (q.field) autoCableName('p');
+      break;
+    }
     case 'l-burst': burstAdd(id); break;
     case 'cond-mode': S.condAt = String(S.condAt) === String(id) ? null : id; render(); break;
     case 'doc-f': S.docFilter = id || ''; render(); break;

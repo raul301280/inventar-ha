@@ -273,6 +273,13 @@ etichetele:
 - **Spray-uri, vopsele, chimicale:** când l-ai deschis, câte luni e bun după
   deschidere și dacă se strică la îngheț.
 - **Sport, pescuit, camping:** pentru ce e (pescuit, patinaj, schi, camping…).
+- **Cabluri, adaptoare:** ce e (cablu, adaptor, prelungitor, hub), mufa de la
+  fiecare capăt (USB-A, USB-C, micro-USB, Lightning, HDMI, rețea, jack…),
+  lungimea, puterea sau viteza (100 W, USB 3.2, Cat 6) și cu ce merge. Numele
+  se face singur din capete și lungime („Cablu USB-A – USB-C, 1 m”) până scrii
+  tu altul. Căutarea „usb c la lightning” găsește cablul oricum ar fi scris și
+  în orice ordine. Mai multe cabluri la fel sunt un singur obiect cu mai multe
+  bucăți. Sfat: o cutie „Cabluri”, cu câte o pungă pentru fiecare fel.
 
 Orice obiect are și **stare** (funcționează, de rezervă, incomplet, de verificat,
 de reparat, defect, pentru piese, de vândut, de aruncat), **ce are sau ce
@@ -280,6 +287,18 @@ lipsește** (de exemplu „acumulatorul e defect”), **al cui e**, **mărime** 
 **expiră pe**. Toate se pot căuta, de exemplu „PETG”, „19V”, „defect” sau „36”.
 Într-o cutie sau husă, „Stare la fiecare” le schimbă pe rând; pagina „Stări”
 le arată pe toate.
+
+### Întrebările de după poză
+
+După poza unui obiect, AI-ul te întreabă 2–3 lucruri doar despre el, cu
+răspunsuri de apăsat sub nume, la „Despre el”: la un mouse dacă merge cu
+baterii sau cu cablu, dacă e complet și dacă funcționează; la o șurubelniță ce
+vârf are; la un cablu lungimea. Apeși răspunsul (a doua apăsare îl ia înapoi).
+„Defect” sau „lipsește sursa” trec la stare și la ce lipsește. Lungimea unui
+cablu intră în câmpul ei. Celelalte răspunsuri rămân la obiect, de exemplu
+„alimentare: baterii AA”: se văd în listă, se caută și le știe Jarvis. Pe
+pagina obiectului, la „Tip, stare, mărime”, le schimbi sau le ștergi. La
+medicamente, acte și roți nu întreabă nimic.
 
 ## Medicamente
 

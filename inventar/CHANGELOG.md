@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.7
+
+- Tip nou „Cabluri, adaptoare”: ce e (cablu, adaptor, prelungitor, hub),
+  capătul 1 și capătul 2 dintr-o listă de mufe (USB-A, USB-C, micro-USB,
+  Lightning, HDMI, DisplayPort, rețea, jack 3,5 mm, 230 V…), lungimea, puterea
+  sau viteza și cu ce merge. AI-ul citește capetele din poză. Numele se face
+  singur („Cablu USB-A – USB-C, 1 m”) cât timp nu scrii tu altul.
+- Căutarea găsește cablurile după capete, în orice ordine și oricum sunt
+  scrise: „usb c la lightning”, „Type-C”, „cablu de rețea”, „ethernet”.
+  „usb-c usb-c” arată doar ce are USB-C la ambele capete. USB-A nu se mai
+  confundă cu USB-C.
+- Un lucru nou al cărui nume începe cu „Cablu”, „Adaptor”, „Prelungitor” sau
+  „Hub” primește singur tipul și capetele din nume.
+- După poză, AI-ul pune 2–3 întrebări doar despre acel obiect (la un mouse:
+  baterii sau cablu, e complet, funcționează; la o șurubelniță: ce vârf are),
+  cu răspunsuri de apăsat. „Defect” și „lipsește …” trec la stare. Celelalte
+  răspunsuri rămân la obiect: se văd în listă, se caută și le știe Jarvis. Pe
+  pagina obiectului se pot schimba sau șterge. La medicamente, acte și roți nu
+  întreabă nimic.
+
 ## 1.5.6
 
 - Două telefoane care fac în același timp o cutie (unul fără semnal), sau o

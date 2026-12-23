@@ -337,12 +337,15 @@ def kinds_prompt(kinds):
     for key, k in kinds.items():
         if k.get("ai") is False:
             continue
-        fields = []
+        fields, prev = [], None
         for f in k["fields"]:
             if f.get("type") in ("car", "ref") or f.get("ai") is False:
                 continue
-            if f.get("type") == "select":
+            if f.get("type") == "select" and f["options"] is prev:   # 1.5.7: the second end of a cable, the same list
+                fields.append(f"{f['k']} (aceleași)")
+            elif f.get("type") == "select":
                 fields.append(f"{f['k']} ({'/'.join(o[0] for o in f['options'])})")
+                prev = f["options"]
             elif f.get("type") == "check":
                 fields.append(f"{f['k']} (true/false)")
             elif f.get("type") == "date":
@@ -369,6 +372,14 @@ def kinds_prompt(kinds):
         "(„20 Filmtabletten” → 20, „12 comprimate filmate” → 12); grame și mililitri nu sunt bucăți: la unguent, sirop sau "
         "spray („25 g”, „100 ml”) lasă pack gol. Descrierea, în română: pentru ce e (ex. "
         "\"Pentru dureri de cap și febră.\"). Fără sfaturi de dozare.\n"
+        "Pentru cabluri, adaptoare și prelungitoare: kind \"cablu\"; end1 și end2 = mufele de la cele două capete, după formă: "
+        "USB-A dreptunghi lat cu o limbă de plastic înăuntru, USB-C oval mic și la fel pe ambele fețe, micro-USB trapez mic și "
+        "plat, Lightning plat și plin, cu contacte pe ambele fețe, HDMI trapez lat, DisplayPort cu un singur colț teșit, RJ45 "
+        "pătrățos cu clapetă, jack o tijă rotundă; dacă se vede un singur capăt, doar end1; what = cablu, adaptor (o mufă de "
+        "trecere), prelungitor sau hub; length doar dacă scrie pe cablu sau pe ambalaj („1m” → \"1 m\", „6ft” → \"1,8 m\"), "
+        "altfel lasă gol: nu o ghici din poză; spec = ce scrie despre putere sau viteză („60W”, „100W”, „USB 3.2”, „10Gbps”, "
+        "„Thunderbolt 4”, „HDMI 2.1”, „Cat 6”); nume ca „Cablu USB-A – USB-C, 1 m”, „Adaptor USB-C – HDMI”, „Cablu de rețea, "
+        "5 m”. Încărcătoarele și sursele rămân la \"electronic\"; cablul lor, când e separat, e la \"cablu\".\n"
         "Pentru acte (facturi, contracte, scrisori, bonuri, certificate) citește documentul: from = cine l-a emis, "
         "date = data lui (YYYY-MM-DD), amount = suma totală în €, ref = numărul facturii, contractului sau de client; "
         "în \"expires\" data până la care e valabil (buletin, pașaport, permis, contract, asigurare); "
@@ -392,6 +403,14 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
 5. Dacă pe ambalaj se vede un cod de bare cu cifrele sub el, scrie cifrele în "ean" (doar cifrele); altfel "".
 6. Dacă poza arată CHIAR unul dintre lucrurile deja inventariate (vezi „conține”, cu #id: același obiect, nu doar unul asemănător),
    dă id-ul lui în "same_id"; altfel null.
+7. Întrebări pentru om ("ask"): până la 3 întrebări scurte despre ACEST obiect, despre ce nu se vede în poză și contează mai
+   târziu, fiecare cu 2-4 răspunsuri scurte de apăsat, cel mai probabil primul; "k" = eticheta scurtă (1-2 cuvinte) sub care
+   rămâne răspunsul. Starea: k "stare", q "Funcționează?", răspunsuri doar dintre: funcționează, defect, de verificat, de
+   reparat. Ce lipsește: k "complet", răspunsuri "da" și "lipsește ..." (ce poate lipsi la el). Dacă răspunsul completează un
+   câmp de text al tipului (ex. lungimea unui cablu), pune cheia lui în "field". Nu întreba ce se vede în poză sau ce ai
+   completat deja. Exemple: mouse → alimentare (baterii AA / acumulator / cu fir), complet (da / lipsește receptorul USB),
+   stare; șurubelniță → vârf (plat / cruce PH / PZ / Torx), izolată (da, VDE / nu); bormașină → acumulatori (unul / doi /
+   fără), stare; cablu fără lungime scrisă → lungime (30 cm / 1 m / 2 m), field "length". La medicamente, acte și roți: [].
 
 {kinds}
 
@@ -408,6 +427,7 @@ Locuri disponibile:
 Răspunde DOAR cu JSON:
 {{"name": "...", "description": "...", "tags": ["..."], "category": "...", "set": "",
   "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "", "same_id": null,
+  "ask": [{{"k": "...", "q": "...", "a": ["...", "..."], "field": ""}}],
   "suggestions": [{{"location_id": 12, "reason": "..."}}],
   "new_box": {{"theme": "...", "size": "M", "parent_id": null, "reason": "..."}}}}"""
 
