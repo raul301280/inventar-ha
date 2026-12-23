@@ -55,10 +55,10 @@ const BOX_FORMS = { bag: { chip: 'Plasă / sac', Name: 'Plasă', word: 'plasa', 
   case: { chip: 'Husă / geantă', Name: 'Husă', word: 'husa', ph: 'ex. Undițe de crap' } };
 const formOf = l => l?.kind === 'box' && BOX_FORMS[l.extra?.form] ? l.extra.form : '';
 const isBag = l => formOf(l) === 'bag';
-const kindName = l => BOX_FORMS[formOf(l)]?.Name || KIND[l?.kind] || 'Loc';
+const kindName = l => BOX_FORMS[formOf(l)]?.Name || (isBay(l) ? 'Deschidere' : KIND[l?.kind]) || 'Loc';
 // inside a sentence, with the article: „Ștergi locația «Casă»?”, „Ce fac cu ce e în dulapul «Living»?”
 const KIND_ART = { site: 'locația', room: 'camera', zone: 'zona', cupboard: 'dulapul', shelf: 'raftul', drawer: 'sertarul', box: 'cutia', folder: 'dosarul', car: 'mașina', door: 'ușa', vitrine: 'vitrina' };
-const kindArt = l => BOX_FORMS[formOf(l)]?.word || KIND_ART[l?.kind] || 'locul';
+const kindArt = l => BOX_FORMS[formOf(l)]?.word || (isBay(l) ? 'deschiderea' : KIND_ART[l?.kind]) || 'locul';
 const FEM = new Set(['site', 'room', 'zone', 'box', 'car', 'door', 'vitrine']);   // „în ea” / „în el”, „plină” / „plin”
 const kidsOf = id => S.locations.filter(x => String(x.parent_id) === String(id));
 // shelves and drawers of a cupboard, levels of a rack: numbered 1, 2, 3… from the top (cupboards) or from the bottom (racks)
@@ -67,9 +67,36 @@ const LEVEL_KINDS = ['shelf', 'drawer'];
 const UNIT_KINDS = ['cupboard', 'shelf', 'door', 'vitrine'];
 const SHELFY = ['cupboard', 'door', 'vitrine'];   // what they hold are „rafturi” (a rack has „niveluri”)
 const shelfy = u => SHELFY.includes(u?.kind);
-const orderOf = u => u?.extra?.order || (shelfy(u) ? 'top' : 'bottom');
+const orderOf = u => u?.extra?.order || (isBay(u) ? orderOf(loc(u.parent_id)) : shelfy(u) ? 'top' : 'bottom');   // 1.5.8: a bay counts like its rack
 const isLevel = l => !!l && LEVEL_KINDS.includes(l.kind) && !!l.level && UNIT_KINDS.includes(loc(l.parent_id)?.kind);
 const levelKids = u => u ? kidsOf(u.id).filter(isLevel) : [];
+// 1.5.8: a long rack („Raftul A”, extra.rack = 'A') has bays side by side („Deschiderea 2”, extra.bay = 2), each with its own
+// levels and drawers; a rack of one bay holds its levels itself. Addresses as in a warehouse: A-2-3 = rack A, bay 2, level 3
+// (A-3 on a rack of one bay, A-2-S1 for a drawer). Bay 1 is on the left looking at the rack, or on the right (extra.dir):
+// across the aisle it is the other way round, so that bay 1 is at the same end of the aisle on both sides.
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const rackLetter = r => String(r?.extra?.rack || '').toUpperCase();
+const isBay = l => !!l && l.kind === 'shelf' && +l.extra?.bay > 0 && !l.level && loc(l.parent_id)?.kind === 'shelf';
+const baysOf = r => r ? kidsOf(r.id).filter(isBay).sort((a, b) => a.extra.bay - b.extra.bay) : [];
+const isRack = l => !!l && l.kind === 'shelf' && !isLevel(l) && !isBay(l) && (!!rackLetter(l) || baysOf(l).length > 0);
+// the rack, the bay and the level (or drawer) a place is, or is on
+function rackAt(l) {
+  if (!l) return null;
+  if (isRack(l)) return { rack: l };
+  const p = loc(l.parent_id);
+  if (isBay(l)) return isRack(p) ? { rack: p, bay: l } : null;
+  if (!isLevel(l)) return null;
+  if (isRack(p)) return { rack: p, cell: l };
+  const r = isBay(p) ? loc(p.parent_id) : null;
+  return isRack(r) ? { rack: r, bay: p, cell: l } : null;
+}
+const cellNo = k => (k.kind === 'drawer' ? 'S' : '') + k.level;
+const addrOf = l => { const a = rackAt(l), L = rackLetter(a?.rack); return L ? [L, a.bay?.extra.bay, a.cell && cellNo(a.cell)].filter(x => x != null && x !== '').join('-') : ''; };
+const addrBadge = (l, big) => { const a = !isRack(l) && addrOf(l); return a ? `<span class="addr${big ? ' big' : ''}">${esc(a)}</span> ` : ''; };
+// the deepest rack, bay or level on the way to a place: a box on A-2-3 is at A-2-3
+const rackStep = lid => routeSteps(lid).filter(s => rackAt(s)).pop();
+// the next letter no rack of that location has yet
+const nextRackLetter = pid => { const st = siteOf(pid)?.id, used = new Set(S.locations.filter(x => x.kind === 'shelf' && String(siteOf(x.id)?.id) === String(st)).map(rackLetter).filter(Boolean)); return [...LETTERS].find(c => !used.has(c)) || ''; };
 // as seen from the front, top to bottom: the shelves, then the drawers
 function stackOf(u) {
   const top = orderOf(u) === 'top', ks = levelKids(u);
@@ -78,12 +105,15 @@ function stackOf(u) {
 }
 const ORD = ['', 'primul', 'al doilea', 'al treilea', 'al patrulea', 'al cincilea', 'al șaselea', 'al șaptelea', 'al optulea', 'al nouălea', 'al zecelea'];
 const ordM = n => ORD[n] || `al ${n}-lea`;
+const ORDF = ['', 'prima', 'a doua', 'a treia', 'a patra', 'a cincea', 'a șasea', 'a șaptea', 'a opta', 'a noua', 'a zecea'];
+const ordF = n => ORDF[n] || `a ${n}-a`;
 // where exactly, in words: „al treilea raft de sus”, „al doilea sertar de sus”, „nivelul 2 de jos, a 3-a de la stânga”
 function posText(l) {
   const p = loc(l?.parent_id); if (!l || !p) return '';
   const spot = String(l.extra?.spot || '').trim();   // „în spate, lângă ușa mare”
   if (isLevel(l)) return [`${ordM(+l.level)} ${l.kind === 'drawer' ? 'sertar' : shelfy(p) ? 'raft' : 'nivel'} ${orderOf(p) === 'top' ? 'de sus' : 'de jos'}`, spot].filter(Boolean).join(', ');
   if (isFront(l)) return [frontNameOf(l) === l.name ? '' : frontPos(l), spot].filter(Boolean).join(', ');
+  if (isBay(l)) return [`${ordF(+l.extra.bay)} din ${p.extra?.dir === 'right' ? 'dreapta' : 'stânga'}`, spot].filter(Boolean).join(', ');
   if (l.kind === 'box' && p.kind === 'shelf' && (l.level || l.pos)) {
     return [l.level && !isLevel(p) && !levelKids(p).length ? `nivelul ${l.level} de jos` : '', l.pos ? (+l.pos === 1 ? 'prima' : `a ${l.pos}-a`) + ' de la stânga' : '', spot].filter(Boolean).join(', ');
   }
@@ -470,25 +500,49 @@ const connOpts = () => S.kinds.cablu?.fields.find(f => f.k === 'end1')?.options 
 const connShort = k => connOpts().find(o => o[0] === k)?.[2] ?? '';
 // a thing's details as words for the search: the answers about it („alimentare baterii AA”), no lists of boxes
 const extraText = x => Object.entries(x || {}).map(([k, v]) => k === 'facts' && Array.isArray(v) ? v.map(f => `${f.k} ${f.v}`).join(' ') : v && typeof v === 'object' ? '' : v).join(' ');
-// the list's label and the other words used for each end („ethernet”, „AUX”), for the search
-const cableWords = x => [x?.end1, x?.end2].map(k => connOpts().find(o => o[0] === k)).filter(Boolean).map(o => [o[1], ...(o[3] || [])].join(' ')).join(' ');
+// the label of each option chosen and the other words for it („ethernet”, „AUX”, „cornier”, „Spax”), for the search
+const optWords = it => (S.kinds[it.kind]?.fields || []).filter(f => f.type === 'select').map(f => f.options.find(o => o[0] === it.extra?.[f.k]))
+  .filter(Boolean).map(o => [o[1], o[2], ...(o[3] || [])].filter(Boolean).join(' ')).join(' ');
+// 1.5.8: a size is written one way: „20 x 20 x 2” → 20×20×2, „m6x30” → M6×30, „4.5” → 4,5, „ø 8” → Ø8, „18mm” → 18 mm
+// (the same rules as clean_size in kinds.py); in the search, lower case
+const sizeText = v => String(v ?? '').trim().replace(/\s+/g, ' ').replace(/(\d)\s*[xX*×]\s*(?=[\dMmØø⌀])/g, '$1×').replace(/(\d)\.(?=\d)/g, '$1,')
+  .replace(/\bm(?=\d)/g, 'M').replace(/[øØ⌀]\s*(?=\d)/g, 'Ø').replace(/(\d)(mm|cm)\b/g, '$1 $2');
+const sizeNorm = t => sizeText(t).toLowerCase();
+const SIZE_KINDS = new Set(['material', 'feronerie', 'scula']);
+const optShort = (kind, k, v) => (S.kinds[kind]?.fields.find(f => f.k === k)?.options || []).find(o => o[0] === v)?.[2] ?? '';
+// a number is whole: „18” finds 18 mm and 2500×1250×18, not 1800 or 2018; „m6” not M60
+const numRe = w => new RegExp((/^\d/.test(w) ? '(?<![\\d,])' : '') + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (/\d$/.test(w) ? '(?!\\d)' : ''));
 const CABLE_WHAT = { cablu: 'Cablu', adaptor: 'Adaptor', prelungitor: 'Prelungitor', hub: 'Hub' };
 const CABLE_SAME = { rj45: 'de rețea', coaxial: 'de antenă', toslink: 'optic' };
 // „1.5m” → „1,5 m”, as the server keeps it (clean_length)
 const lenText = v => { const t = String(v ?? '').trim(), m = t.match(/^(\d+(?:[.,]\d+)?)\s*(m|cm|mm|metri|metru|meter|metre)\.?$/i);
   return m ? `${m[1].replace('.', ',')} ${/^met/i.test(m[2]) ? 'm' : m[2].toLowerCase()}` : t; };
+// 1.5.8: „Placă OSB 2500×1250×18”, „Profil L aluminiu 20×20×2, 1 m”: what it is, the material, the size and the length
+function matName(x, size) {
+  const w = optShort('material', 'what', x.what), m = optShort('material', 'mat', x.mat); if (!w && !m) return '';
+  const head = w ? [w, x.mat === 'lemn' && ['scandura', 'rigla'].includes(x.what) ? '' : m].filter(Boolean).join(' ') : cap(m);
+  return [head, sizeText(size)].filter(Boolean).join(' ') + (x.length ? ', ' + lenText(x.length) : '');
+}
+// „Șuruburi lemn 4×40, Torx, zincat”, „Piulițe M6, inox”
+function hwName(x, size) {
+  const w = optShort('feronerie', 'what', x.what); if (!w) return '';
+  return [[w, sizeText(size)].filter(Boolean).join(' '), optShort('feronerie', 'head', x.head), optShort('feronerie', 'finish', x.finish)].filter(Boolean).join(', ');
+}
+const autoNameOf = (kind, x, size) => kind === 'cablu' ? cableName(x || {}) : kind === 'material' ? matName(x || {}, size) : kind === 'feronerie' ? hwName(x || {}, size) : '';
 // „Cablu USB-A – USB-C, 1 m”, „Adaptor USB-C – HDMI”, „Cablu de rețea, 5 m”: from what it is, its ends and its length
 function cableName(x) {
   const a = connShort(x.end1), b = connShort(x.end2); if (!a && !b) return '';
   const mid = a && b && x.end1 === x.end2 && CABLE_SAME[x.end1] ? CABLE_SAME[x.end1] : [a, b].filter(Boolean).join(' – ');
   return `${CABLE_WHAT[x.what] || 'Cablu'} ${mid}${x.length ? ', ' + lenText(x.length) : ''}`;
 }
-// the name follows the ends and the length while it is the one the app or the AI made; a name typed by hand stays
-function autoCableName(scope) {
+// the name follows the fields (a cable's ends, a board's material and size) while it is the one the app or the AI made;
+// a name typed by hand stays
+function autoThingName(scope) {
   const el = $(`#${scope}-name`), kind = scope === 'p' ? S.pending?.kind : $('[data-kind="i"]')?.value;
-  if (!el || kind !== 'cablu') return;
+  if (!el || !['cablu', 'material', 'feronerie'].includes(kind)) return;
   const v = el.value.trim(); if (scope === 'p' ? S.pending?.nameTyped : v && v !== (el.dataset.auto || '')) return;
-  const n = cableName(readKind(scope)); if (!n) return;
+  const size = $(`[data-scope="${scope}"][data-cf="size"]`)?.value ?? (scope === 'p' ? S.pending?.size : '');
+  const n = autoNameOf(kind, readKind(scope), size); if (!n) return;
   el.value = n; el.dataset.auto = n; if (scope === 'p' && S.pending) S.pending.name = n;
 }
 function stem(w) {
@@ -500,12 +554,14 @@ function stem(w) {
   return w;
 }
 // a longer start also counts, for words whose vowels change: "telefoane" finds "Telefon", but not "Televizor"
-const hit = (h, w) => h.includes(stem(w)) || (w.length >= 6 && !/[\d-]/.test(w) && h.includes(w.slice(0, Math.max(5, w.length - 3))));
+const hitWord = (h, w) => h.includes(stem(w)) || (w.length >= 6 && !/[\d-]/.test(w) && h.includes(w.slice(0, Math.max(5, w.length - 3))));
 function search(q, terms) {
-  let words = terms ? null : connNorm(norm(q)).replace(/[?!.,]/g, ' ').split(/\s+/).filter(Boolean);
-  if (words && words.length > 1) words = words.filter(w => !FILL.has(w));
-  const hay = it => connNorm(norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme,
-    it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), extraText(it.extra), it.kind === 'cablu' ? cableWords(it.extra) : ''].join(' ')));
+  // 1.5.8: sizes too („osb 18mm”, „profil 20x20”, „4.5x50”): the decimals stay, „mm” alone does not count
+  let words = terms ? null : sizeNorm(connNorm(norm(q))).replace(/[?!]|[.,](?!\d)|(?<!\d)[.,]/g, ' ').split(/\s+/).filter(Boolean);
+  if (words && words.length > 1) words = words.filter(w => !FILL.has(w) && w !== 'mm');
+  const hay = it => sizeNorm(connNorm(norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme,
+    it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), extraText(it.extra), optWords(it), addrOf(rackStep(it.location_id))].join(' '))));
+  const RX = new Map(), hit = (h, w) => { if (!/\d/.test(w)) return hitWord(h, w); let r = RX.get(w); if (!r) RX.set(w, r = numRe(w)); return r.test(h); };
   // 1.5.7: the connectors asked for are the two ends of a cable, in any order; „usb-c usb-c” is only USB-C at both ends
   const keys = new Set(connOpts().map(o => o[0]).filter(k => k !== 'altul')), conn = (words || []).filter(w => keys.has(w)), rest = (words || []).filter(w => !keys.has(w));
   const ends = it => { const e = [it.extra?.end1, it.extra?.end2]; return conn.every(w => { const j = e.indexOf(w); if (j < 0) return false; e[j] = null; return true; }); };
@@ -515,7 +571,7 @@ function search(q, terms) {
     : !(pair && it?.kind !== 'cablu') && words.every(w => hit(h, w));
   const inSite = id => !S.site || String(siteOf(id)?.id) === String(S.site);
   const items = S.items.filter(it => inSite(it.location_id) && ok(hay(it), it));
-  const locs = terms ? [] : S.locations.filter(l => l.kind !== 'site' && inSite(l.id) && ok(norm([l.code, l.name, l.theme, pathOf(l.id)].join(' '))));
+  const locs = terms ? [] : S.locations.filter(l => l.kind !== 'site' && inSite(l.id) && ok(norm([l.code, l.name, l.theme, pathOf(l.id), addrOf(rackStep(l.id))].join(' '))));
   return { items, locs };
 }
 
@@ -616,10 +672,13 @@ const ITEM_ICONS = {
   toy: ['#E05A4F', '<rect x="3.5" y="12.5" width="8" height="8" rx="1.5"/><rect x="12.5" y="12.5" width="8" height="8" rx="1.5"/><rect x="8" y="3.5" width="8" height="8" rx="1.5"/>'],
   book: ['#B07A4F', '<path d="M12 6.5C10.5 5 8 4.5 3.5 4.5v14c4.5 0 7 .5 8.5 2 1.5-1.5 4-2 8.5-2v-14c-4.5 0-7 .5-8.5 2zM12 6.5v14"/>'],
   doc: ['#6B8BA4', '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/>'],
+  plank: ['#B07A4F', '<rect x="3" y="5" width="18" height="5.5" rx="1"/><rect x="3" y="13.5" width="18" height="5.5" rx="1"/><path d="M7 7.75h5M13 16.25h4.5"/>'],
+  jar: ['#D9A21B', '<path d="M8 3.5h8v3H8z"/><path d="M7 6.5h10a1 1 0 0 1 1 1V19a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V7.5a1 1 0 0 1 1-1zM6 11h12"/>'],
 };
 // words in Romanian and German, written without diacritics; the first match wins (the precise ones first)
 const ICON_WORDS = [
   ['bottle', /\b(vin(ul|uri|urile)?|wein|sampani|sekt|prosecco|champagner|bere|bier|whisky|vodka|tuica|palinca|lichior|schnaps|coniac|sticl[aei] de)\b/],
+  ['jar', /\b(borcan|gem\b|gemuri|dulceat|marmelad|magiun|zacusc|muratur|untur|miere\b|compot|konfitur|honig|schmalz|einmach)/],
   ['battery', /\b(bateri|acumulator|akku|batterie|powerbank)/],
   ['drill', /\b(bormasin|bohrmaschin|flex\b|polizor|slefuitor|fierastrau|autofiletant|akkuschrauber|stichsag|schleifer|makita|dewalt|hilti|rotopercutor|bohrhammer|pistol de lipit)/],
   ['spray', /\b(vopse|spray|lac\b|lacuri|farbe|lack|silicon|adeziv|kleber|diluant|grund|amorsa|wd-?40|spuma|ulei\b|uleiuri|motoroel|antigel|lichid)/],
@@ -637,6 +696,7 @@ const ICON_WORDS = [
   ['bulb', /\b(bec\b|becuri|lamp|lanterna|led\b|leduri|gluhbirne|taschenlamp|veioza|lumin)/],
   ['tools', /\b(ciocan|hammer|surubelnit|schraubendreher|clest|zange|cheie (franceza|fixa|inelara|tubulara)|chei (fixe|tubulare)|scule|werkzeug|nivela|ruleta|cutter|patent\b|menghina|dalta|pila\b)/],
   ['screw', /\b(surub|cuie\b|dibl|piulit|saib|schraube|nagel|dubel|holsurub)/],
+  ['plank', /\b(placa (osb|pal|mdf|rigips|de )|osb\b|pal\b|mdf\b|placaj|multiplex|scandur|rigl[aei]\b|sipc|grinda|cornier|profil (l|u|t)\b|teava|platband|rigips|brett|spanplatt|sperrholz)/],
   ['tire', /\b(roti\b|rotile|roata|anvelop|cauciuc|reifen|jant|felge)/],
   ['chair', /\b(scaun|masa\b|mese\b|stuhl|tisch|taburet|fotoliu|sezlong)/],
   ['tent', /\b(cort|zelt|camping|sac de dormit|schlafsack|izopren|saltea gonflabil|luftmatratze)/],
@@ -653,7 +713,8 @@ const ICON_WORDS = [
   ['book', /\b(carte\b|carti\b|buch|bucher|manual|revist|caiet|dictionar|album)/],
   ['plant', /\b(gradin|furtun|garten|plant|ghivec|seminte|samen|grebla|stropitoare|ingrasamant)/],
 ];
-const KIND_ICON = { roti: 'tire', filament: 'spool', electronic: 'chip', cablu: 'plug', chimice: 'spray', act: 'doc', lucrare: 'tools', sport: 'ball', medicament: 'medkit' };
+const KIND_ICON = { roti: 'tire', filament: 'spool', electronic: 'chip', cablu: 'plug', chimice: 'spray', act: 'doc', lucrare: 'tools', sport: 'ball', medicament: 'medkit',
+  material: 'plank', feronerie: 'screw', scula: 'tools', aliment: 'jar' };
 const SPORT_ICON = { pescuit: 'fishing', patinaj: 'skate', camping: 'tent', bicicleta: 'bike' };
 function iconKey(it) {
   const find = t => { const h = norm(t); return t ? ICON_WORDS.find(([, re]) => re.test(h))?.[0] : ''; };
@@ -793,11 +854,20 @@ function kindLine(it) {
     const e = [x.end1, x.end2].filter(Boolean).map(connShort).filter(Boolean);
     p.push(e.length && !e.every(has) ? e.join(' – ') : '', !has(x.length) && x.length, x.spec, x.for_device && 'merge cu ' + x.for_device);
   }
+  else if (SIZE_KINDS.has(it.kind) || it.kind === 'aliment') {   // 1.5.8: what the name does not say already
+    const nm = sizeNorm(connNorm(norm(it.name))), no = t => t && !nm.includes(sizeNorm(norm(t))) ? t : '';
+    if (it.kind === 'material') p.push(no(optShort('material', 'mat', x.mat)), no(x.length && lenText(x.length)), x.finish);
+    else if (it.kind === 'feronerie') p.push(no(optShort('feronerie', 'head', x.head)), no(optShort('feronerie', 'finish', x.finish)),
+      { plin: 'cutie plină', jumatate: 'pe jumătate', putin: 'a rămas puțin' }[x.level]);
+    else if (it.kind === 'scula') p.push(x.battery && no(x.battery) && 'acumulator ' + x.battery, x.for_what && 'pentru ' + optLabel('scula', 'for_what', x.for_what));
+    else p.push(x.from, x.made && 'pus pe ' + fmtDate(x.made));
+    if (no(it.size)) p.push(it.size);
+  }
   else if (it.kind === 'chimice') p.push(x.frost && 'ferit de îngheț');
   else if (it.kind === 'medicament') p.push(x.for && 'pentru ' + x.for, x.substance, x.opened && 'deschis pe ' + fmtDate(x.opened));
   else if (it.kind === 'sport' && x.activity && x.activity !== 'altul') p.push(x.activity);
   for (const f of x.facts || []) p.push(`${f.k}: ${f.v}`);   // 1.5.7: the answers to the AI's questions
-  if (it.kind !== 'roti') p.push(it.size);
+  if (it.kind !== 'roti' && !SIZE_KINDS.has(it.kind) && it.kind !== 'aliment') p.push(it.size);
   p.push(it.owner);
   const ex = effExp(it);
   if (ex) p.push((ex < todayIso() ? 'expirat ' : ex !== it.expires ? 'bun până pe ' : 'expiră ') + fmtDate(ex));
@@ -824,7 +894,7 @@ function locCard(l, act, o = {}) {
   const what = path || [kindName(l), posText(l)].filter(Boolean).join(', ') + (l.size ? ' ' + l.size : '');
   return `<${act ? 'button' : 'a'} class="card ${l.full ? 'dim' : ''} ${S.picker && String(S.picker.sel) === String(l.id) ? 'sel' : ''}" ${act ? `data-act="${act}" data-id="${esc(l.id)}"` : `href="#loc/${esc(l.id)}" style="text-decoration:none"`}>
     ${placeIcon(l)}
-    <div class="col grow" style="gap:2px"><div class="row ln" style="gap:8px">${codeBadge(l)}<span class="name">${esc(placeTitle(l))}</span>${ownerBadge(l)}</div>
+    <div class="col grow" style="gap:2px"><div class="row ln" style="gap:8px">${codeBadge(l)}${addrBadge(l)}<span class="name">${esc(placeTitle(l))}</span>${ownerBadge(l)}</div>
     <div class="muted small ln">${esc([what, inside(l), l.full && fullWord(l)].filter(Boolean).join(' · '))}</div></div></${act ? 'button' : 'a'}>`;
 }
 
@@ -881,10 +951,14 @@ function vHome() {
 
 // ---------------- kinds of things: their own fields ----------------
 const kindSelect = (kind, scope) => `<label class="f">Tip<select data-kind="${scope}"><option value="">obiect obișnuit</option>${Object.entries(S.kinds).filter(([k, v]) => v.ai !== false || k === kind).map(([k, v]) => `<option value="${k}" ${kind === k ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></label>`;
-function kindFields(kind, x, scope) {
+// 1.5.8: for materials, screws and tools the size is what matters most: it comes right after what it is
+const sizeField = (o, scope) => `<label class="f">Mărime<input data-cf="size" data-scope="${scope}" value="${esc(o.size || '')}" placeholder="${esc(S.kinds[o.kind]?.size_hint || '38, 4 persoane, 27 inch')}" autocomplete="off"></label>`;
+const WIDE_SEL = { material: ['what', 'mat'], feronerie: ['what'], scula: ['what'] };   // 1.5.8: their names are long, so a whole row
+function kindFields(kind, x, scope, o) {
   const k = S.kinds[kind]; if (!k) return '';
   const byPack = kind === 'medicament' && Array.isArray(x?.packs);   // 1.5.3: the opening day is kept on each box
-  return `<div class="kf">${k.fields.map(f => {
+  const at = o && SIZE_KINDS.has(kind) ? (kind === 'material' ? 2 : 1) : -1;   // after what it is (and its material)
+  return `<div class="kf">${k.fields.map((f, i) => (i === Math.min(at, k.fields.length - 1) ? sizeField(o, scope) : '') + (() => {
     const v = (x || {})[f.k]; const a = `data-xk="${f.k}" data-scope="${scope}"`;
     if (byPack && f.k === 'opened') return '';
     if (f.type === 'car') {
@@ -893,21 +967,24 @@ function kindFields(kind, x, scope) {
         : `<div class="muted small" style="align-self:center">Adaugă mașina la „Mașini și roți”, ca s-o poți alege aici.</div>`;
     }
     if (f.type === 'ref' || f.type === 'packs') return '';   // a link kept by the app (the invoice of a job), the boxes of a medicine: not typed here
-    if (f.type === 'select') return `<label class="f">${esc(f.label)}<select ${a}><option value=""></option>${f.options.map(([o, l]) => `<option value="${esc(o)}" ${v === o ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+    if (f.type === 'select') return `<label class="f${WIDE_SEL[kind]?.includes(f.k) ? ' wide' : ''}">${esc(f.label)}<select ${a}><option value=""></option>${f.options.map(([o, l]) => `<option value="${esc(o)}" ${v === o ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
     if (f.type === 'check') return `<label class="chk"><input type="checkbox" ${a} ${v ? 'checked' : ''}><span>${esc(f.label)}</span></label>`;
     const type = f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text';
     return `<label class="f">${esc(f.label)}<input ${a} type="${type}" ${f.step ? `step="${f.step}" inputmode="decimal"` : ''} value="${esc(v ?? '')}" placeholder="${esc(f.placeholder || '')}"></label>`;
-  }).join('')}</div>`;
+  })()).join('')}</div>`;
 }
 function commonFields(o, scope) {
+  const cond = !STOCK_KINDS.has(o.kind) || o.cond || o.cond_note, exp = !NO_EXPIRY.has(o.kind) || o.expires;   // 1.5.8: shown again when it has one
   return `<div class="kf">
-    <label class="f">Stare<select data-cf="cond" data-scope="${scope}">${S.conditions.map(([v, l]) => `<option value="${esc(v)}" ${(o.cond || '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
-    <label class="f">Ce are sau ce lipsește<input data-cf="cond_note" data-scope="${scope}" value="${esc(o.cond_note || '')}" placeholder="ex. acumulatorul e defect, lipsește sursa" autocomplete="off"></label>
+    ${cond ? `<label class="f">Stare<select data-cf="cond" data-scope="${scope}">${S.conditions.map(([v, l]) => `<option value="${esc(v)}" ${(o.cond || '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+    <label class="f">Ce are sau ce lipsește<input data-cf="cond_note" data-scope="${scope}" value="${esc(o.cond_note || '')}" placeholder="ex. acumulatorul e defect, lipsește sursa" autocomplete="off"></label>` : ''}
     <label class="f">Al cui<input data-cf="owner" data-scope="${scope}" list="people" value="${esc(o.owner || '')}" placeholder="al casei"></label>
-    <label class="f">Mărime<input data-cf="size" data-scope="${scope}" value="${esc(o.size || '')}" placeholder="${esc(S.kinds[o.kind]?.size_hint || '38, 4 persoane, 27 inch')}"></label>
+    ${SIZE_KINDS.has(o.kind) ? '' : sizeField(o, scope)}
     ${o.kind === 'medicament' && Array.isArray(o.extra?.packs) ? '<div class="muted small" style="align-self:center">Când expiră și când e deschisă: la fiecare cutie, mai sus.</div>'
       : o.kind === 'medicament' ? `<label class="f">Expiră (luna/anul)${MONTH_IN(`data-cf="expires" data-scope="${scope}" data-month="1"`, o.expires)}</label>`
-      : `<label class="f">Expiră pe<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>`}
+      : exp ? `<label class="f">Expiră pe<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>` : ''}
+    ${o.kind === 'aliment' ? `<div class="chips" style="align-self:end" role="group" aria-label="Expiră cam peste">${[[3, '3 luni'], [6, '6 luni'], [12, '1 an'], [24, '2 ani']].map(([m, l]) =>
+      `<button class="chip" data-act="exp-in" data-m="${m}" data-scope="${scope}">${l}</button>`).join('')}</div>` : ''}
   </div><datalist id="people">${S.people.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
 }
 function readKind(scope) {
@@ -926,11 +1003,12 @@ function readCommon(scope) {
     if (!v && el.value.trim()) toast('Expirarea n-am înțeles-o: scrie luna și anul ca pe cutie, de exemplu 05/2028. A rămas cea de dinainte.', 5000);
     o[el.dataset.cf] = v || (el.value.trim() ? el.dataset.old || '' : '');
   });
+  if (o.size && SIZE_KINDS.has($(`[data-kind="${scope}"]`)?.value)) o.size = sizeText(o.size);   // 1.5.8: as the server keeps it
   return o;
 }
 const detailsOpen = o => !!(o.kind || o.cond || o.cond_note || o.owner || o.size || o.expires);
-const detailsBox = (o, scope) => `<details class="f" data-d="${scope}-kind" ${detailsOpen(o) ? 'open' : ''}><summary class="label" style="cursor:pointer">Tip, stare, mărime, expiră${o.kind && S.kinds[o.kind] ? ': ' + esc(S.kinds[o.kind].label) : ''}</summary>
-  <div class="col" style="margin-top:8px">${kindSelect(o.kind, scope)}${kindFields(o.kind, o.extra, scope)}${commonFields(o, scope)}${scope === 'i' ? factFields(o) : ''}</div></details>`;
+const detailsBox = (o, scope) => `<details class="f" data-d="${scope}-kind" ${detailsOpen(o) ? 'open' : ''}><summary class="label" style="cursor:pointer">${['Tip', !STOCK_KINDS.has(o.kind) || o.cond || o.cond_note ? 'stare' : '', 'mărime', !NO_EXPIRY.has(o.kind) || o.expires ? 'expiră' : ''].filter(Boolean).join(', ')}${o.kind && S.kinds[o.kind] ? ': ' + esc(S.kinds[o.kind].label) : ''}</summary>
+  <div class="col" style="margin-top:8px">${kindSelect(o.kind, scope)}<div class="kfs">${kindFields(o.kind, o.extra, scope, o)}${commonFields(o, scope)}</div>${scope === 'i' ? factFields(o) : ''}</div></details>`;
 // 1.5.7: the answers about it, given when it was added: each can be changed, or cleared to drop it
 const factFields = o => (o.extra?.facts || []).length ? `<div class="kf">${o.extra.facts.map(f => `<label class="f">${esc(cap(f.k))}<input data-fact="${esc(f.k)}" value="${esc(f.v)}" autocomplete="off"></label>`).join('')}</div>` : '';
 const readFacts = () => [...document.querySelectorAll('#view [data-fact]')].map(el => ({ k: el.dataset.fact, v: el.value.trim() })).filter(f => f.v);
@@ -948,13 +1026,15 @@ function applyAnswer(p, q, v, prev) {
   } else if (k === 'complet') {
     if (/^(lipses|nu are|fara)/.test(norm(v))) { p.cond_note = v; if (!p.cond) p.cond = 'incomplet'; }
     else if (prev && p.cond_note === prev) { p.cond_note = ''; if (p.cond === 'incomplet') p.cond = ''; }
-  } else if (q.field) { p.extra ||= {}; if (v) p.extra[q.field] = v; else delete p.extra[q.field]; }
+  } else if (q.field === 'size') p.size = v || '';   // 1.5.8: a board's thickness
+  else if (q.field) { p.extra ||= {}; if (v) p.extra[q.field] = v; else delete p.extra[q.field]; }
 }
 // the answers kept with the thing: all but the condition and a missing part (they have their own fields) and a field's
 const askFacts = p => (p.ask || []).map(q => [q, p.answers?.[q.q]]).filter(([q, v]) => v && !q.field && norm(q.k) !== 'stare'
   && !(norm(q.k) === 'complet' && /^(lipses|nu are|fara)/.test(norm(v)))).map(([q, v]) => ({ k: q.k, v }));
 function vNew() {
   const p = S.pending; if (!p) { location.hash = ''; return ''; }
+  if (p.kind === 'aliment' && !p.loading && !p.extra?.made) p.extra = { ...(p.extra || {}), made: todayIso() };   // 1.5.8: „Pus pe”: today, also when the AI said it is food
   const top = p.suggestions?.[0]; const tl = top && loc(top.location_id);
   const others = (p.suggestions || []).slice(1).map(s => loc(s.location_id)).filter(Boolean);
   const chosen = p.target && loc(p.target);
@@ -966,7 +1046,7 @@ function vNew() {
     ${retryBox(p, 'p-retry')}
     ${p.same_id && itemOf(p.same_id) && !p.sameSeen ? `<div class="sugg" style="border-color:var(--warn)"><b>Pare că îl ai deja</b>${itemCard(itemOf(p.same_id))}
       <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div></div>` : ''}
-    ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" data-auto="${esc(p.kind === 'cablu' ? cableName(p.extra || {}) : '')}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : p.kind === 'cablu' ? 'se face singur din capete' : 'ex. Bormașină Bosch'}"></label>
+    ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" data-auto="${esc(autoNameOf(p.kind, p.extra, p.size))}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : p.kind === 'cablu' ? 'se face singur din capete' : ['material', 'feronerie'].includes(p.kind) ? 'se face singur din ce e și mărime' : p.kind === 'aliment' ? 'ce e înăuntru, ex. Gem de caise' : 'ex. Bormașină Bosch'}"></label>
     ${p.loading ? '' : askBox(p)}
     <div class="row"><label class="f grow">Descriere<input id="p-desc" value="${esc(p.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="p-qty" type="number" min="1" value="${p.qty || 1}"></label></div>
     <label class="f">Set (lucruri care merg împreună, opțional)<input id="p-set" value="${esc(p.set || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
@@ -1079,20 +1159,20 @@ function vLoc(id) {
   const docs = isDocPlace(l), lid = esc(l.id);
   const items = S.items.filter(i => String(i.location_id) === String(l.id))
     .sort((a, b) => docs ? String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || b.created - a.created : 0);
-  const kids = kidsOf(l.id), stack = stackOf(l), other = kids.filter(k => !stack.includes(k) && !isFront(k));
-  const front = l.kind === 'cupboard' ? frontCells(l) : [], fstep = frontStep(l.id);   // 1.5.2: drawn from the front
+  const kids = kidsOf(l.id), stack = stackOf(l), bays = baysOf(l), other = kids.filter(k => !stack.includes(k) && !isFront(k) && !bays.includes(k));
+  const front = l.kind === 'cupboard' ? frontCells(l) : [], fstep = frontStep(l.id), rstep = !isRack(l) && rackStep(l.id);   // 1.5.2: drawn from the front
   const condMode = String(S.condAt) === String(l.id);
   const pt = posText(l);
   const unit = UNIT_KINDS.includes(l.kind) && !isLevel(l);
   const sel = S.sel && String(S.sel.at) === String(l.id);
   const about = [kindName(l) + (pt ? ', ' + pt : ''), l.size && 'mărime ' + l.size, inside(l), l.full && `<b>${fullWord(l)}</b>`, l.conditions, l.season && 'de sezon: ' + l.season, l.level && !isLevel(l) && 'nivelul ' + l.level]
     .filter(Boolean).map(x => /^<b>/.test(x) ? x : esc(x)).join(' · ');
-  const levelWordPl = shelfy(l) ? 'Rafturi și sertare' : 'Niveluri';
+  const levelWordPl = shelfy(l) ? 'Rafturi și sertare' : stack.some(k => k.kind === 'drawer') ? 'Niveluri și sertare' : 'Niveluri';
   const levelChips = !unit ? '' : shelfy(l)
     ? `<button class="chip" data-act="l-level" data-k="shelf" data-id="${lid}">${I.plus} Raft</button><button class="chip" data-act="l-level" data-k="drawer" data-id="${lid}">${I.plus} Sertar</button>`
-    : `<button class="chip" data-act="l-level" data-k="shelf" data-id="${lid}">${I.plus} Nivel</button>`;
+    : `<button class="chip" data-act="l-level" data-k="shelf" data-id="${lid}">${I.plus} Nivel</button>${l.kind === 'shelf' ? `<button class="chip" data-act="l-level" data-k="drawer" data-id="${lid}">${I.plus} Sertar</button>` : ''}`;
   return `<div class="row">${backBtn(l.parent_id ? '#loc/' + l.parent_id : '#places')}<div class="muted small grow ln">${esc(pathOf(l.parent_id))}</div>${starBtn('l', l.id)}${statusPill()}</div>
-    <div class="row">${codeBadge(l, true)}<div class="col grow" style="gap:2px"><h1 style="font-size:22px">${esc(placeTitle(l))}</h1>
+    <div class="row">${codeBadge(l, true)}${addrBadge(l, true)}<div class="col grow" style="gap:2px"><h1 style="font-size:22px">${esc(placeTitle(l))}</h1>
       <span class="muted small">${about}</span>${ownerBadge(l) ? `<span>${ownerBadge(l)}</span>` : ''}</div></div>
     ${actBar([actBtn(I.edit, 'Editează', `href="#place/${lid}"`),
       l.kind === 'site' ? '' : actBtn(I.move, 'Mută', `data-act="l-move" data-id="${lid}"`),
@@ -1100,6 +1180,7 @@ function vLoc(id) {
       kids.length || items.length ? actBtn(I.cube, '3D', `href="#view3d/${lid}"`) : '',
       moreBtn('loc', l.id)])}
     ${fstep ? frontMini(fstep, '#loc/' + (String(fstep.id) === String(l.id) ? fstep.parent_id : fstep.id)) : ''}
+    ${rstep ? rackMini(rstep, '#loc/' + rackAt(rstep).rack.id) : ''}
     ${l.trip_to ? `<div class="small">Pe lista de drum: du în <b>${esc(pathOf(l.trip_to))}</b></div>` : ''}
     ${l.kind === 'site' ? '' : expiryBlock(l)}
     ${sel ? '' : `<div class="label">Adaugă aici</div><div class="adds">${docs
@@ -1109,11 +1190,13 @@ function vLoc(id) {
     ${placePhoto(l) ? markedPhoto(l) : ''}
     ${front.length ? `<div class="row"><h2 class="grow">Din față</h2><a class="chip" href="#front/${lid}">${I.edit} Schimbă forma</a></div>
       ${frontHtml(front)}<div class="muted small">Atinge o ușă, un sertar sau vitrina: vezi ce e înăuntru.</div>` : ''}
-    ${stack.length || (unit && !front.length) ? `<div class="row"><h2 class="grow">${levelWordPl}</h2>${levelChips}</div>
+    ${bays.length ? `<div class="row"><h2 class="grow">Din față</h2><button class="chip" data-act="r-bay" data-id="${lid}">${I.plus} Deschidere</button><button class="chip" data-act="r-copy" data-id="${lid}">Copiază</button></div>
+      ${rackHtml(l)}<div class="muted small">${esc(rackLegend(l))}</div>` : ''}
+    ${stack.length || (unit && !front.length && !bays.length) ? `<div class="row"><h2 class="grow">${levelWordPl}</h2>${levelChips}</div>
       ${stack.length ? `<div class="stack ${l.kind}">${stack.map(stackRow).join('')}</div>` : `<div class="muted small">${shelfy(l) ? 'Niciun raft încă.' : 'Niciun nivel încă.'}${l.kind === 'cupboard' ? ` Are uși cu sertare în spate sau o vitrină? <a href="#front/${lid}">Desenează-l din față</a>.` : ''}</div>`}` : ''}
     ${sel ? selBlock(l, items, other) : `${other.length ? `<h2>Conține <span class="muted small">${other.length}</span></h2><div class="cards">${other.map(k => locCard(k, null, { path: false })).join('')}</div>` : ''}
     ${items.length ? `<div class="row"><h2 class="grow">${docs ? 'Acte' : 'Obiecte'} <span class="muted small">${items.length}</span></h2><button class="chip ${condMode ? 'on' : ''}" data-act="cond-mode" data-id="${lid}">${condMode ? 'Gata cu stările' : 'Stare la fiecare'}</button></div>
-      ${condMode ? `<div class="list">${items.map(condRow).join('')}</div>` : `<div class="cards">${items.map(it => itemCard(it, '', { here: true })).join('')}</div>`}` : stack.length || other.length || front.length ? '' : `<div class="muted">${docs ? 'Niciun act încă.' : FEM.has(l.kind) ? 'Goală încă.' : 'Gol încă.'}</div>`}`}`;
+      ${condMode ? `<div class="list">${items.map(condRow).join('')}</div>` : `<div class="cards">${items.map(it => itemCard(it, '', { here: true })).join('')}</div>`}` : stack.length || other.length || front.length || bays.length ? '' : `<div class="muted">${docs ? 'Niciun act încă.' : FEM.has(l.kind) ? 'Goală încă.' : 'Gol încă.'}</div>`}`}`;
 }
 // „⋯ Mai mult” on the home screen
 function homeMenu() {
@@ -1133,6 +1216,9 @@ function placeMenu(l) {
     stack.length ? mRow(I.image, `Poze la ${shelfy(l) ? 'rafturi' : 'niveluri'}, pe rând`, `data-act="l-kidphotos" data-id="${lid}"`) : '',
     l.kind === 'cupboard' ? mRow(I.grid, frontCols(l).length ? 'Schimbă forma dulapului' : 'Forma dulapului: uși, sertare, vitrină', `href="#front/${lid}"`) : '',
     l.kind === 'cupboard' && frontCols(l).length ? mRow(I.print, 'Etichete pentru uși și sertare', `data-act="front-labels" data-id="${lid}"`) : '',
+    l.kind === 'shelf' && !isLevel(l) && !isBay(l) ? mRow(I.plus, baysOf(l).length ? 'Încă o deschidere' : 'Raft lung: împarte în deschideri', `data-act="r-bay" data-id="${lid}"`) : '',
+    isRack(l) ? mRow(I.layers, 'Copiază raftul (de ex. pentru vizavi)', `data-act="r-copy" data-id="${lid}"`) : '',
+    isRack(l) ? mRow(I.print, 'Etichete pentru fiecare nivel', `data-act="r-labels" data-id="${lid}"`) : '',
     mRow(I.cam, placePhoto(l) ? 'Altă poză la loc' : 'Poză la loc', `data-act="l-photo" data-id="${lid}"`),
     placePhoto(l) && kids.length ? mRow(I.pin, 'Arată pe poză unde e fiecare', `href="#marks/${lid}"`) : '',
     mRow(I.check, 'Verifică cu o poză', `data-act="l-scanbox" data-id="${lid}"`),
@@ -1228,7 +1314,7 @@ function stackRow(k) {
   const boxes = sub.every(x => x.kind === 'box' && !isBag(x));
   const t = placeThumb(k);
   return `<a class="st-row ${k.kind}" href="#loc/${esc(k.id)}">${t ? `<img class="st-pic" src="${esc(t)}" alt="">` : `<span class="st-n">${k.kind === 'drawer' ? I.drawer : esc(k.level)}</span>`}
-    <span class="col grow" style="gap:2px"><b>${esc(placeTitle(k))}</b><span class="muted small">${esc(posText(k))} · ${n} ${n === 1 ? 'obiect' : 'obiecte'}${sub.length ? ` · ${sub.length} ${boxes ? (sub.length === 1 ? 'cutie' : 'cutii') : sub.length === 1 ? 'loc' : 'locuri'}` : ''}</span></span>
+    <span class="col grow" style="gap:2px"><b>${addrBadge(k)}${esc(placeTitle(k))}</b><span class="muted small">${esc(posText(k))} · ${n} ${n === 1 ? 'obiect' : 'obiecte'}${sub.length ? ` · ${sub.length} ${boxes ? (sub.length === 1 ? 'cutie' : 'cutii') : sub.length === 1 ? 'loc' : 'locuri'}` : ''}</span></span>
     <span class="st-th">${its.slice(0, 4).map(i => { if (thumbSrc(i)) return `<img src="${esc(thumbSrc(i))}" alt="" loading="lazy">`; const ic = ITEM_ICONS[iconKey(i)]; return ic ? `<span class="st-ic" style="--ic:${ic[0]}">${ico(ic[1])}</span>` : ''; }).join('')}</span></a>`;
 }
 // „Mută mai multe”: tick things and boxes, then choose where they all go
@@ -1242,21 +1328,21 @@ function selBlock(l, items, kids) {
 }
 // the way to a thing: location › room › cupboard › shelf, with the photos and the spot marked on each
 const routeSteps = lid => { const out = []; const seen = new Set(); let l = loc(lid); while (l && !seen.has(l.id)) { seen.add(l.id); out.unshift(l); l = loc(l.parent_id); } return out; };
-function routeStep(s, nxt, big) {
+function routeStep(s, nxt, big, deep) {
   const mark = nxt && s.extra?.marks?.[String(nxt.id)];
   const ph = big ? placePhoto(s) : placeThumb(s);
   const there = nxt ? placeTitle(nxt) + (posText(nxt) ? ', ' + posText(nxt) : '') : '';
   return `<li><a class="r-step" href="#loc/${esc(s.id)}">
     ${ph ? `<span class="r-pic"><img src="${esc(ph)}" alt="" draggable="false">${mark ? `<span class="mk on" style="left:${mark[0]}%;top:${mark[1]}%"></span>` : ''}</span>` : big ? '' : `<span class="r-ico">${s.kind === 'box' ? I[formOf(s) || 'box'] : I[s.kind] || I.shelf}</span>`}
-    <span class="col" style="gap:2px"><b>${codeBadge(s)} ${esc(placeTitle(s))}</b><span class="muted small">${esc([kindName(s), posText(s)].filter(Boolean).join(' · '))}</span>
+    <span class="col" style="gap:2px"><b>${codeBadge(s)} ${addrBadge(s)}${esc(placeTitle(s))}</b><span class="muted small">${esc([kindName(s), posText(s)].filter(Boolean).join(' · '))}</span>
     ${big && there ? `<span class="small">${mark ? 'Semnul de pe poză: ' : 'Acolo: '}<b>${esc(there)}</b></span>` : ''}
-    ${s.kind === 'cupboard' && isFront(nxt) ? `<span class="r-front">${frontHtml(frontCells(s), { hi: nxt.id, small: !big, links: false })}</span>` : ''}</span></a></li>`;
+    ${s.kind === 'cupboard' && isFront(nxt) ? `<span class="r-front">${frontHtml(frontCells(s), { hi: nxt.id, small: !big, links: false })}</span>` : ''}${isRack(s) && nxt ? `<span class="r-front">${rackHtml(s, { hi: (rackStep(deep ?? nxt.id) || nxt).id, small: !big, links: false })}</span>` : ''}</span></a></li>`;
 }
 function vRoute(id) {
   const it = itemOf(id); if (!it) return `<div class="row">${backBtn()}<h2>Obiectul nu există</h2></div>`;
   const steps = routeSteps(it.location_id);
   return `<div class="row">${backBtn('#item/' + it.id)}<h2 class="grow">Cum ajungi la ${esc(it.name)}</h2></div>
-    ${steps.length ? `<ol class="route big">${steps.map((s, i) => routeStep(s, steps[i + 1], true)).join('')}
+    ${steps.length ? `<ol class="route big">${steps.map((s, i) => routeStep(s, steps[i + 1], true, it.location_id)).join('')}
       <li><div class="r-step">${photoSrc(it) ? `<span class="r-pic"><img src="${esc(photoSrc(it))}" alt=""></span>` : itemThumb(it)}<span class="col" style="gap:2px"><b>${esc(it.name)}${it.qty > 1 ? ' ×' + it.qty : ''}</b>${it.out_note ? `<span class="out">scos · ${esc(it.out_note)}</span>` : '<span class="muted small">aici e</span>'}</span></div></li></ol>
       ${steps.some(s => placePhoto(s)) ? '' : '<div class="muted small">Cu o poză la dulap și la fiecare raft (⋯ Mai mult › „Poză la loc”), drumul se vede și în poze.</div>'}`
     : '<div class="muted">Nu are loc încă.</div>'}`;
@@ -1326,6 +1412,33 @@ function frontMini(f, to) {
     <span class="small grow">În ${esc(kindArt(u))} „${esc(placeTitle(u))}”: <b>${esc(placeTitle(f))}</b>${frontNameOf(f) === f.name ? '' : ` <span class="muted">(${esc(frontPos(f))})</span>`}</span></a>`;
 }
 const frontStep = lid => routeSteps(lid).find(isFront);   // the door, drawer or vitrine on the way to a place
+// 1.5.8: a rack seen from the front: its bays side by side (bay 1 on the side extra.dir says), each with its levels from the top down
+function rackCols(r) {
+  const bays = baysOf(r), cols = (bays.length ? bays : [r]).map(b => ({ b: bays.length ? b : null, cells: stackOf(b) }));
+  return r.extra?.dir === 'right' ? cols.reverse() : cols;
+}
+function rackHtml(r, { hi, small, links = !small } = {}) {
+  const a = hi != null ? rackAt(loc(hi)) : null, L = rackLetter(r), on = x => !!x && hi != null && String(x.id) === String(hi);
+  const cell = k => {
+    const n = countIn(k.id), attrs = `class="rc ${k.kind}${on(k) ? ' hi' : ''}"`, body = small ? '' : `<b>${esc(L ? addrOf(k) : cellNo(k))}</b>${n ? `<i>${n}</i>` : ''}`;
+    return links ? `<a ${attrs} href="#loc/${esc(k.id)}" aria-label="${esc(placeTitle(k))}">${body}</a>` : `<span ${attrs}>${body}</span>`;
+  };
+  return `<div class="rack${small ? ' sm' : ''}">${rackCols(r).map(c => `<div class="rcol${c.b && on(c.b) && !a?.cell ? ' hi' : ''}">${!c.b ? ''
+    : links ? `<a class="rc-h" href="#loc/${esc(c.b.id)}">${c.b.extra.bay}</a>` : `<span class="rc-h">${c.b.extra.bay}</span>`}${c.cells.map(cell).join('') || '<span class="rc empty"></span>'}</div>`).join('')}</div>`;
+}
+// the rack drawn small, with that level (or bay) lit: on the page of a thing on it, on the way to it
+function rackMini(l, to) {
+  const a = rackAt(l); if (!a || (!a.bay && !a.cell)) return '';
+  const where = [a.bay && `deschiderea ${a.bay.extra.bay}`, a.cell && `${a.cell.kind === 'drawer' ? 'sertarul' : 'nivelul'} ${a.cell.level} ${orderOf(loc(a.cell.parent_id)) === 'top' ? 'de sus' : 'de jos'}`].filter(Boolean).join(', ');
+  return `<a class="front-mini" href="${esc(to || '#loc/' + a.rack.id)}">${rackHtml(a.rack, { hi: (a.cell || a.bay).id, small: true })}
+    <span class="small grow">${addrBadge(a.cell || a.bay)}În ${esc(kindArt(a.rack))} „${esc(placeTitle(a.rack))}”: <b>${esc(where)}</b></span></a>`;
+}
+// under the big drawing: how it is counted, with an example
+function rackLegend(r) {
+  const L = rackLetter(r), b = baysOf(r).length, low = orderOf(r) !== 'top';
+  return [b ? `Deschiderea 1 e cea din ${r.extra?.dir === 'right' ? 'dreapta' : 'stânga'}` : '', `nivelurile se numără ${low ? 'de jos (1 = jos)' : 'de sus (1 = sus)'}`,
+    L ? `${L}-${b ? '2-' : ''}3 = ${b ? 'deschiderea 2, ' : ''}nivelul 3` : ''].filter(Boolean).join('; ').replace(/^./, c => c.toUpperCase()) + '. Atinge o căsuță: vezi ce e acolo.';
+}
 // „Forma dulapului”: the columns, each from the top down, edited before anything is made
 function frontDraft(u) {
   return frontCols(u).map(c => c.map(f => {
@@ -1578,10 +1691,11 @@ function vItem(id) {
   const extraOpen = !!(it.set_name || it.ean || it.min_qty);
   return `<div class="row">${backBtn(l ? '#loc/' + l.id : '#')}<div class="grow"></div>${starBtn('i', it.id)}${statusPill()}</div>
     ${gallery(it)}
-    <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}" data-auto="${esc(it.kind === 'cablu' ? cableName(it.extra || {}) : '')}"></label>${packsOf(it) ? `<label class="f" style="width:80px">Cutii<input id="i-qty" type="number" value="${it.qty ?? 0}" readonly tabindex="-1" aria-readonly="true"></label>` : `<label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="${it.min_qty ? 0 : 1}" value="${it.qty ?? 1}"></label>`}</div>
-    ${task ? '' : l ? `<a class="where" href="#loc/${esc(l.id)}">${placeIcon(l)}<span class="col grow" style="gap:2px"><span class="label">Unde e</span><span class="ln">${l.kind === 'box' ? codeBadge(l) + ' ' : ''}<b>${esc(placeTitle(l))}</b>${posText(l) ? `<span class="muted small"> · ${esc(posText(l))}</span>` : ''}</span>${pathOf(l.parent_id) ? `<span class="muted small ln">${esc(pathOf(l.parent_id))}</span>` : ''}</span>${I.caret}</a>`
+    <div class="row" style="align-items:flex-end"><label class="f grow">Nume<input id="i-name" value="${esc(it.name)}" data-auto="${esc(autoNameOf(it.kind, it.extra, it.size))}"></label>${packsOf(it) ? `<label class="f" style="width:80px">Cutii<input id="i-qty" type="number" value="${it.qty ?? 0}" readonly tabindex="-1" aria-readonly="true"></label>` : `<label class="f" style="width:80px">Buc.<input id="i-qty" type="number" min="${it.min_qty ? 0 : 1}" value="${it.qty ?? 1}"></label>`}</div>
+    ${task ? '' : l ? `<a class="where" href="#loc/${esc(l.id)}">${placeIcon(l)}<span class="col grow" style="gap:2px"><span class="label">Unde e</span><span class="ln">${l.kind === 'box' ? codeBadge(l) + ' ' : ''}${addrBadge(l)}<b>${esc(placeTitle(l))}</b>${posText(l) ? `<span class="muted small"> · ${esc(posText(l))}</span>` : ''}</span>${pathOf(l.parent_id) ? `<span class="muted small ln">${esc(pathOf(l.parent_id))}</span>` : ''}</span>${I.caret}</a>`
       : '<div class="muted">Fără loc încă: „Mută” îi dă unul.</div>'}
     ${!task && l && frontStep(l.id) ? frontMini(frontStep(l.id), '#route/' + iid) : ''}
+    ${!task && l && rackStep(l.id) ? rackMini(rackStep(l.id), '#route/' + iid) : ''}
     ${actBar([!task && l ? actBtn(I.pin, 'Cum ajungi', `href="#route/${iid}"`) : '',
       actBtn(I.move, 'Mută', `data-act="i-move" data-id="${iid}"`),
       task ? '' : actBtn(it.out_note ? I.back_in : I.out, it.out_note ? 'L-am pus înapoi' : 'Am scos-o', `data-act="i-out" data-id="${iid}"`, it.out_note ? 'on' : ''),
@@ -1621,7 +1735,7 @@ function itemMenu(it) {
   return [it.trip_to ? mRow(I.truck, 'Scoate de pe lista de drum', `data-act="trip-rm" data-k="item" data-id="${iid}"`) : mRow(I.truck, 'Pe lista de drum', `data-act="i-trip" data-id="${iid}"`),
     tracked ? mRow(I.recycle, f && f !== 'pastrez' ? `${FATE[f]}: schimbă` : 'Nu-l mai folosesc: îl vând, îl dau, îl arunc', `data-act="i-fate" data-id="${iid}"`) : '',
     tracked ? mRow(I.clock, 'Când l-ai folosit ultima dată?', `data-act="i-when" data-id="${iid}"`) : '',
-    tracked ? mRow(I.copy, 'Am și în alt loc', `data-act="i-twin" data-id="${iid}"`) : '',
+    tracked || STOCK_KINDS.has(it.kind) && realItem(it) ? mRow(I.copy, 'Am și în alt loc', `data-act="i-twin" data-id="${iid}"`) : '',
     tracked && !loanOf(it) ? mRow(I.swap, 'Îl împrumut cuiva', `data-act="i-lend" data-id="${iid}"`) : '',
     tracked && !loanOf(it) ? mRow(I.swap, 'E împrumutat de la cineva', `data-act="i-borrowed" data-id="${iid}"`) : '',
     it.kind === 'medicament' && realItem(it) ? mRow(I.layers, 'Unește cu alt medicament', `data-act="i-join" data-id="${iid}"`) : '',
@@ -1653,7 +1767,8 @@ function siteRole(st) {
 const siteBy = role => sites().find(st => siteRole(st) === role);
 const upOf = id => { const o = [], seen = new Set(); let l = loc(id); while (l && !seen.has(String(l.id))) { seen.add(String(l.id)); o.push(l); l = loc(l.parent_id); } return o; };
 const inCar = id => upOf(id).some(l => l.kind === 'car');
-const NOT_TRACKED = new Set(['act', 'lucrare', 'roti']);   // papers, jobs for a car and wheel sets have their own pages
+const NOT_TRACKED = new Set(['act', 'lucrare', 'roti', 'material', 'feronerie', 'aliment']);   // papers, jobs for a car and wheel sets have their own pages; 1.5.8: a stock is not „used”
+const STOCK_KINDS = new Set(['material', 'feronerie', 'aliment']), NO_EXPIRY = new Set(['material', 'feronerie', 'scula']);
 const realItem = it => !String(it.id).startsWith('tmp-');
 function unusedList(months) {
   const now = nowS(), lim = now - months * 30.4 * DAY;
@@ -2403,7 +2518,7 @@ const PLACE_KINDS = [['box', 'Cutie'], ['bag', 'Plasă / sac'], ['case', 'Husă 
 // where a place can stand: anywhere but in a car (a small box in a big one too)
 const containers = () => S.locations.filter(l => l.kind !== 'car');
 const draftOf = l => ({ id: l.id, kind: l.kind, form: l.extra?.form || '', name: l.kind === 'box' ? (l.theme || l.name) : l.name, code: l.code || '', size: l.size || 'M', parent_id: l.parent_id,
-  profile: l.profile || '', seasonal: l.seasonal || '', conditions: l.conditions || '', level: l.level || '', pos: l.pos || '', spot: l.extra?.spot || '', order: l.extra?.order || '', nshelves: '', ndrawers: '' });
+  profile: l.profile || '', seasonal: l.seasonal || '', conditions: l.conditions || '', level: l.level || '', pos: l.pos || '', spot: l.extra?.spot || '', order: l.extra?.order || '', nshelves: '', ndrawers: '', nbays: '', rack: l.extra?.rack || '', dir: l.extra?.dir || '' });
 // „Raftul 3”, „Sertarul 2”, „Nivelul 1”: the name a new shelf, drawer or level gets
 const autoName = (unit, kind, n) => `${kind === 'drawer' ? 'Sertarul' : shelfy(unit) ? 'Raftul' : 'Nivelul'} ${n}`;
 const AUTO_NAME = /^(Raftul|Sertarul|Nivelul) \d+$/;   // a name the app gave: it follows the number when that changes
@@ -2419,7 +2534,7 @@ const nextLevel = (unit, kind, except) => freeLevels(unit, kind, except)[0] || e
 function newPlace(parentId, presetTheme, after, back, kind = 'box') {
   const p = loc(parentId) ? parentId : (S.site || sites()[0]?.id || null);
   S.placeDraft = { id: null, kind, form: '', name: presetTheme || '', code: kind === 'box' ? nextCode(p) : '', autoCode: kind === 'box', size: 'M', parent_id: p, profile: '', seasonal: '', conditions: '',
-    level: '', pos: '', spot: '', order: '', nshelves: '', ndrawers: '', after, back: back || location.hash || '#places' };
+    level: '', pos: '', spot: '', order: '', nshelves: '', ndrawers: '', nbays: '', rack: null, dir: '', after, back: back || location.hash || '#places' };
   if (location.hash === '#place/new') render(); else location.hash = '#place/new';
 }
 function vPlace(id) {
@@ -2428,6 +2543,7 @@ function vPlace(id) {
   const k = d.kind, isNew = !d.id, fm = k === 'box' && BOX_FORMS[d.form], par = loc(d.parent_id);
   const levelKid = LEVEL_KINDS.includes(k) && UNIT_KINDS.includes(par?.kind);          // a shelf or drawer of a cupboard, a level of a rack
   const unit = UNIT_KINDS.includes(k) && !levelKid;                                    // a cupboard or a rack: has shelves/levels of its own
+  const bayEdit = isBay(loc(d.id)), rackForm = unit && k === 'shelf' && !bayEdit;      // 1.5.8: a rack has a letter; a bay of one does not
   const oldRack = k === 'box' && par?.kind === 'shelf' && !isLevel(par) && !levelKids(par).length;   // boxes straight on a rack
   const onShelf = k === 'box' && par?.kind === 'shelf';
   const word = k === 'drawer' ? 'sertar' : shelfy(par) ? 'raft' : 'nivel';
@@ -2465,9 +2581,14 @@ function vPlace(id) {
       ${k === 'cupboard' && isNew ? `<div class="f"><span class="label">Cum arată din față</span><div class="seg"><button class="${d.front ? '' : 'on'}" data-act="pf-front" data-id="">Rafturi și sertare</button><button class="${d.front ? 'on' : ''}" data-act="pf-front" data-id="1">Uși, sertare, vitrină</button></div>
         ${d.front ? '<span class="muted small">După ce îl creezi, îl desenezi din față, pe coloane: ușile (cu ce e în spatele lor), sertarele, vitrina.</span>' : ''}</div>` : ''}
       ${unit && isNew && !d.front ? `<div class="kf">${SHELFY.includes(k) ? `<label class="f">Câte rafturi are<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label><label class="f">Câte sertare are<input id="pf-ndrawers" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.ndrawers)}" placeholder="0"></label>`
-          : `<label class="f">Câte niveluri are<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label>`}</div>
-        ${orderSeg}<div class="muted small">Le fac acum: ${SHELFY.includes(k) ? 'Raftul 1, Raftul 2…, Sertarul 1…' : 'Nivelul 1, Nivelul 2…'} Poți adăuga sau șterge oricând.</div>`
-        : unit && levelKids(loc(d.id)).length ? orderSeg : ''}
+          : `<label class="f">Câte deschideri are<input id="pf-nbays" type="number" min="1" max="30" inputmode="numeric" value="${esc(d.nbays)}" placeholder="1"></label>
+            <label class="f">Niveluri (în fiecare)<input id="pf-nshelves" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.nshelves)}" placeholder="ex. 4"></label>
+            <label class="f">Sertare (opțional)<input id="pf-ndrawers" type="number" min="0" max="20" inputmode="numeric" value="${esc(d.ndrawers)}" placeholder="0"></label>`}</div>
+        ${orderSeg}<div class="muted small">Le fac acum: ${SHELFY.includes(k) ? 'Raftul 1, Raftul 2…, Sertarul 1…' : 'Nivelul 1, Nivelul 2… (în fiecare deschidere)'} Poți adăuga sau șterge oricând.</div>`
+        : unit && !bayEdit && (levelKids(loc(d.id)).length || baysOf(loc(d.id)).length) ? orderSeg : ''}
+      ${rackForm ? `<div class="kf"><label class="f">Litera raftului<input id="pf-rack" maxlength="2" value="${esc(d.rack ?? nextRackLetter(d.parent_id))}" placeholder="fără literă" style="text-transform:uppercase" autocomplete="off"></label>
+        <div class="f"><span class="label">Deschiderea 1 e în</span><div class="seg">${[['', 'stânga'], ['right', 'dreapta']].map(([v, t]) => `<button class="${(d.dir || '') === v ? 'on' : ''}" data-act="pf-dir" data-id="${v}">${t}</button>`).join('')}</div></div></div>
+        <div class="muted small">Cu literă, fiecare nivel are o adresă scurtă, ca în depozite: A-2-3 = raftul A, deschiderea 2, nivelul 3. Deschiderea 1: de obicei cea de lângă intrare, cum stai cu fața la raft.</div>` : ''}
       ${k === 'box' ? `<label class="f">De sezon<select id="pf-season">${SEASONS.map(([v, t]) => `<option value="${v}" ${d.seasonal === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
       : `<label class="f">Condiții (opțional)<input id="pf-cond" value="${esc(d.conditions)}" placeholder="ex. rece, umed"></label>`}
       ${S.profiles.length ? `<div class="f"><span class="label">Al cui</span><div class="chips">${[['', 'Comun'], ...S.profiles.map(p => [p.id, p.name])].map(([v, t]) => `<button class="chip ${d.profile === v ? 'on' : ''}" data-act="pf-owner" data-id="${esc(v)}">${v ? I.lock + ' ' : ''}${esc(t)}</button>`).join('')}</div>
@@ -2484,6 +2605,7 @@ function readPlaceForm() {
   if (v('pf-parent')) { const np = v('pf-parent').value; if (String(np) !== String(d.parent_id) && d.autoCode && d.kind === 'box') d.code = nextCode(np); d.parent_id = np; }
   if (v('pf-level')) d.level = v('pf-level').value; if (v('pf-pos')) d.pos = v('pf-pos').value;
   if (v('pf-nshelves')) d.nshelves = v('pf-nshelves').value; if (v('pf-ndrawers')) d.ndrawers = v('pf-ndrawers').value;
+  if (v('pf-nbays')) d.nbays = v('pf-nbays').value; if (v('pf-rack')) d.rack = v('pf-rack').value.trim().toUpperCase();
   if (v('pf-season')) d.seasonal = v('pf-season').value; if (v('pf-cond')) d.conditions = v('pf-cond').value;
   if (v('pf-spot')) d.spot = v('pf-spot').value;
 }
@@ -2491,8 +2613,13 @@ async function savePlace() {
   readPlaceForm(); const d = S.placeDraft, k = d.kind, par = loc(d.parent_id);
   const levelKid = LEVEL_KINDS.includes(k) && UNIT_KINDS.includes(par?.kind), unit = UNIT_KINDS.includes(k) && !levelKid;
   const level = d.level ? +d.level : levelKid ? nextLevel(par, k, d.id) : null;
-  const typed = d.name.trim(), name = levelKid && (!typed || AUTO_NAME.test(typed)) ? autoName(par, k, level) : typed;
+  const rackForm = unit && k === 'shelf' && !isBay(loc(d.id)), L = rackForm ? String(d.rack ?? '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) : '';
+  const typed = d.name.trim(), name = levelKid && (!typed || AUTO_NAME.test(typed)) ? autoName(par, k, level) : typed || (L ? 'Raftul ' + L : '');
   if (!name) return toast(k === 'box' ? `Scrie ce pui în ${BOX_FORMS[d.form] ? BOX_FORMS[d.form].Name.toLowerCase() : 'cutie'}` : 'Scrie un nume');
+  if (L) {   // 1.5.8: two racks of one location with the same letter would have the same addresses
+    const st = siteOf(d.parent_id)?.id, twin = S.locations.find(x => x.kind === 'shelf' && rackLetter(x) === L && String(x.id) !== String(d.id) && String(siteOf(x.id)?.id) === String(st));
+    if (twin) return toast(`Litera ${L} o are deja „${placeTitle(twin)}”. Alege alta.`);
+  }
   const moves = levelKid ? await levelClash(par, k, d.id, level) : [];   // the number is taken: renumber the others, or swap
   if (!moves) return;
   const data = { kind: k, name };
@@ -2502,7 +2629,8 @@ async function savePlace() {
     data.extra = { spot: levelKid ? '' : String(d.spot || '').trim().slice(0, 80) };
     if (k === 'box') { data.theme = name; data.size = d.size || 'M'; data.seasonal = d.seasonal || ''; data.extra.form = BOX_FORMS[d.form] ? d.form : ''; } else data.conditions = d.conditions.trim();
     if (['box', 'shelf', 'drawer'].includes(k)) { data.level = level; data.pos = d.pos ? +d.pos : null; }
-    if (unit) data.extra.order = d.order || (SHELFY.includes(k) ? 'top' : 'bottom');
+    if (unit && !isBay(loc(d.id))) data.extra.order = d.order || (SHELFY.includes(k) ? 'top' : 'bottom');
+    if (rackForm) { data.extra.rack = L; data.extra.dir = d.dir || ''; }
     const was = d.id && loc(d.id);
     if (was && was.trip_to && String(was.parent_id) !== String(d.parent_id)) data.trip_to = null;   // it got there: off the trip list
   }
@@ -2513,8 +2641,14 @@ async function savePlace() {
   await enqueue({ t: 'loc', data }, () => {});
   // a new cupboard or rack gets its shelves, drawers or levels at once
   if (!d.id && unit) {
-    const u = { kind: k }, mk = async (kind, n) => { for (let i = 1; i <= Math.min(+n || 0, 20); i++) await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name: autoName(u, kind, i), parent_id: id, level: i } }, () => {}); };
-    await mk('shelf', d.nshelves); if (SHELFY.includes(k)) await mk('drawer', d.ndrawers);
+    const u = { kind: k }, mk = async (pid, kind, n) => { for (let i = 1; i <= Math.min(+n || 0, 20); i++) await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name: autoName(u, kind, i), parent_id: pid, level: i } }, () => {}); };
+    const nb = rackForm ? Math.max(1, Math.min(+d.nbays || 1, 30)) : 1;
+    if (nb > 1) for (let b = 1; b <= nb; b++) {   // 1.5.8: a long rack: its bays, each with the same levels and drawers
+      const bid = 'tmp-' + uid();
+      await enqueue({ t: 'loc', data: { tmp_id: bid, kind: 'shelf', name: `Deschiderea ${b}`, parent_id: id, extra: { bay: b } } }, () => {});
+      await mk(bid, 'shelf', d.nshelves); await mk(bid, 'drawer', d.ndrawers);
+    }
+    else { await mk(id, 'shelf', d.nshelves); await mk(id, 'drawer', d.ndrawers); }
   }
   for (const [x, n] of moves) await enqueue({ t: 'loc', data: { id: x.id, level: n, ...(AUTO_NAME.test(x.name || '') ? { name: autoName(par, x.kind, n) } : {}) } }, () => {});
   if (after) after(id); else if (!d.id && d.front && k === 'cupboard') location.hash = '#front/' + id; else if (location.hash !== '#loc/' + id) location.hash = '#loc/' + id;
@@ -2539,6 +2673,51 @@ async function addLevel(uid_, kind) {
   const name = autoName(u, kind, n);
   await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name, parent_id: u.id, level: n } });
   toast(`Am adăugat ${name} (${ordM(n)} ${word} ${side})`);
+}
+// 1.5.8: one more bay, like the last one (the same levels and drawers). A rack whose levels are its own: they become bay 1
+async function addBay(rid) {
+  const r = loc(rid); if (!r) return;
+  const bays = baysOf(r), own = levelKids(r), used = new Set(bays.map(b => +b.extra.bay));
+  const like = levelKids(bays.at(-1) || r).map(k => [k.kind, +k.level]);
+  let n = 1; while (used.has(n)) n++;
+  if (!bays.length && own.length) {
+    const one = own.length === 1, nS = own.filter(k => k.kind !== 'drawer').length, nD = own.length - nS;
+    const what = one ? (nS ? 'Nivelul' : 'Sertarul') : [nS && nr(nS, 'nivel', 'niveluri'), nD && nr(nD, 'sertar', 'sertare')].filter(Boolean).join(' și ');
+    if (!await sure(`Faci din „${placeTitle(r)}” un raft cu deschideri?`, 'Da', { text: `${what} de acum ${one ? 'devine' : 'devin'} Deschiderea 1, cu tot ce e pe ${one ? 'el' : 'ele'}. Deschiderea 2 va avea la fel.` })) return;
+    const b1 = 'tmp-' + uid();
+    await enqueue({ t: 'loc', data: { tmp_id: b1, kind: 'shelf', name: 'Deschiderea 1', parent_id: r.id, extra: { bay: 1 } } }, () => {});
+    for (const k of own) await enqueue({ t: 'loc', data: { id: k.id, parent_id: b1 } }, () => {});
+    n = 2;
+  }
+  const bid = 'tmp-' + uid();
+  await enqueue({ t: 'loc', data: { tmp_id: bid, kind: 'shelf', name: `Deschiderea ${n}`, parent_id: r.id, extra: { bay: n } } }, () => {});
+  for (const [kind, lv] of like) await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name: autoName(r, kind, lv), parent_id: bid, level: lv } }, () => {});
+  render(); toast(`Am adăugat Deschiderea ${n}${like.length ? ', cu ' + nr(like.length, 'nivel', 'niveluri') : ''}`);
+}
+// 1.5.8: „Copiază”: one more rack like this one, with the next free letter: across the aisle (bay 1 at the same end of the aisle), or elsewhere
+async function copyRack(rid) {
+  const r = loc(rid); if (!r) return;
+  const c = await choose('Unde e raftul nou?', [['opp', 'Vizavi, pe partea cealaltă a culoarului'], ['next', 'Alături sau în altă parte']], 'Îl fac la fel: aceleași deschideri, niveluri și sertare, cu litera următoare.');
+  if (!c) return;
+  const L = nextRackLetter(r.parent_id || r.id), id = 'tmp-' + uid(), bays = baysOf(r);
+  const dir = c === 'opp' ? (r.extra?.dir === 'right' ? '' : 'right') : r.extra?.dir || '';
+  const lv = async (from, pid) => { for (const k of levelKids(from)) await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind: k.kind, name: autoName(r, k.kind, +k.level), parent_id: pid, level: +k.level } }, () => {}); };
+  await enqueue({ t: 'loc', data: { tmp_id: id, kind: 'shelf', name: L ? `Raftul ${L}` : `${placeTitle(r)} 2`, parent_id: r.parent_id || null, profile: r.profile || '', extra: { rack: L, dir, order: orderOf(r) } } }, () => {});
+  for (const b of bays) { const bid = 'tmp-' + uid(); await enqueue({ t: 'loc', data: { tmp_id: bid, kind: 'shelf', name: `Deschiderea ${b.extra.bay}`, parent_id: id, extra: { bay: +b.extra.bay } } }, () => {}); await lv(b, bid); }
+  if (!bays.length) await lv(r, id);
+  location.hash = '#loc/' + id; render();
+  toast(`Gata: ${L ? 'Raftul ' + L : 'raftul nou'}${c === 'opp' && bays.length ? '. Deschiderea 1 e la același capăt al culoarului' : ''}`, 4000);
+}
+// 1.5.8: a label for each level and drawer of a rack: its address big, its code for scanning
+async function rackLabels(rid) {
+  const r = loc(rid); if (!r) return;
+  const ls = rackCols(r).flatMap(c => c.cells).sort((a, b) => addrOf(a).localeCompare(addrOf(b), 'ro', { numeric: true }));
+  if (!ls.length) return toast('Raftul nu are încă niveluri');
+  const fresh = ls.filter(l => !l.code);
+  for (const l of fresh) await enqueue({ t: 'loc', data: { id: l.id, code: nextCode(l.id) } }, () => {});
+  render();
+  if (fresh.length) toast(`${cap(nr(fresh.length, 'cod nou', 'coduri noi'))}. Lipește fiecare etichetă pe nivelul ei.`, 4000);
+  printPlaces(ls.map(l => l.id));
 }
 // A shelf gets a number another shelf of the same cupboard already has. Renumber: the others next to it move one
 // number towards the free one (a new shelf as 3: 3, 4, 5, 6 become 4, 5, 6, 7; shelf 2 moved to 5: 5, 4, 3 become 4, 3, 2).
@@ -2604,8 +2783,12 @@ function homeOf(l) {
   return [...up, site].filter(Boolean).join(' · ');
 }
 // 1.5.5: a drawer, a shelf, a door or a vitrine says whose it is („Dulapul din hol · Casă”); a box only its site, since boxes move
-const labelOf = l => l.kind === 'folder' ? { code: l.code, title: [placeTitle(l), folderInside(l)].filter(Boolean).join(': '), sub: homeOf(l) }
-  : { code: l.code, title: placeTitle(l), sub: frontStep(l.id) || ['drawer', 'shelf', 'door', 'vitrine'].includes(l.kind) ? homeOf(l) : siteOf(l.id)?.name || '' };
+// 1.5.8: a level or a bay of a lettered rack: its address big („A-2-3”), the rack and the location under it
+const AUTO_BAY = /^Deschiderea \d+$/;
+const rackLabel = l => { const A = !isRack(l) && addrOf(l), r = A && rackAt(l).rack;
+  return A ? { code: l.code, title: AUTO_NAME.test(l.name || '') || AUTO_BAY.test(l.name || '') ? A : `${A} ${placeTitle(l)}`, sub: [placeTitle(r), siteOf(r.id)?.name].filter(Boolean).join(' · ') } : null; };
+const labelOf = l => rackLabel(l) || (l.kind === 'folder' ? { code: l.code, title: [placeTitle(l), folderInside(l)].filter(Boolean).join(': '), sub: homeOf(l) }
+  : { code: l.code, title: placeTitle(l), sub: frontStep(l.id) || ['drawer', 'shelf', 'door', 'vitrine'].includes(l.kind) ? homeOf(l) : siteOf(l.id)?.name || '' });
 function printPlaces(ids) {
   const ls = ids.map(loc).filter(l => l && l.code); if (!ls.length) return toast('Locul nu are cod');
   InvPrint.open(ls.map(labelOf), { sheet: () => pageUrl('labels', { ids: ls.map(l => l.id).filter(x => !String(x).startsWith('tmp-')).join(',') }) });
@@ -2827,7 +3010,8 @@ const looseOf = pid => S.items.filter(i => String(i.location_id) === String(pid)
 const countIn = id => [id, ...descOf(id).map(x => x.id)].reduce((a, x) => a + looseOf(x).length, 0);
 function v3d(id) {
   const root = loc(id); if (!root) return `<div class="row">${backBtn()}<h2>Locul nu există</h2></div>`;
-  const kids = kidsOf(root.id).filter(x => x.kind !== 'car');
+  const kids = kidsOf(root.id).filter(x => x.kind !== 'car' && !isBay(x)).flatMap(x => baysOf(x).length ? rackCols(x).map(c => c.b) : [x]);
+  if (baysOf(root).length) kids.unshift(...rackCols(root).map(c => c.b));   // 1.5.8: a long rack: its bays side by side
   const q = norm(S.q3d || '').trim();
   const hitItems = q ? new Set(S.items.filter(it => norm([it.name, it.tags, it.description, it.cond, it.cond_note].join(' ')).includes(q)).map(it => String(it.id))) : null;
   const hitLocs = q ? new Set(S.items.filter(it => hitItems.has(String(it.id))).flatMap(it => pathIds(it.location_id))) : null;
@@ -2847,7 +3031,7 @@ function v3d(id) {
   const board = (inner, label, href, hit) => `<div class="lvl ${hit ? 'hit' : ''}"><div class="row3d">${inner}</div>${href ? `<a class="plank" href="${href}"><span>${esc(label)}</span></a>` : `<div class="plank"><span>${esc(label)}</span></div>`}</div>`;
   const level = k => k.kind === 'drawer'
     ? `<a class="drw3 ${hitLocs?.has(String(k.id)) ? 'hit' : ''}" href="#loc/${esc(k.id)}"><span class="knob"></span><b>${esc(placeTitle(k))}</b><small>${countIn(k.id)} obiecte</small></a>`
-    : board(descBoxes(k.id).map(cube).join('') + tiles(looseOf(k.id)), k.level || '', '#loc/' + k.id, hitLocs?.has(String(k.id)));
+    : board(descBoxes(k.id).map(cube).join('') + tiles(looseOf(k.id)), addrOf(k) || k.level || '', '#loc/' + k.id, hitLocs?.has(String(k.id)));
   const unitOf = u => {
     const st = stackOf(u);
     if (st.length) { const own = kidsOf(u.id).filter(boxish), lo = looseOf(u.id); return { u, html: st.map(level).join('') + (own.length || lo.length ? board(own.map(cube).join('') + tiles(lo), '') : '') }; }
@@ -2859,7 +3043,7 @@ function v3d(id) {
   const units = stackOf(root).length ? [unitOf(root), ...kids.filter(x => !isLevel(x) && !boxish(x)).map(unitOf).filter(Boolean)] : [...kids.filter(x => !boxish(x)).map(unitOf).filter(Boolean),
     ...(direct.length || dl.length ? [{ u: root.kind === 'site' ? null : root, html: shelfRows(direct).map(r => board(r.boxes.map(cube).join(''), r.level)).join('') + (dl.length ? board(tiles(dl), '') : '') }] : [])];
   const kindWord = u => boxish(u) || norm(u.name).includes(norm(KIND[u.kind] || '-')) ? '' : ` <span>${esc(kindName(u).toLowerCase())}</span>`;
-  const unit = g => `<div class="unit ${g.u?.kind || ''}"><a class="u-name" href="#loc/${esc(g.u?.id || root.id)}">${g.u ? esc(g.u.name) + kindWord(g.u) : 'Direct în ' + esc(root.name)}</a>${g.html}<div class="u-foot"></div></div>`;
+  const unit = g => `<div class="unit ${g.u?.kind || ''}"><a class="u-name" href="#loc/${esc(g.u?.id || root.id)}">${g.u ? (isBay(g.u) ? esc([addrOf(g.u), g.u.name].filter(Boolean).join(' · ')) : esc(g.u.name) + kindWord(g.u)) : 'Direct în ' + esc(root.name)}</a>${g.html}<div class="u-foot"></div></div>`;
   const rot = S.rot3d ?? -18;
   return `<div class="row">${backBtn('#loc/' + root.id)}<div class="col grow" style="gap:0"><h2>${esc(root.name)} în 3D</h2><span class="muted small">${matchMedia('(pointer: fine)').matches ? 'Trage cu mouse-ul ca să rotești. Un clic pe o cutie sau un lucru îl deschide' : 'Trage cu degetul ca să rotești. Atinge o cutie sau un lucru ca să-l deschizi'}.</span></div></div>
     <div class="search">${I.search}<input id="q3d" type="search" placeholder="Ce cauți? Locul se aprinde" value="${esc(S.q3d || '')}" autocomplete="off" aria-label="Caută în 3D"></div>
@@ -2908,7 +3092,7 @@ function vSettings() {
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.7</div>`;
+    <div class="muted small" style="text-align:center">Inventar 1.5.8</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -3146,6 +3330,7 @@ async function savePending() {
   let target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
   Object.assign(p.extra ||= {}, readKind('p')); Object.assign(p, readCommon('p'));
   const facts = askFacts(p); if (facts.length) p.extra.facts = facts; else delete p.extra.facts;
+  if (p.kind === 'aliment' && !p.extra.made) p.extra.made = todayIso();   // 1.5.8: „Pus pe”: the day it is added
   const season = { vara: 'de vară', iarna: 'de iarnă', all: 'pentru toate anotimpurile' }[p.extra?.season];
   p.name = $('#p-name').value.trim();   // kept if a question below goes back to the form
   const name = p.name || (p.kind === 'roti' ? ['Roți', season, p.size].filter(Boolean).join(' ') : 'Obiect fără nume');
@@ -3431,6 +3616,7 @@ const unitOf = l => !l ? null : isLevel(l) ? loc(l.parent_id) : UNIT_KINDS.inclu
 // "dulapul din living, în raftul al 3-lea" → that shelf; here: the place whose page is open
 function resolvePlace(raw, here) {
   const t0 = vnorm(raw); if (!t0) return null;
+  const ad = addrRef(t0); if (ad) return { loc: ad };
   const sr = subRef(t0);
   if (sr) {
     const rest = (t0.slice(0, sr.at) + ' ' + t0.slice(sr.at + sr.len)).trim();
@@ -3445,6 +3631,17 @@ function resolvePlace(raw, here) {
     if (hits.length) return { candidates: hits, site: r?.site };
   }
   return resolveBase(t0);
+}
+// 1.5.8: an address on a lettered rack, said or typed: „A-2-3”, „raftul b 1 4”, „a doi trei”, „a 1 s 2” (a drawer), „raftul a 3”
+function addrRef(t) {
+  const n = `\\d{1,2}|${Object.keys(NUMW).join('|')}`;
+  const m = t.match(new RegExp(`(?:^|\\s)([a-z])\\s?(${n})\\s(${n}|s\\s?(?:${n}))(?=\\s|$)`)) || t.match(new RegExp(`(?:^|\\s)raftul\\s([a-z])\\s?(${n})(?=\\s|$)`));
+  if (!m) return null;
+  const part = w => { if (w == null) return null; const d = w.match(/^s\s?(.+)$/); return d ? (num(d[1]) ? 'S' + num(d[1]) : undefined) : num(w); };
+  const ps = [part(m[2]), part(m[3])]; if (ps.includes(undefined)) return null;
+  const a = [m[1].toUpperCase(), ...ps].filter(x => x != null).join('-'), st = loc(S.site);
+  const hits = S.locations.filter(x => LEVEL_KINDS.includes(x.kind) && addrOf(x) === a);
+  return hits.find(x => st && String(siteOf(x.id)?.id) === String(st.id)) || (hits.length === 1 ? hits[0] : null);
 }
 function resolveBase(t) {
   const ws = t.split(' ');
@@ -4178,7 +4375,8 @@ document.addEventListener('input', e => {
   if (t.id === 'p-qty' && S.pending) S.pending.qty = +t.value || 1;
   if (t.dataset.mb && S.pending) { const ps = pendPacks(S.pending), q = ps[+t.dataset.i]; if (q) { q[t.dataset.mb] = t.dataset.mb === 'exp' ? fromMonth(t.value, t.dataset.old) : t.value; S.pending.packsTouched = true; } }
   if (t.dataset.xk && t.dataset.scope === 'p' && S.pending && t.type !== 'checkbox') (S.pending.extra ||= {})[t.dataset.xk] = t.type === 'number' && t.value !== '' ? +t.value : t.value;
-  if (['what', 'end1', 'end2', 'length'].includes(t.dataset.xk) && ['p', 'i'].includes(t.dataset.scope)) autoCableName(t.dataset.scope);   // 1.5.7
+  if (t.dataset.cf && t.dataset.scope === 'p' && S.pending && !t.dataset.month) S.pending[t.dataset.cf] = t.value;   // 1.5.8: kept when the kind changes
+  if ((['what', 'end1', 'end2', 'length', 'mat', 'head', 'finish'].includes(t.dataset.xk) || t.dataset.cf === 'size') && ['p', 'i'].includes(t.dataset.scope)) autoThingName(t.dataset.scope);   // 1.5.7, 1.5.8
   if (t.dataset.xk === 'form' && t.dataset.scope === 'p' && S.pending) {   // 1.5.6: counted or not; the boxes and their dates stay
     const u = medPieces(S.pending), of = +S.pending.extra?.pack || '';
     if (S.pending.packs) S.pending.packs = S.pending.packs.map(q => u ? { ...q, n: q.n ?? of, of: q.of ?? of } : (({ n, of, ...r }) => r)(q));
@@ -4215,7 +4413,7 @@ document.addEventListener('change', e => {
   if (a === 'cond-note') { enqueue({ t: 'patch', id: t.dataset.id, data: { cond_note: t.value.trim() } }); }
   if (t.id === 'tk-due' && S.task) S.task.due = t.value;
   if (a === 'nt-chk' && S.notify) S.notify.targets = [...document.querySelectorAll('[data-act="nt-chk"]:checked')].map(x => x.value);
-  if (t.dataset.kind === 'p' && S.pending) { S.pending.kind = t.value; const car = S.pending.extra?.car; S.pending.extra = t.value === 'roti' && car ? { car } : {}; render(); }
+  if (t.dataset.kind === 'p' && S.pending) { S.pending.kind = t.value; const car = S.pending.extra?.car; S.pending.extra = t.value === 'roti' && car ? { car } : t.value === 'aliment' ? { made: todayIso() } : {}; render(); }
   if (t.dataset.kind === 'i') { const id = decodeURIComponent(location.hash.slice(6)); saveItemForm(id, t.value).then(() => render()); }
   if (t.id === 'pf-parent' && S.placeDraft) { readPlaceForm(); render(); }
   if (a === 'fe-kind' && S.front) { const f = S.front.cols[+t.dataset.c]?.[+t.dataset.r]; if (f) { feRead(); f.kind = t.value; render(); } }
@@ -4359,6 +4557,10 @@ document.addEventListener('click', async e => {
     }
     case 'pf-order': readPlaceForm(); if (S.placeDraft) S.placeDraft.order = id; render(); break;
     case 'pf-front': readPlaceForm(); if (S.placeDraft) S.placeDraft.front = !!id; render(); break;
+    case 'pf-dir': readPlaceForm(); if (S.placeDraft) S.placeDraft.dir = id; render(); break;
+    case 'r-bay': addBay(id); break;
+    case 'r-copy': copyRack(id); break;
+    case 'r-labels': rackLabels(id); break;
     // 1.5.2: the front of a cupboard
     case 'fe-ai': readFront(); break;
     case 'fe-ask-ai': readFront(null, true); break;
@@ -4524,8 +4726,14 @@ document.addEventListener('click', async e => {
       const p = S.pending, q = p?.ask?.[+el.dataset.i]; if (!q) break;
       Object.assign(p, readCommon('p')); Object.assign(p.extra ||= {}, readKind('p'));
       const prev = p.answers?.[q.q] || '', v = prev === el.dataset.v ? '' : el.dataset.v;
-      (p.answers ||= {})[q.q] = v; applyAnswer(p, q, v, prev); render(); if (q.field) autoCableName('p');
+      (p.answers ||= {})[q.q] = v; applyAnswer(p, q, v, prev); render(); if (q.field) autoThingName('p');
       break;
+    }
+    case 'exp-in': {   // 1.5.8: food: good for about 3 months… 2 years from the day it was put there (or today)
+      const sc = el.dataset.scope, from = $(`[data-scope="${sc}"][data-xk="made"]`)?.value || todayIso();
+      const inp = $(`[data-scope="${sc}"][data-cf="expires"]`); if (!inp) break;
+      inp.value = addMonths(from, +el.dataset.m); if (sc === 'p' && S.pending) S.pending.expires = inp.value;
+      toast(`Expiră cam pe ${fmtDate(inp.value)}`); break;
     }
     case 'l-burst': burstAdd(id); break;
     case 'cond-mode': S.condAt = String(S.condAt) === String(id) ? null : id; render(); break;

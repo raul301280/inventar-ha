@@ -380,6 +380,26 @@ def kinds_prompt(kinds):
         "altfel lasă gol: nu o ghici din poză; spec = ce scrie despre putere sau viteză („60W”, „100W”, „USB 3.2”, „10Gbps”, "
         "„Thunderbolt 4”, „HDMI 2.1”, „Cat 6”); nume ca „Cablu USB-A – USB-C, 1 m”, „Adaptor USB-C – HDMI”, „Cablu de rețea, "
         "5 m”. Încărcătoarele și sursele rămân la \"electronic\"; cablul lor, când e separat, e la \"cablu\".\n"
+        "Pentru materiale (plăci OSB, PAL, MDF, placaj, rigips, scânduri, rigle, profile, țevi, bare, tablă, role de folie sau "
+        "izolație): kind \"material\"; what și mat din listă; în \"size\" dimensiunile în mm, cum scriu pe etichetă sau pe "
+        "material, cu × între ele: la plăci lungime×lățime×grosime (2500×1250×18), la profile și țevi secțiunea și peretele "
+        "(20×20×2, Ø22×1), la o bară filetată M8; length = lungimea unui profil, a unei țevi sau a unei scânduri, doar dacă "
+        "scrie („3 m”); finish = culoarea sau finisajul (alb, stejar, eloxat). Nu ghici dimensiunile din poză. Nume ca în "
+        "magazin: ce e, materialul și dimensiunile (\"Placă OSB 2500×1250×12\", \"Profil L aluminiu 20×20×2, 1 m\").\n"
+        "Pentru șuruburi, piulițe, șaibe, dibluri, ancore, cuie, nituri, cârlige, balamale, colțare, glisiere, mânere, coliere: "
+        "kind \"feronerie\"; în \"size\" mărimea („4x40” → 4×40, „M6x30” → M6×30, Ø8); head = capul (PZ, PH, Torx, imbus, "
+        "hexagonal); finish = zincat, inox…, din ce scrie pe cutie sau se vede; nume ca \"Șuruburi lemn 4×40, Torx, zincat\".\n"
+        "Pentru scule și accesoriile lor (bormașină, flex, fierăstrău, șurubelniță, cheie, burghie, biți, discuri, pânze, "
+        "acumulatori și încărcătoare de scule): kind \"scula\" (nu \"electronic\"); battery = tensiunea și seria "
+        "acumulatorului, cum scrie pe el (ex. \"18 V\" și numele seriei), la sculele cu acumulator, la acumulatori și la "
+        "încărcătoare; în \"size\" diametrul sau mărimea unui accesoriu (Ø 8 mm, 125 mm, PH2); for_what = pentru ce material e.\n"
+        "Pentru mâncare păstrată (borcane cu gem, dulceață, zacuscă, murături, brânză, untură, miere, conserve, băuturi): "
+        "kind \"aliment\"; numele spune ce e înăuntru (\"Gem de caise\"); \"size\" = cât are borcanul (370 ml, 720 ml); "
+        "\"expires\" doar dacă scrie pe el („mindestens haltbar bis”, EXP); made = data scrisă pe un borcan făcut în casă, "
+        "dacă are zi și lună.\n"
+        "Un borcan, o cutiuță sau o pungă cu un amestec de lucruri mărunte (șuruburi, cuie, piese diferite) e un singur obiect "
+        "(\"Borcan cu șuruburi mici\"), fără tip; în descriere scrii pe scurt ce se vede în el (\"Șuruburi 3–5 mm, cuie mici, "
+        "câteva șaibe\").\n"
         "Pentru acte (facturi, contracte, scrisori, bonuri, certificate) citește documentul: from = cine l-a emis, "
         "date = data lui (YYYY-MM-DD), amount = suma totală în €, ref = numărul facturii, contractului sau de client; "
         "în \"expires\" data până la care e valabil (buletin, pașaport, permis, contract, asigurare); "
@@ -410,7 +430,9 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
    câmp de text al tipului (ex. lungimea unui cablu), pune cheia lui în "field". Nu întreba ce se vede în poză sau ce ai
    completat deja. Exemple: mouse → alimentare (baterii AA / acumulator / cu fir), complet (da / lipsește receptorul USB),
    stare; șurubelniță → vârf (plat / cruce PH / PZ / Torx), izolată (da, VDE / nu); bormașină → acumulatori (unul / doi /
-   fără), stare; cablu fără lungime scrisă → lungime (30 cm / 1 m / 2 m), field "length". La medicamente, acte și roți: [].
+   fără), stare; cablu fără lungime scrisă → lungime (30 cm / 1 m / 2 m), field "length"; placă fără grosime scrisă → grosime
+   (12 mm / 18 mm / 22 mm), field "size"; sculă cu acumulator → acumulatori (unul / doi / fără); borcan făcut în casă →
+   de la cine (făcut acasă / cumpărat / primit), field "from". La medicamente, acte și roți: [].
 
 {kinds}
 

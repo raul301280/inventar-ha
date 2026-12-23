@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.5.8
+
+- Tipuri noi pentru un stoc ca la magazinul de bricolaj:
+  - „Materiale: plăci, lemn, profile”: ce e (placă, scândură, riglă, profil L,
+    U sau T, țeavă, bară, platbandă, tablă, rolă), materialul (OSB, PAL, MDF,
+    placaj, lemn masiv, aluminiu, oțel, inox, cupru, PVC…), mărimea, lungimea și
+    culoarea. Numele se face singur („Placă OSB 2500×1250×18”) până scrii tu
+    altul.
+  - „Șuruburi, feronerie”: ce e (șurub pentru lemn, metric, pentru tablă sau
+    rigips, diblu, ancoră, piuliță, șaibă, balama, colțar…), mărimea (4×40,
+    M6×30), capul (PZ, PH, Torx, imbus), materialul (zincat, inox) și cât a
+    rămas. „Puțin, de luat” îl pune o dată pe lista de cumpărături; după ce
+    cumperi, pui „plin”.
+  - „Scule, accesorii”: sculă de mână sau electrică, acumulator, burghiu, bit,
+    disc; acumulatorul (18 V și seria) și pentru ce e (lemn, metal, beton).
+  - „Alimente, borcane”: de la cine e, când l-ai pus (azi, singur) și când
+    expiră, cu „3 luni”, „6 luni”, „1 an”, „2 ani” la o apăsare. Ce e înăuntru
+    e numele. AI-ul ia un borcan cu amestec drept un singur obiect.
+- Mărimea se scrie mereu la fel (2500×1250×18, 20×20×2, M6×30, 4,5×50, Ø22),
+  oricum ai scrie-o. Un nume ca „Placă OSB 18 mm 2500x1250”, „Cornier aluminiu
+  20x20x2” sau „Șuruburi 4x40 Torx inox” primește singur tipul și mărimea.
+- Căutarea după mărime: „osb 18” găsește placa de 18 mm, nu și pe cea de 1800;
+  „m6x30” nu găsește M6×60; merg și „profil 20x20”, „4,5x50”, „ø22”, „teava 22”,
+  „cornier”, „Spax”, „tx”.
+- La plăci, șuruburi și borcane formularul e mai scurt: fără „Stare”, fără
+  „Folosit ultima dată”, și nu mai apar în „Ce nu mai folosești”. La plăci,
+  șuruburi și scule nu mai e „Expiră pe” (reapare dacă are deja o dată).
+  Câmpurile tipului și cele comune stau într-o singură grilă, fără rânduri pe
+  jumătate goale.
+- Raft lung, ca în depozite: la „Loc nou” › Raft scrii câte deschideri și câte
+  niveluri are (și sertare, dacă are). Se fac singure toate locurile, cu adrese
+  ca A-2-3 (raftul A, deschiderea 2, nivelul 3 de jos). Raftul e desenat din
+  față și căsuța lucrului se aprinde, pe pagina lui și la „Cum ajungi”.
+  „Copiază raftul” face partea de vizavi, „Etichete pentru fiecare nivel”
+  scoate etichetele cu adresa, „+ Deschidere” mai adaugă una. Căutarea și
+  vocea înțeleg adresa („A-2-3”, „a doi trei”), iar Jarvis o spune când îl
+  întrebi unde e ceva.
+  Un raft cu o singură deschidere are adrese scurte: A-3, iar sertarele A-S1.
+- Listele din formular nu se mai taie pe telefon: „de rezervă”, „incomplet”,
+  „hexagonal”, „puțin, de luat”.
+
 ## 1.5.7
 
 - Tip nou „Cabluri, adaptoare”: ce e (cablu, adaptor, prelungitor, hub),
