@@ -66,6 +66,10 @@ label.f input,label.f select,label.f textarea{font:inherit;font-size:16px;color:
 label.f textarea{resize:vertical;font-weight:400}
 label.f input:disabled{opacity:.6}
 .sugg{border:2px solid var(--acc);background:var(--card);border-radius:16px;padding:14px;display:flex;flex-direction:column;gap:8px}
+/* 1.5.7: the AI's questions about the thing just photographed, answered with one tap */
+.sugg.qbox{border:1px solid var(--line);gap:12px}
+.qbox .qa{display:flex;flex-direction:column;gap:6px}
+.qbox .q{font-weight:600;font-size:15px}
 .label{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
 .seg{display:flex;background:var(--row);border-radius:14px;padding:4px;gap:4px}
 .seg button{flex:1;border:0;background:transparent;font:inherit;font-weight:600;font-size:14px;padding:10px 8px;border-radius:10px;color:var(--muted);cursor:pointer;min-width:44px}

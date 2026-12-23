@@ -592,6 +592,10 @@ def api_qr(d: str):
 
 def clean_item(d: dict, old: dict | None = None) -> dict:
     """Kind and its fields consistent, dates well-formed, before anything is saved."""
+    if old is None and not d.get("kind") and d.get("name"):
+        x = kinds_mod.infer_cable(d["name"])
+        if x:   # 1.5.7: „Cablu USB-C la Lightning, 1 m”, typed or said, is a cable with its two ends
+            d["kind"], d["extra"] = "cablu", {**x, **(d.get("extra") or {})}
     if "kind" in d or "extra" in d:
         kind = d.get("kind", (old or {}).get("kind") or "")
         extra = d.get("extra", (old or {}).get("extra") or {})
@@ -1126,6 +1130,7 @@ async def api_identify(request: Request, photo: UploadFile = File(...), site_id:
     res["suggestions"] = sugg
     res["tags"] = tags_str(res.get("tags"))
     clean_ai_item(res)
+    res["ask"] = kinds_mod.clean_ask(res.get("ask"), res["kind"])   # 1.5.7: questions about this very thing
     res["ean"] = re.sub(r"\D", "", str(res.get("ean") or ""))[:14]
     res["same_id"] = _item_id(res.get("same_id"), items)
     nb = res.get("new_box")

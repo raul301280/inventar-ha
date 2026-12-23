@@ -1,7 +1,7 @@
 """Kinds of things that need more than a name and a place.
 
 Car tires, 3D printer filament, electronics (monitors, PCs, chargers, simulator
-controllers), sprays and paints, sport, fishing and camping gear, papers (invoices,
+controllers), cables and adapters, sprays and paints, sport, fishing and camping gear, papers (invoices,
 contracts, letters) and jobs for a car. Each kind has
 its own fields, kept in the item's `extra`. Every item also has a condition
 (works, broken, for parts...), an owner, a size and an expiry date.
@@ -11,6 +11,44 @@ offline too) and the AI fills the fields from what it reads on labels.
 """
 import datetime as dt
 import re
+import unicodedata
+
+# 1.5.7: the ends of a cable or an adapter, the most common first: [key, label in the list, short name for the
+# item's name, other words people and the AI use for it]
+CONNECTORS = [
+    ["usb-c", "USB-C", "USB-C", ["type-c", "usbc"]],
+    ["usb-a", "USB-A", "USB-A", ["usba"]],
+    ["micro-usb", "micro-USB", "micro-USB", ["microusb"]],
+    ["lightning", "Lightning (iPhone)", "Lightning", []],
+    ["hdmi", "HDMI", "HDMI", []],
+    ["displayport", "DisplayPort", "DisplayPort", ["dp"]],
+    ["mini-usb", "mini-USB", "mini-USB", ["miniusb"]],
+    ["usb-b", "USB-B (imprimantă)", "USB-B", ["usbb"]],
+    ["micro-usb3", "micro-USB 3.0 (hard disk)", "micro-USB 3.0", []],
+    ["mini-hdmi", "mini-HDMI", "mini-HDMI", []],
+    ["micro-hdmi", "micro-HDMI", "micro-HDMI", []],
+    ["mini-displayport", "mini-DisplayPort", "mini-DisplayPort", ["mini-dp"]],
+    ["dvi", "DVI", "DVI", []],
+    ["vga", "VGA", "VGA", []],
+    ["rj45", "rețea (RJ45)", "RJ45", ["retea", "ethernet", "lan", "netzwerk", "cat5", "cat6"]],
+    ["jack35", "jack 3,5 mm", "jack 3,5 mm", ["jack", "aux", "klinke"]],
+    ["jack63", "jack 6,3 mm", "jack 6,3 mm", []],
+    ["rca", "RCA (cinch)", "RCA", ["cinch"]],
+    ["toslink", "optic (Toslink)", "optic", ["optic", "spdif"]],
+    ["coaxial", "antenă (coaxial)", "antenă", ["antena", "coax"]],
+    ["xlr", "XLR", "XLR", []],
+    ["dc", "mufă rotundă DC", "DC", ["hohlstecker"]],
+    ["schuko", "priză 230 V (Schuko)", "Schuko", ["230v", "priza", "steckdose"]],
+    ["euro", "ștecăr plat (Euro)", "Euro", ["eurostecker"]],
+    ["c13", "C13 (PC, monitor)", "C13", ["kaltgeratestecker"]],
+    ["c7", "C7 (în formă de 8)", "C7", []],
+    ["c5", "C5 (trifoi)", "C5", ["mickey"]],
+    ["sata", "SATA", "SATA", []],
+    ["molex", "Molex", "Molex", []],
+    ["pcie", "PCIe (placa video)", "PCIe", []],
+    ["magsafe", "MagSafe", "MagSafe", []],
+    ["altul", "altul", "", []],
+]
 
 KINDS = {
     "roti": {
@@ -59,6 +97,21 @@ KINDS = {
             {"k": "specs", "label": "Specificații", "placeholder": "i5-8500, 16 GB, SSD 512 GB · 27\" 1440p"},
             {"k": "for_device", "label": "Merge cu", "placeholder": "Laptop Lenovo T480, PC, PS5"},
             {"k": "power", "label": "Alimentare, ieșire", "placeholder": "19,5 V 3,33 A · USB-C 65 W"},
+        ],
+    },
+    # 1.5.7: cables and adapters. Both ends come from one list, so „USB-C la Lightning” is found whichever end is
+    # written first and USB-A is not taken for USB-C; then the length and what it carries (power, speed, video).
+    "cablu": {
+        "label": "Cabluri, adaptoare",
+        "size_hint": "3×1,5 mm² la 230 V",
+        "fields": [
+            {"k": "what", "label": "Ce e", "type": "select",
+             "options": [["cablu", "cablu"], ["adaptor", "adaptor, mufă"], ["prelungitor", "prelungitor"], ["hub", "hub, distribuitor"]]},
+            {"k": "end1", "label": "Capăt 1", "type": "select", "options": CONNECTORS},
+            {"k": "end2", "label": "Capăt 2", "type": "select", "options": CONNECTORS},
+            {"k": "length", "label": "Lungime", "placeholder": "1 m, 30 cm"},
+            {"k": "spec", "label": "Putere, viteză", "placeholder": "100 W, USB 3.2, HDMI 2.1, Cat 6"},
+            {"k": "for_device", "label": "Merge cu", "placeholder": "telefon, laptop, imprimantă"},
         ],
     },
     "chimice": {
@@ -207,6 +260,75 @@ def med_pieces(it):
     return MED_PIECES.get((it.get("extra") or {}).get("form") or "")
 
 
+def fold(s) -> str:
+    """Lower case, without diacritics: „Rețea” → „retea”."""
+    return "".join(c for c in unicodedata.normalize("NFD", str(s or "").lower()) if not unicodedata.combining(c))
+
+
+# 1.5.7: a connector written in many ways is one word: „usb c”, „USB Type-C”, „Typ-C” → usb-c; „micro usb” → micro-usb.
+# The same rules are in app.js (connNorm), for the search.
+_CONN_RE = [(re.compile(p), w) for p, w in (
+    (r"\bmicro[\s-]*usb[\s-]*3(?:[.,]0)?\b", "micro-usb3"),
+    (r"\bmicro[\s-]*usb\b", "micro-usb"),
+    (r"\bmini[\s-]*usb\b", "mini-usb"),
+    (r"(?<![\w-])usb[\s-]*(?:type|typ|tip)?[\s-]*c\b", "usb-c"),
+    (r"(?<![\w-])usb[\s-]*(?:type|typ|tip)?[\s-]*a\b", "usb-a"),
+    (r"(?<![\w-])usb[\s-]*(?:type|typ|tip)?[\s-]*b\b", "usb-b"),
+    (r"\btype?[\s-]*c\b", "usb-c"),
+    (r"\btype[\s-]*a\b", "usb-a"),
+    (r"\bmicro[\s-]*hdmi\b", "micro-hdmi"),
+    (r"\bmini[\s-]*hdmi\b", "mini-hdmi"),
+    (r"\bmini[\s-]*(?:dp|display[\s-]*port)\b", "mini-displayport"),
+    (r"(?<![\w-])(?:dp|display[\s-]*port)\b", "displayport"),
+    (r"\brj[\s-]*45\b", "rj45"),
+)]
+CONN_BY_KEY = {c[0]: c for c in CONNECTORS}
+CONN_KEYS = {c[0] for c in CONNECTORS if c[0] != "altul"}
+CONN_ALIAS = {a: c[0] for c in CONNECTORS for a in c[3]}
+# a cable named after one end only is the same at both: „Cablu HDMI” (not „Cablu USB-C”: A or C at the other end)
+_SAME_BOTH = {"hdmi", "displayport", "rj45", "toslink", "coaxial", "xlr", "jack35", "jack63", "rca", "dvi", "vga"}
+_CABLE_HEAD = re.compile(r"^(?:\d+\s*x\s*)?(cablu\w*|kabel\w*|cable|adapt\w*|prelungitor\w*|verlangerung\w*|hub)\b")
+
+
+def conn_norm(t: str) -> str:
+    for r, w in _CONN_RE:
+        t = r.sub(w, t)
+    return t
+
+
+def clean_length(v) -> str:
+    """„1.5m” → „1,5 m”, „150cm” → „150 cm”; what is not a length stays as written."""
+    s = str(v or "").strip()
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)\s*(m|cm|mm|metri|metru|meter|metre)\.?", s, re.I)
+    if not m:
+        return s[:120]
+    unit = m.group(2).lower()
+    return f"{m.group(1).replace('.', ',')} {'m' if unit.startswith('met') else unit}"
+
+
+def infer_cable(name):
+    """1.5.7: „Cablu USB-C la Lightning, 1 m”, typed or said, is a cable with its two ends; None for anything else."""
+    t = conn_norm(fold(name))
+    m = _CABLE_HEAD.match(t)
+    if not m:
+        return None
+    ends = [k for k in (w if w in CONN_KEYS else CONN_ALIAS.get(w) for w in re.findall(r"[a-z0-9-]+", t[m.end():])) if k]
+    if not ends:
+        return None
+    head = m.group(1)
+    what = ("adaptor" if head.startswith("adapt") else "prelungitor" if head.startswith(("prelung", "verlang"))
+            else "hub" if head == "hub" else "cablu")
+    x = {"what": what, "end1": ends[0]}
+    if len(ends) > 1:
+        x["end2"] = ends[1]
+    elif what == "cablu" and ends[0] in _SAME_BOTH:
+        x["end2"] = ends[0]
+    n = re.search(r"(\d+(?:[.,]\d+)?)\s*(m|cm)\b", t)
+    if n:
+        x["length"] = clean_length(n.group(0))
+    return x
+
+
 def clean_packs(v) -> list:
     """A medicine's boxes: pills left (n) and when full (of), expiry, opening day, batch and serial (from the square code)."""
     out = []
@@ -235,12 +357,46 @@ def clean_packs(v) -> list:
     return out
 
 
+def clean_facts(v) -> list:
+    """1.5.7: the answers to the AI's questions about a thing („alimentare: baterii AA”), kept whatever its kind."""
+    out = []
+    for f in (v if isinstance(v, list) else [])[:8]:
+        if isinstance(f, dict):
+            k, val = " ".join(str(f.get("k") or "").split())[:30], " ".join(str(f.get("v") or "").split())[:80]
+            if k and val and k.lower() not in {x["k"].lower() for x in out}:
+                out.append({"k": k, "v": val})
+    return out
+
+
+def clean_ask(v, kind) -> list:
+    """1.5.7: up to 3 questions about this very thing (a mouse: batteries or a cable, complete, works?), each with 2-5
+    short answers to tap; "field" = a text field of its kind that the answer fills (the length of a cable)."""
+    if kind in ("medicament", "act", "roti"):   # these have their own forms
+        return []
+    fields = {f["k"] for f in KINDS.get(kind, {}).get("fields", []) if f.get("type") is None}
+    out = []
+    for q in (v if isinstance(v, list) else [])[:3]:
+        if not isinstance(q, dict):
+            continue
+        text, k = " ".join(str(q.get("q") or "").split())[:90], " ".join(str(q.get("k") or "").split())[:30]
+        ans = []
+        for a in q.get("a") if isinstance(q.get("a"), list) else []:
+            a = " ".join(str(a or "").split())[:40]
+            if a and a.lower() not in {x.lower() for x in ans}:
+                ans.append(a)
+        if text and k and len(ans) >= 2 and k.lower() not in {x["k"].lower() for x in out}:
+            field = str(q.get("field") or "")
+            out.append({"k": k, "q": text, "a": ans[:5], **({"field": field} if field in fields else {})})
+    return out
+
+
 def clean(kind, extra):
-    """Keep only a known kind and the fields that belong to it, with the right types."""
+    """Keep only a known kind and the fields that belong to it, with the right types; the answers about it (facts) always."""
     kind = kind if kind in KINDS else ""
+    facts = clean_facts(extra.get("facts")) if isinstance(extra, dict) else []
     if not kind or not isinstance(extra, dict):
-        return kind, {}
-    out = {}
+        return kind, ({"facts": facts} if facts else {})
+    out = {"facts": facts} if facts else {}
     for f in KINDS[kind]["fields"]:
         v = extra.get(f["k"])
         if v in (None, ""):
@@ -265,7 +421,9 @@ def clean(kind, extra):
             keys = {o[0] for o in f["options"]}
             if v not in keys:
                 low = {o[0].lower(): o[0] for o in f["options"]} | {o[1].lower(): o[0] for o in f["options"]}
-                v = low.get(v.lower(), "")
+                low |= {fold(o[2]): o[0] for o in f["options"] if len(o) > 2 and o[2]}   # 1.5.7: „Lightning”, „Type-C”
+                low |= {a: o[0] for o in f["options"] if len(o) > 3 for a in o[3]}
+                v = low.get(v.lower()) or low.get(fold(v)) or low.get(conn_norm(fold(v))) or ""
             if not v:
                 continue
         elif t == "packs":   # 1.5.2: a medicine's boxes; an empty list = none left
@@ -273,7 +431,7 @@ def clean(kind, extra):
         elif t in ("car", "ref"):   # the id of a car, or of another item (a temporary id until it syncs)
             v = int(v) if str(v).isdigit() else str(v)[:40]
         else:
-            v = str(v).strip()[:120]
+            v = clean_length(v) if f["k"] == "length" else str(v).strip()[:120]
         out[f["k"]] = v
     return kind, out
 
@@ -283,6 +441,7 @@ def words(item) -> str:
     kind = item.get("kind") or ""
     x = item.get("extra") or {}
     parts = [item.get("cond") or "", item.get("cond_note") or "", item.get("owner") or "", item.get("size") or ""]
+    parts += [f"{f['k']} {f['v']}" for f in clean_facts(x.get("facts"))]   # 1.5.7: „alimentare baterii AA”
     if kind in KINDS:
         parts.append(KINDS[kind]["label"])
         for f in KINDS[kind]["fields"]:
@@ -301,6 +460,10 @@ def words(item) -> str:
     elif kind == "medicament":   # 1.5.4: „am pastile pentru…”, „ceva pentru…”; 1.5.6: an ointment is no pill
         form = x.get("form") or ""
         parts += ["medicament", "Medikament", MED_WORDS.get(form, MED_WORDS["pastile"]) if form else "pastile tablete Tabletten"]
+    elif kind == "cablu":   # 1.5.7: and each end with the other words used for it („ethernet”, „AUX”)
+        parts += ["cablu", "Kabel", "adaptor", "Adapter"]
+        for e in dict.fromkeys((x.get("end1"), x.get("end2"))):
+            parts += CONN_BY_KEY.get(e, ["", "", "", []])[3]
     elif kind == "act":
         parts += ["act", "document", "hârtie", "Dokument", "Unterlagen"]
         if x.get("date"):
