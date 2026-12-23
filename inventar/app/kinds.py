@@ -1,7 +1,8 @@
 """Kinds of things that need more than a name and a place.
 
 Car tires, 3D printer filament, electronics (monitors, PCs, chargers, simulator
-controllers), cables and adapters, sprays and paints, sport, fishing and camping gear, papers (invoices,
+controllers), cables and adapters, building materials (boards, panels, profiles), screws and fittings, tools,
+food in jars, sprays and paints, sport, fishing and camping gear, papers (invoices,
 contracts, letters) and jobs for a car. Each kind has
 its own fields, kept in the item's `extra`. Every item also has a condition
 (works, broken, for parts...), an owner, a size and an expiry date.
@@ -48,6 +49,95 @@ CONNECTORS = [
     ["pcie", "PCIe (placa video)", "PCIe", []],
     ["magsafe", "MagSafe", "MagSafe", []],
     ["altul", "altul", "", []],
+]
+
+# 1.5.8: a stock like a DIY store's, one thing for each size. An option is [key, label in the list, short name for the
+# thing's name, other words people, shops and the AI use for it (German too: the labels in the shops are German)].
+MAT_WHAT = [
+    ["placa", "placă", "Placă", ["placi", "panou", "Platte", "Platten"]],
+    ["scandura", "scândură", "Scândură", ["scanduri", "Brett", "Bretter", "dusumea", "lambriu"]],
+    ["rigla", "riglă, șipcă, grindă", "Riglă", ["rigle", "sipca", "sipci", "grinda", "Latte", "Kantholz", "Balken"]],
+    ["profil_l", "profil L (cornier)", "Profil L", ["profil", "cornier", "Winkelprofil", "Winkel"]],
+    ["profil_u", "profil U", "Profil U", ["profil", "U-Profil"]],
+    ["profil_t", "profil T", "Profil T", ["profil", "T-Profil"]],
+    ["profil", "alt profil (Z, rigips, mobilă)", "Profil", ["profile", "Profil"]],
+    ["teava_p", "țeavă pătrată, dreptunghiulară", "Țeavă pătrată", ["teava", "tevi", "Vierkantrohr", "Rechteckrohr"]],
+    ["teava_r", "țeavă rotundă", "Țeavă", ["teava", "tevi", "tub", "Rohr", "Rundrohr"]],
+    ["platbanda", "platbandă (bară plată)", "Platbandă", ["Flachstahl", "Flachstange", "Flacheisen"]],
+    ["bara", "bară, tijă (și filetată)", "Bară", ["bare", "tija", "tije", "filetata", "Rundstange", "Gewindestange", "Stange"]],
+    ["tabla", "tablă, foaie", "Tablă", ["foaie", "Blech"]],
+    ["rola", "rolă (folie, plasă, izolație)", "Rolă", ["folie", "plasa", "Rolle", "Folie"]],
+    ["altul", "altceva", "", []],
+]
+MAT_MAT = [
+    ["lemn", "lemn masiv (molid, pin, fag, stejar)", "lemn", ["molid", "pin", "brad", "fag", "stejar", "Holz", "Fichte", "Kiefer", "Buche", "Eiche"]],
+    ["osb", "OSB", "OSB", ["Grobspan", "OSB3"]],
+    ["pal", "PAL, PAL melaminat", "PAL", ["melaminat", "Spanplatte", "Spanplatten"]],
+    ["mdf", "MDF, HDF", "MDF", ["HDF", "pfl", "Hartfaser"]],
+    ["placaj", "placaj, multiplex", "placaj", ["multiplex", "Sperrholz", "Multiplex"]],
+    ["rigips", "gips-carton (rigips)", "rigips", ["gips", "carton", "Gipskarton", "Trockenbau"]],
+    ["aluminiu", "aluminiu", "aluminiu", ["alu", "Aluminium"]],
+    ["otel", "oțel", "oțel", ["fier", "metal", "Stahl", "Eisen"]],
+    ["zincat", "oțel zincat", "zincat", ["galvanizat", "verzinkt"]],
+    ["inox", "inox", "inox", ["Edelstahl", "rostfrei", "V2A"]],
+    ["cupru", "cupru, alamă", "cupru", ["alama", "Kupfer", "Messing"]],
+    ["pvc", "PVC, plastic", "PVC", ["plastic", "Kunststoff"]],
+    ["plexi", "plexiglas, policarbonat", "plexi", ["plexiglas", "policarbonat", "Acrylglas", "Polycarbonat"]],
+    ["sticla", "sticlă", "sticlă", ["Glas"]],
+    ["izolatie", "izolație (polistiren, vată)", "izolație", ["polistiren", "vata", "XPS", "EPS", "Styropor", "Dämmung", "Mineralwolle"]],
+    ["altul", "altul", "", []],
+]
+HW_WHAT = [
+    ["surub_lemn", "șurub pentru lemn, PAL (Spax)", "Șuruburi lemn", ["surub", "suruburi", "Spax", "autofiletant", "Holzschraube", "Spanplattenschraube", "Schrauben"]],
+    ["surub_metric", "șurub metric (cu piuliță)", "Șuruburi metrice", ["surub", "suruburi", "Maschinenschraube", "Zylinderschraube", "Sechskantschraube", "Schrauben"]],
+    ["surub_tabla", "șurub pentru tablă, autoforant", "Șuruburi autoforante", ["surub", "suruburi", "Blechschraube", "Bohrschraube", "Schrauben"]],
+    ["surub_rigips", "șurub pentru rigips", "Șuruburi rigips", ["surub", "suruburi", "Schnellbauschraube", "Trockenbauschraube", "Schrauben"]],
+    ["piulita", "piuliță", "Piulițe", ["piulite", "Mutter", "Muttern"]],
+    ["saiba", "șaibă", "Șaibe", ["saibe", "grower", "Unterlegscheibe", "Scheiben"]],
+    ["diblu", "diblu", "Dibluri", ["dibluri", "Dübel", "Duebel"]],
+    ["ancora", "ancoră, conexpand", "Ancore", ["conexpand", "Anker", "Schwerlastanker"]],
+    ["cui", "cui", "Cuie", ["cuie", "Nagel", "Nägel"]],
+    ["nit", "nit", "Nituri", ["nituri", "Niete", "Popniete"]],
+    ["carlig", "cârlig, inel, agățătoare", "Cârlige", ["carlige", "inel", "Haken", "Öse"]],
+    ["balama", "balama", "Balamale", ["balamale", "Scharnier", "Topfband"]],
+    ["coltar", "colțar, plăcuță, vinclu", "Colțare", ["coltare", "vinclu", "placuta", "Winkelverbinder", "Lochplatte"]],
+    ["glisiera", "glisieră", "Glisiere", ["glisiere", "Schubladenauszug", "Auszug"]],
+    ["maner", "mâner, buton", "Mânere", ["manere", "buton", "Griff", "Knopf"]],
+    ["colier", "colier, bridă", "Coliere", ["coliere", "brida", "Schelle", "Rohrschelle", "Kabelbinder"]],
+    ["altul", "altceva", "", []],
+]
+HW_HEAD = [
+    ["pz", "Pozidriv (PZ)", "PZ", ["pozidriv"]],
+    ["ph", "Phillips (PH)", "PH", ["phillips", "cruce"]],
+    ["torx", "Torx (TX)", "Torx", ["tx", "stea"]],
+    ["imbus", "imbus", "imbus", ["inbus", "allen", "Innensechskant"]],
+    ["hex", "hexagonal", "cap hexagonal", ["hexagonal", "Sechskant"]],
+    ["plat", "drept (−)", "cap drept", ["Schlitz"]],
+    ["altul", "altul", "", []],
+]
+HW_FINISH = [
+    ["zincat", "zincat", "zincat", ["galvanizat", "verzinkt"]],
+    ["inox", "inox (A2, A4)", "inox", ["A2", "A4", "Edelstahl", "rostfrei"]],
+    ["negru", "negru, fosfatat", "negru", ["schwarz", "phosphatiert"]],
+    ["galben", "zincat galben", "zincat galben", ["gelb verzinkt"]],
+    ["alama", "alamă", "alamă", ["Messing"]],
+    ["altul", "altul", "", []],
+]
+TOOL_WHAT = [
+    ["manuala", "sculă de mână", "", ["unealta", "unelte", "Werkzeug", "Handwerkzeug"]],
+    ["electrica", "sculă electrică", "", ["electrica", "Elektrowerkzeug", "Maschine"]],
+    ["acumulator", "acumulator, încărcător", "", ["acumulator", "acumulatori", "baterie", "incarcator", "Akku", "Ladegerät"]],
+    ["accesoriu", "accesoriu: burghiu, bit, disc, pânză", "", ["burghiu", "burghie", "bit", "biti", "disc", "discuri", "panza",
+                                                            "Bohrer", "Bits", "Trennscheibe", "Sägeblatt"]],
+    ["masura", "de măsurat, de marcat", "", ["ruleta", "nivela", "metru", "Wasserwaage", "Zollstock", "Maßband"]],
+    ["altul", "altceva", "", []],
+]
+TOOL_FOR = [
+    ["lemn", "lemn", "", ["Holz"]],
+    ["metal", "metal", "", ["Metall", "Stahl"]],
+    ["beton", "beton, zidărie", "", ["zidarie", "caramida", "Beton", "Stein", "Mauerwerk"]],
+    ["faianta", "faianță, gresie", "", ["gresie", "Fliesen", "Keramik"]],
+    ["universal", "universal", "", []],
 ]
 
 KINDS = {
@@ -112,6 +202,52 @@ KINDS = {
             {"k": "length", "label": "Lungime", "placeholder": "1 m, 30 cm"},
             {"k": "spec", "label": "Putere, viteză", "placeholder": "100 W, USB 3.2, HDMI 2.1, Cat 6"},
             {"k": "for_device", "label": "Merge cu", "placeholder": "telefon, laptop, imprimantă"},
+        ],
+    },
+    # 1.5.8: boards, panels, profiles, tubes. The size goes to the item's size, written the same way (2500×1250×18,
+    # 20×20×2): the search finds „osb 18” and „20x20”; the name is made from what it is, the material and the size.
+    "material": {
+        "label": "Materiale: plăci, lemn, profile",
+        "size_hint": "2500×1250×18 · 20×20×2 · Ø22×1",
+        "fields": [
+            {"k": "what", "label": "Ce e", "type": "select", "options": MAT_WHAT},
+            {"k": "mat", "label": "Material", "type": "select", "options": MAT_MAT},
+            {"k": "length", "label": "Lungime", "placeholder": "3 m, 250 cm"},
+            {"k": "finish", "label": "Culoare, finisaj", "placeholder": "alb, stejar, eloxat"},
+        ],
+    },
+    # 1.5.8: screws, nuts, plugs, hinges: the size (4×40, M6×30), the head, zinc or stainless; „puțin” puts it on the
+    # shopping list (nobody counts screws: the box is full, half full or nearly empty)
+    "feronerie": {
+        "label": "Șuruburi, feronerie",
+        "size_hint": "4×40, M6×30, Ø8",
+        "fields": [
+            {"k": "what", "label": "Ce e", "type": "select", "options": HW_WHAT},
+            {"k": "head", "label": "Cap", "type": "select", "options": HW_HEAD},
+            {"k": "finish", "label": "Material", "type": "select", "options": HW_FINISH},
+            {"k": "level", "label": "Cât a rămas", "type": "select",
+             "options": [["plin", "plin"], ["jumatate", "pe jumătate"], ["putin", "puțin, de luat"]], "ai": False},
+        ],
+    },
+    # 1.5.8: hand and power tools, their batteries and chargers, drill bits, discs, blades: which battery a tool takes
+    # (one battery fits all the tools of its series) and the size of an accessory
+    "scula": {
+        "label": "Scule, accesorii",
+        "size_hint": "Ø 8 mm, 125 mm, PH2",
+        "fields": [
+            {"k": "what", "label": "Ce e", "type": "select", "options": TOOL_WHAT},
+            {"k": "battery", "label": "Acumulator", "placeholder": "ex. 18 V Bosch"},
+            {"k": "for_what", "label": "Pentru", "type": "select", "options": TOOL_FOR},
+        ],
+    },
+    # 1.5.8: food in jars and other food kept for later (jam, cheese, lard, preserves): what is inside is its name;
+    # from whom, when it was put there, and until about when it is good (the reminder comes as for anything that expires)
+    "aliment": {
+        "label": "Alimente, borcane",
+        "size_hint": "370 ml, 720 ml, 1 kg",
+        "fields": [
+            {"k": "from", "label": "De la cine", "placeholder": "făcut acasă, cumpărat, primit"},
+            {"k": "made", "label": "Pus pe", "type": "date"},
         ],
     },
     "chimice": {
@@ -204,7 +340,7 @@ KINDS = {
 }
 TASK = "lucrare"
 
-CONDITIONS = [["", "funcționează"], ["de rezervă", "de rezervă (piesă de schimb)"], ["incomplet", "incomplet, lipsește ceva"],
+CONDITIONS = [["", "funcționează"], ["de rezervă", "de rezervă"], ["incomplet", "incomplet"],
               ["de verificat", "de verificat"], ["de reparat", "de reparat"], ["defect", "defect"],
               ["pentru piese", "pentru piese"], ["de vândut", "de vândut"], ["de aruncat", "de aruncat"]]
 NOT_USABLE = {"defect", "pentru piese", "de aruncat"}
@@ -329,6 +465,98 @@ def infer_cable(name):
     return x
 
 
+# 1.5.8: a size is written one way, so the search finds it however it was typed: „20 x 20 x 2” → „20×20×2”,
+# „m6x30” → „M6×30”, „4.5x50” → „4,5×50”, „ø 8” → „Ø8”, „18mm” → „18 mm”. The same rules are in app.js (sizeNorm).
+SIZE_KINDS = {"material", "feronerie", "scula"}
+_DIM_X = re.compile(r"(?<=\d)\s*[xX*×]\s*(?=[\dMmØø⌀])")
+
+
+def clean_size(v) -> str:
+    s = " ".join(str(v or "").split())
+    s = _DIM_X.sub("×", s)
+    s = re.sub(r"(?<=\d)\.(?=\d)", ",", s)
+    s = re.sub(r"\bm(?=\d)", "M", s)
+    s = re.sub(r"[øØ⌀]\s*(?=\d)", "Ø", s)
+    s = re.sub(r"(?<=\d)(mm|cm)\b", r" \1", s)
+    return s[:60]
+
+
+_NUM = r"\d+(?:[.,]\d+)?"
+_DIMS = re.compile(rf"(?:[øØ⌀]\s*)?{_NUM}(?:\s*[x×*]\s*{_NUM})+|[øØ⌀]\s*{_NUM}")
+_THICK = re.compile(rf"\b({_NUM})\s*mm\b")
+_LEN = re.compile(rf"\b({_NUM})\s*(m|cm|metri|metru)\b")
+_MAT_HEAD = [   # the first word of the name: what it is
+    (r"plac[aie]", "placa"), (r"scandur\w*", "scandura"), (r"(?:rigl|sipc|grind)\w*", "rigla"), (r"cornier\w*", "profil_l"),
+    (r"profil\w*\s+(?:in\s+)?l\b", "profil_l"), (r"profil\w*\s+(?:in\s+)?u\b", "profil_u"),
+    (r"profil\w*\s+(?:in\s+)?t\b", "profil_t"), (r"profil\w*", "profil"),
+    (r"tea?v\w*\s+(?:patrat|dreptunghi|rectangular)\w*", "teava_p"), (r"tea?v\w*", "teava_r"), (r"platband\w*", "platbanda"),
+    (r"(?:bar[aei]|tij[aei])\b", "bara"), (r"tabl[aei]\b", "tabla"), (r"rol[aei]\b", "rola"),
+]
+_MAT_WORDS = [   # anywhere in the name: the material
+    (r"\bosb", "osb"), (r"\bpal\b", "pal"), (r"\b[mh]df\b", "mdf"), (r"\b(?:placaj|multiplex|sperrholz)", "placaj"),
+    (r"\b(?:rigips|gips)", "rigips"), (r"\bal(?:u|uminiu)\b", "aluminiu"), (r"\binox", "inox"),
+    (r"\b(?:zincat|galvanizat)", "zincat"), (r"\b(?:otel|fier)\b", "otel"), (r"\b(?:cupru|alama)\b", "cupru"),
+    (r"\bpvc\b", "pvc"), (r"\b(?:plexi|policarbonat)", "plexi"), (r"\bsticla\b", "sticla"),
+    (r"\b(?:polistiren|vata|izolatie|xps|eps)\b", "izolatie"), (r"\b(?:lemn|molid|pin|brad|fag|stejar)\b", "lemn"),
+]
+_NOT_MAT = re.compile(r"\b(?:video|de baza|de retea|de sunet|de calcat|de tocat|de surf|de sah|de protectie|portbagaj|magnetic|scolar"
+                      r"|de pescuit|de filament|pentru filament)")
+_HW_HEAD = [
+    (r"surub(?!elni)\w*", "surub"), (r"piulit\w*", "piulita"), (r"saib\w*", "saiba"), (r"dibl\w*", "diblu"), (r"(?:conexpand|ancor)\w*", "ancora"),
+    (r"cui(?:e|ul)?\b", "cui"), (r"nit(?:uri)?\b", "nit"), (r"carlig\w*", "carlig"), (r"balama\w*", "balama"),
+    (r"(?:coltar|vinclu)\w*", "coltar"), (r"glisier\w*", "glisiera"), (r"maner\w*", "maner"), (r"(?:colier|brid[aei])\w*", "colier"),
+]
+_NOT_HW = re.compile(r"\b(?:pescuit|undit|crap|nada|auto|masina|remorc|barc|perl|aur\b|argint|bijuter|extensibil|canapea)")   # a hook for fishing, a boat anchor, a necklace (colier), a corner sofa (colțar)
+_HW_SIZE = re.compile(rf"\bm\s*{_NUM}(?:\s*[x×*]\s*{_NUM})?\b|\b{_NUM}\s*[x×*]\s*{_NUM}\b|[øØ⌀]\s*{_NUM}|\b(?:{_NUM}\s*[-–]\s*)?{_NUM}\s*mm\b")   # 1.5.8: a hose clamp „20-32 mm”
+
+
+def infer_stock(name):
+    """1.5.8: „Placă OSB 12 mm 2500x1250”, „Șuruburi 4x40 Torx inox”, typed or said: (kind, extra, size), or None.
+    A board or a profile needs its material or its size too, so a cutting board or a video card is not taken for one."""
+    t = fold(name).strip()
+    for pat, what in _HW_HEAD:
+        m = re.match(pat, t)
+        if m and not _NOT_HW.search(t):
+            rest = t[m.end():]
+            sz = _HW_SIZE.search(rest)
+            size = clean_size(sz.group(0)) if sz else ""
+            if what == "surub":
+                what = ("surub_tabla" if re.search(r"\b(?:tabla|autoforant)", rest) else "surub_rigips" if "rigips" in rest
+                        else "surub_metric" if re.search(r"\bmetric|^m\d", size.lower()) else "surub_lemn")
+            x = {"what": what}
+            for pat2, k in ((r"\btorx|\btx\s*\d", "torx"), (r"\bpz\s*\d?\b", "pz"), (r"\bph\s*\d?\b", "ph"),
+                            (r"\b(?:imbus|inbus)", "imbus"), (r"\bhexagonal", "hex")):
+                if re.search(pat2, rest):
+                    x["head"] = k
+                    break
+            for pat2, k in ((r"\binox", "inox"), (r"\b(?:zincat|galvanizat)", "zincat"), (r"\balama\b", "alama"), (r"\bnegr", "negru")):
+                if re.search(pat2, rest):
+                    x["finish"] = k
+                    break
+            return "feronerie", x, size
+    what = next((w for pat, w in _MAT_HEAD if re.match(pat, t)), None)
+    mat = next((k for pat, k in _MAT_WORDS if re.search(pat, t)), None)
+    if not what and mat in ("osb", "pal", "mdf", "placaj", "rigips") and re.match(_MAT_WORDS[[k for _, k in _MAT_WORDS].index(mat)][0], t):
+        what = "placa"   # „OSB 12 mm”: a panel
+    if not what or _NOT_MAT.search(t):
+        return None
+    dims, thick = _DIMS.search(t), _THICK.search(t)
+    size = clean_size(dims.group(0)) if dims else ""
+    if thick and (not dims or thick.start() < dims.start() or thick.start() > dims.end()):
+        size = f"{size}×{thick.group(1)}" if size and size.count("×") == 1 and what in ("placa", "scandura", "tabla") \
+            else size or clean_size(thick.group(0))
+    if not size and what == "bara":   # a threaded rod: „Bară filetată M8”
+        m8 = re.search(rf"\bm\s*{_NUM}\b", t)
+        size = clean_size(m8.group(0).replace(" ", "")) if m8 else ""
+    if not mat and not size and not (what == "rola" and re.search(r"\b(?:folie|plasa|banda|membrana)", t)):
+        return None
+    x = {"what": what, **({"mat": mat} if mat else {})}
+    n = _LEN.search(t)
+    if n and not (dims and dims.start() <= n.start() < dims.end()):
+        x["length"] = clean_length(n.group(0).replace("metri", "m").replace("metru", "m"))
+    return "material", x, size
+
+
 def clean_packs(v) -> list:
     """A medicine's boxes: pills left (n) and when full (of), expiry, opening day, batch and serial (from the square code)."""
     out = []
@@ -373,7 +601,7 @@ def clean_ask(v, kind) -> list:
     short answers to tap; "field" = a text field of its kind that the answer fills (the length of a cable)."""
     if kind in ("medicament", "act", "roti"):   # these have their own forms
         return []
-    fields = {f["k"] for f in KINDS.get(kind, {}).get("fields", []) if f.get("type") is None}
+    fields = {f["k"] for f in KINDS.get(kind, {}).get("fields", []) if f.get("type") is None} | {"size"}   # 1.5.8: a board's thickness
     out = []
     for q in (v if isinstance(v, list) else [])[:3]:
         if not isinstance(q, dict):
@@ -422,7 +650,7 @@ def clean(kind, extra):
             if v not in keys:
                 low = {o[0].lower(): o[0] for o in f["options"]} | {o[1].lower(): o[0] for o in f["options"]}
                 low |= {fold(o[2]): o[0] for o in f["options"] if len(o) > 2 and o[2]}   # 1.5.7: „Lightning”, „Type-C”
-                low |= {a: o[0] for o in f["options"] if len(o) > 3 for a in o[3]}
+                low |= {fold(a): o[0] for o in f["options"] if len(o) > 3 for a in o[3]}
                 v = low.get(v.lower()) or low.get(fold(v)) or low.get(conn_norm(fold(v))) or ""
             if not v:
                 continue
@@ -448,8 +676,11 @@ def words(item) -> str:
             v = x.get(f["k"])
             if v in (None, "", False) or f.get("type") in ("car", "ref", "date", "number", "packs"):
                 continue
-            if f.get("type") == "select":
-                v = next((o[1] for o in f["options"] if o[0] == v), v)
+            if f.get("type") == "select":   # its label and, 1.5.8, the other words for it („cornier”, „Spax”, „ethernet”)
+                o = next((o for o in f["options"] if o[0] == v), None)
+                if o and len(o) > 3:
+                    parts += [w for w in o[3] if w not in parts]
+                v = o[1] if o else v
             elif f.get("type") == "check":
                 v = f["label"].split(" (")[0]
             parts.append(str(v))
@@ -460,10 +691,10 @@ def words(item) -> str:
     elif kind == "medicament":   # 1.5.4: „am pastile pentru…”, „ceva pentru…”; 1.5.6: an ointment is no pill
         form = x.get("form") or ""
         parts += ["medicament", "Medikament", MED_WORDS.get(form, MED_WORDS["pastile"]) if form else "pastile tablete Tabletten"]
-    elif kind == "cablu":   # 1.5.7: and each end with the other words used for it („ethernet”, „AUX”)
+    elif kind == "cablu":   # 1.5.7: each end with the other words used for it („ethernet”, „AUX”): above
         parts += ["cablu", "Kabel", "adaptor", "Adapter"]
-        for e in dict.fromkeys((x.get("end1"), x.get("end2"))):
-            parts += CONN_BY_KEY.get(e, ["", "", "", []])[3]
+    elif kind == "aliment":
+        parts += ["mâncare", "aliment", "borcan", "Lebensmittel"]
     elif kind == "act":
         parts += ["act", "document", "hârtie", "Dokument", "Unterlagen"]
         if x.get("date"):

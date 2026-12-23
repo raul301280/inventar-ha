@@ -477,6 +477,11 @@ async def add_to_shopping(name: str) -> bool:
     return True
 
 
+def low_level(it) -> bool:
+    """1.5.8: screws are not counted: the box is full, half full or nearly empty („puțin”)."""
+    return (it.get("kind") or "") == "feronerie" and (it.get("extra") or {}).get("level") == "putin"
+
+
 async def restock_check(iids):
     """Below its minimum (all its places together): on the shopping list, once, until there are enough again."""
     try:
@@ -494,7 +499,8 @@ async def restock_check(iids):
             mins = [i["min_qty"] for i in members if i.get("min_qty")]
             total = sum(int(i.get("qty") or 0) for i in members)
             flagged = any(i.get("restock") for i in members)
-            if mins and members and total < max(mins):
+            low = any(low_level(i) for i in members)   # 1.5.8: a box of screws marked „puțin”
+            if (mins and members and total < max(mins)) or low:
                 if not flagged and await add_to_shopping(members[0]["name"]):
                     for i in members:
                         db.save_item({"id": i["id"], "restock": time.time()}, by="Inventar")
@@ -596,6 +602,12 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
         x = kinds_mod.infer_cable(d["name"])
         if x:   # 1.5.7: „Cablu USB-C la Lightning, 1 m”, typed or said, is a cable with its two ends
             d["kind"], d["extra"] = "cablu", {**x, **(d.get("extra") or {})}
+        else:   # 1.5.8: „Placă OSB 18 mm”, „Șuruburi 4x40 Torx”: a material or screws, with the size
+            s = kinds_mod.infer_stock(d["name"])
+            if s:
+                d["kind"], d["extra"] = s[0], {**s[1], **(d.get("extra") or {})}
+                if s[2] and not d.get("size"):
+                    d["size"] = s[2]
     if "kind" in d or "extra" in d:
         kind = d.get("kind", (old or {}).get("kind") or "")
         extra = d.get("extra", (old or {}).get("extra") or {})
@@ -620,6 +632,8 @@ def clean_item(d: dict, old: dict | None = None) -> dict:
     for k in ("cond", "owner", "size"):
         if k in d:
             d[k] = str(d[k] or "").strip()[:60]
+    if d.get("size") and d.get("kind", (old or {}).get("kind")) in kinds_mod.SIZE_KINDS:
+        d["size"] = kinds_mod.clean_size(d["size"])   # 1.5.8: „20 x 20” and „20×20” are one size
     if "cond_note" in d:
         d["cond_note"] = str(d["cond_note"] or "").strip()[:120]
     if "note" in d:
@@ -711,6 +725,8 @@ def clean_ai_item(x: dict) -> dict:
     x["kind"], x["extra"] = kinds_mod.clean(x.get("kind"), x.get("extra"))
     x["expires"] = kinds_mod._date(x.get("expires"))
     x["size"] = str(x.get("size") or "").strip()[:60]
+    if x["kind"] in kinds_mod.SIZE_KINDS:
+        x["size"] = kinds_mod.clean_size(x["size"])
     return x
 
 
@@ -720,7 +736,8 @@ PLACE_KINDS = {"site", "room", "zone", "cupboard", "shelf", "drawer", "box", "fo
 def clean_place_extra(new, old) -> dict:
     """What a place keeps besides its columns: a bag or a case instead of a box ("form"), how a cupboard or a rack counts
     its shelves and drawers ("order": from the top or from the bottom), where exactly it stands, in words ("spot"),
-    where it is on the front of its cupboard ("col", "row"),
+    where it is on the front of its cupboard ("col", "row"), the letter of a rack ("rack"), the number of a bay of
+    a long rack ("bay") and the side its bay 1 is on ("dir"),
     and where each of its shelves, drawers or boxes is on its photo ("marks": child id → [x %, y %]).
     Only the keys sent change."""
     out = dict(old) if isinstance(old, dict) else {}
@@ -731,6 +748,15 @@ def clean_place_extra(new, old) -> dict:
         out["order"] = "bottom" if new["order"] == "bottom" else "top"
     if "spot" in new:   # where exactly, in words: "în spate, lângă ușa mare"
         out["spot"] = " ".join(str(new["spot"] or "").split())[:80]
+    if "rack" in new:   # 1.5.8: the letter of a rack, for addresses as in a warehouse: A-2-3
+        out["rack"] = re.sub(r"[^A-Z]", "", str(new["rack"] or "").upper())[:2]
+    if "bay" in new:    # 1.5.8: the number of a bay of a long rack
+        try:
+            out["bay"] = int(new["bay"]) if 0 < int(new["bay"]) <= 50 else ""
+        except (TypeError, ValueError):
+            out["bay"] = ""
+    if "dir" in new:    # 1.5.8: bay 1 on the right, looking at the rack (on the left when empty)
+        out["dir"] = "right" if new["dir"] == "right" else ""
     for k in ("col", "row"):   # 1.5.2: where a door, a drawer or a vitrine is on the front of a cupboard (column, from the top)
         if k in new:
             try:
@@ -816,7 +842,7 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
         later(photo_from_barcode(iid, d["ean"]))
     if photo is None and not d.get("tags") and not d.get("id"):
         later(enrich(iid))  # added by voice or by hand: the AI adds search words in the background
-    if d.get("grp") or d.get("min_qty"):
+    if d.get("grp") or d.get("min_qty") or low_level(d):
         later(restock_check([iid]))
     changed()
     return {"id": iid, "item": db.item(iid)}
@@ -1083,7 +1109,7 @@ async def api_bulk(request: Request):
         ids.append(db.save_item(it, by=by))
         if sugg and it.get("location_id") and str(sugg) != str(it["location_id"]):
             db.add_correction(it.get("name", ""), it["tags"], sugg, it["location_id"])
-    later(restock_check([i for i, it in zip(ids, d["items"]) if it.get("grp") or it.get("min_qty")]))
+    later(restock_check([i for i, it in zip(ids, d["items"]) if it.get("grp") or it.get("min_qty") or low_level(it)]))
     changed()
     return {"ids": ids}
 
@@ -1865,10 +1891,17 @@ def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt:
                 continue
             site = db.site_of(l["id"], by_id) or {}
             title = l["theme"] or l["name"]
+            sub = db.path_of(l["parent_id"], by_id)
             if l["kind"] == "folder":   # 1.5.1: a folder's label says what is in it
                 inside = folder_inside(l, locs, _items)
                 title = f"{title}: {inside}" if inside else title
-            cells.append((l["code"], title, db.path_of(l["parent_id"], by_id),
+            addr = db.addr_of(l, by_id)
+            if addr:   # 1.5.8: a level or a bay of a lettered rack: its address big, the rack and the location under it
+                auto = re.fullmatch(r"(?:Raftul|Sertarul|Nivelul|Deschiderea) \d+", l["name"] or "")
+                title = addr if auto else f"{addr} {title}"
+                rack = db.rack_of(l, by_id)[0] or {}
+                sub = " · ".join(x for x in (rack.get("name"), site.get("name")) if x)
+            cells.append((l["code"], title, sub,
                           SITE_COLORS.get((site.get("code") or "").upper(), "#14181C")))
     per = cols * rows
     start = max(1, min(int(start or 1), per))

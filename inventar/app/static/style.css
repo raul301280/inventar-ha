@@ -105,6 +105,7 @@ body:has(.voice) .toast.second{top:calc(16px + env(safe-area-inset-top) + var(--
 details.later>summary{cursor:pointer;padding:4px 0}
 .kf{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .kf .chk,.kf>.muted{grid-column:1/-1}
+.kfs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.kfs>.kf{display:contents}.kf .wide{grid-column:1/-1}
 label.chk{display:flex;gap:10px;align-items:center;font-size:14px;cursor:pointer}
 label.chk input{width:22px;height:22px;accent-color:var(--acc);flex-shrink:0}
 select{font:inherit}
@@ -522,6 +523,26 @@ button.link{border:0;background:none;padding:0;font:inherit;font-size:13px;color
 .front-mini{display:flex;align-items:center;gap:12px;padding:8px 10px;background:var(--card);border:1px solid var(--line2);border-radius:14px;text-decoration:none;color:inherit}
 .r-front .front{height:150px;margin-top:6px}
 .r-step .r-front .front.sm{height:64px;width:96px}
+/* 1.5.8: a long rack from the front: bays side by side, each with its levels from the top down; the address of a level */
+.addr{display:inline-block;font-weight:800;font-size:12.5px;line-height:1.35;padding:0 6px;margin-right:2px;border-radius:6px;border:1.5px solid currentColor;letter-spacing:.03em;font-variant-numeric:tabular-nums;white-space:nowrap;vertical-align:1px}
+.addr.big{font-size:22px;padding:5px 10px;border-width:2px;border-radius:10px;margin-right:0;vertical-align:0}
+.rack{display:flex;gap:4px;padding:6px;border-radius:12px;background:linear-gradient(var(--plank3),var(--plank1));box-shadow:inset 0 0 0 2px var(--plank2);overflow-x:auto}
+.rack.sm{width:124px;height:84px;flex-shrink:0;padding:3px;gap:2px;border-radius:7px;overflow:hidden}
+.rcol{flex:1;min-width:46px;display:flex;flex-direction:column;gap:4px}
+.rack.sm .rcol{min-width:0;gap:2px}
+.rc-h{text-align:center;font-weight:800;font-size:14px;line-height:1.5;color:var(--ink);text-decoration:none}
+.rack.sm .rc-h{font-size:9px;line-height:1.1}
+.rc{position:relative;flex:1;min-height:44px;display:flex;align-items:center;justify-content:center;border-radius:6px;background:var(--card);color:var(--ink);text-decoration:none;font-size:12.5px;box-shadow:inset 0 0 0 1px var(--line),0 2px 0 var(--plank2)}
+.rack.sm .rc{min-height:0;border-radius:2px;box-shadow:inset 0 0 0 1px var(--line)}
+.rc.drawer{background:color-mix(in srgb,var(--card) 80%,var(--plank3))}
+.rc.empty{background:transparent;box-shadow:none;outline:1px dashed var(--line);outline-offset:-1px}
+.rc i{position:absolute;top:3px;right:3px;font-style:normal;font-size:10.5px;font-weight:700;line-height:16px;padding:0 5px;border-radius:99px;background:var(--acc);color:var(--on-acc)}
+.rc.hi,.rcol.hi .rc{background:var(--acc);color:var(--on-acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 45%,transparent);z-index:1}
+.rcol.hi .rc-h{color:var(--acc)}
+.rack.sm .rc.hi,.rack.sm .rcol.hi .rc{animation:fcpulse 1.6s ease-in-out 3}
+@media (prefers-reduced-motion:reduce){.rack.sm .rc.hi,.rack.sm .rcol.hi .rc{animation:none}}
+.r-front .rack{margin-top:6px}
+.r-step .r-front .rack.sm{height:64px;width:96px}
 /* „Forma dulapului”: the editor, one card per column */
 .fe-col{background:var(--card);border:1px solid var(--line2);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}
 .fe-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding-top:8px;border-top:1px solid var(--line2)}

@@ -221,9 +221,25 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
   pe pagina unui lucru și la „Cum ajungi” locul lui e colorat pe desen.
   „Etichete pentru uși și sertare” scoate câte o etichetă pentru fiecare, de lipit
   înăuntru. „Schimbă forma” o modifică oricând; ce are lucruri în el nu se șterge.
+- **Raft lung, ca în depozite:** la „Loc nou” alegi Raft și scrii câte
+  deschideri are (spațiile dintre stâlpi), câte niveluri are fiecare și, dacă
+  are, câte sertare. Raftul primește o literă (A, B…), iar la „Deschiderea 1 e
+  în” alegi capătul de unde numeri (stânga sau dreapta, de obicei dinspre
+  intrare). Se fac singure toate locurile, cu adrese ca în depozite: **A-2-3**
+  e raftul A, deschiderea 2, nivelul 3 de jos. Pe pagina raftului îl vezi
+  desenat din față; pe pagina unui lucru și la „Cum ajungi” căsuța lui e
+  aprinsă. „Copiază” face raftul de vizavi (B), numărat de la același capăt al
+  culoarului. „+ Deschidere” adaugă una ca ultima; un raft care are deja
+  niveluri se împarte din „⋯ Mai mult” › „Raft lung: împarte în deschideri”.
+  „Etichete pentru fiecare nivel” scoate câte o etichetă cu adresa, de lipit pe
+  muchia nivelului. Un raft cu o singură deschidere (de exemplu unul cumpărat,
+  cu sertare) are adrese scurte: A-3 pentru nivelul 3, A-S1 pentru primul
+  sertar. Cauți „A-2-3” sau spui „a doi trei”. Sfat: litera mare pe capătul
+  raftului, numărul deschiderii sus, numerele nivelurilor pe stâlp.
 - **Zonă:** pentru ce nu încape în cutii (cort, mese, scaune), la hală sau în
   garaj. **Plasă/sac** pentru textile, **Husă/geantă** pentru undițe sau scule,
-  **Dosar** pentru acte.
+  **Dosar** pentru acte. Ce n-are nevoie de etichetă (o bicicletă, schiurile,
+  pernele în huse) îl pui direct în zonă, pe raft sau în cameră.
 - **Cutii în cutii:** orice loc poate sta în altul: „Cutie, loc” la „Adaugă
   aici” face un loc nou înăuntru (de exemplu o cutie care stă în sertar). Ca să
   schimbi doar numele sau codul sertarului, folosește „Editează” pe pagina lui. „Mută mai multe” (în „⋯ Mai mult”) mută dintr-o dată lucrurile și
@@ -280,13 +296,41 @@ etichetele:
   tu altul. Căutarea „usb c la lightning” găsește cablul oricum ar fi scris și
   în orice ordine. Mai multe cabluri la fel sunt un singur obiect cu mai multe
   bucăți. Sfat: o cutie „Cabluri”, cu câte o pungă pentru fiecare fel.
+- **Materiale: plăci, lemn, profile:** ce e (placă, scândură, riglă sau grindă,
+  profil L, U sau T, țeavă, bară, platbandă, tablă, rolă), materialul (OSB,
+  PAL, MDF, placaj, lemn masiv, aluminiu, oțel, inox, cupru, PVC…), mărimea
+  (2500×1250×18, 20×20×2, Ø22), lungimea și culoarea sau finisajul. Numele se
+  face singur („Placă OSB 2500×1250×18”) până scrii tu altul. Resturile mici
+  stau împreună, ca un obiect („Resturi OSB”); doar bucățile mari separat.
+- **Șuruburi, feronerie:** ce e (șurub pentru lemn, metric, pentru tablă sau
+  rigips, diblu, ancoră, piuliță, șaibă, cui, nit, balama, colțar…), mărimea
+  (4×40, M6×30), capul (PZ, PH, Torx, imbus, hexagonal), materialul (zincat,
+  inox, alamă) și cât a rămas. La „puțin, de luat” intră singur, o dată, pe
+  lista de cumpărături din Home Assistant; după ce cumperi, pui „plin”.
+- **Scule, accesorii:** sculă de mână sau electrică, acumulator și încărcător,
+  burghiu, bit, disc, pânză, ruletă; acumulatorul (18 V și seria, care merge la
+  toate sculele ei) și pentru ce e (lemn, metal, beton, faianță). La burghie și
+  discuri, mărimea e diametrul.
+- **Alimente, borcane:** gem, zacuscă, brânză, untură, murături. Numele spune ce
+  e înăuntru; mai scrii de la cine e, când l-ai pus (se pune singur azi) și când
+  expiră, cu „3 luni”, „6 luni”, „1 an” sau „2 ani” la o apăsare. Un borcan cu
+  amestec e un singur obiect, cu ce e în el la descriere. Mai multe borcane la
+  fel sunt un obiect cu mai multe bucăți.
+
+**Căutare după mărime:** „osb 18” găsește placa de 18 mm, nu și pe cea de 1800;
+„m6x30” doar M6×30; merg și „profil 20x20”, „4,5x50”, „ø22”, „teava 22” și
+alte cuvinte pentru același lucru: „cornier”, „Spax”, „tx”. Un nume ca „Placă
+OSB 18 mm 2500x1250” sau „Șuruburi 4x40 Torx” primește singur tipul și mărimea,
+scrisă mereu la fel.
 
 Orice obiect are și **stare** (funcționează, de rezervă, incomplet, de verificat,
 de reparat, defect, pentru piese, de vândut, de aruncat), **ce are sau ce
 lipsește** (de exemplu „acumulatorul e defect”), **al cui e**, **mărime** și
 **expiră pe**. Toate se pot căuta, de exemplu „PETG”, „19V”, „defect” sau „36”.
 Într-o cutie sau husă, „Stare la fiecare” le schimbă pe rând; pagina „Stări”
-le arată pe toate.
+le arată pe toate. La materiale, șuruburi și borcane formularul e mai scurt:
+fără stare și fără „Folosit ultima dată”; la materiale, șuruburi și scule nu e
+nici „Expiră pe” (apare dacă are deja o dată).
 
 ### Întrebările de după poză
 

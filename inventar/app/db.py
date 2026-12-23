@@ -226,16 +226,46 @@ class DB:
             return self._row(r) if r else None
 
     def path_of(self, lid, locs=None):
-        """Human path like 'Keller › Raft 2 › K-03 Unelte electrice'."""
+        """Human path like 'Keller › Raft 2 › K-03 Unelte electrice'; a level of a lettered rack says its address:
+        'Hală › Raftul A › Deschiderea 2 › Nivelul 3 (A-2-3)'."""
         locs = locs or {l["id"]: l for l in self.locations()}
         parts, seen = [], set()
         while lid and lid in locs and lid not in seen:
             seen.add(lid)
             l = locs[lid]
             label = l["name"] if l["kind"] != "box" else f"{l['code'] or ''} {l['name']}".strip()
-            parts.append(label)
+            a = self.addr_of(l, locs, bays=False)
+            parts.append(f"{label} ({a})" if a else label)
             lid = l["parent_id"]
         return " › ".join(reversed(parts))
+
+    @staticmethod
+    def rack_of(l, locs):
+        """1.5.8: the rack a level or a bay is on, and the bay (None on a rack of one bay); (None, None) for other places."""
+        if not l or l["kind"] not in ("shelf", "drawer"):
+            return None, None
+        x = lambda d: d.get("extra") or {}
+        p = locs.get(l["parent_id"])
+        if not p or p["kind"] != "shelf" or p.get("level"):
+            return None, None
+        if not l.get("level"):   # a bay: a shelf without a level, with its number, on a rack
+            return (p, l) if l["kind"] == "shelf" and x(l).get("bay") else (None, None)
+        if x(p).get("bay"):
+            r = locs.get(p["parent_id"])
+            return (r, p) if r and r["kind"] == "shelf" and not r.get("level") else (None, None)
+        return p, None
+
+    @classmethod
+    def addr_of(cls, l, locs, bays=True):
+        """1.5.8: the address of a level on a lettered rack, as in a warehouse: 'A-2-3' (rack A, bay 2, level 3), 'A-3' on a
+        rack of one bay, 'A-2-S1' for a drawer, 'A-2' for a bay (when bays); '' for any other place."""
+        r, b = cls.rack_of(l, locs)
+        letter = str(((r or {}).get("extra") or {}).get("rack") or "").upper()
+        if not letter or (not l.get("level") and not bays):
+            return ""
+        cell = (("S" if l["kind"] == "drawer" else "") + str(l["level"])) if l.get("level") else ""
+        bay = (b.get("extra") or {}).get("bay") if b else ""
+        return "-".join(str(v) for v in (letter, bay, cell) if v not in (None, ""))
 
     @staticmethod
     def chain(lid, locs):
