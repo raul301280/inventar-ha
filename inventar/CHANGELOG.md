@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.11
+
+- Câte etichete să iasă: la tipărire alegi „Bucăți” de la 1 la 5 (la mai multe
+  etichete, „Bucăți din fiecare”). Merge la NIIMBOT prin Bluetooth (imprimanta
+  repetă eticheta), prin Home Assistant, la imprimanta PC-ului și pe foaia A4
+  (fiecare etichetă de câte ori ai ales, una lângă alta). Data viitoare pornește
+  iar de la 1.
+- Mai multe lucruri într-o poză: când faci „Cu poză” și în poză sunt mai multe
+  lucruri diferite, aplicația te întreabă dacă le adaugă pe fiecare separat,
+  acolo unde ai ales. Fiecare primește partea lui din poză (decupată), cu numele
+  și cuvintele de căutare puse de AI; „E un singur lucru” păstrează unul.
+- Pe pagina unui loc, în „⋯”: „Mai multe lucruri dintr-o poză”, direct în locul
+  acela, fără altă întrebare.
+- „Grămadă” de pe prima pagină dă acum și ea fiecărui lucru poza lui decupată;
+  pe fiecare rând vezi poza mică a lucrului, ca să știi la ce s-a gândit AI-ul.
+  Fără semnal, ce scrii tu primește toată poza.
+- La medicamente, acte și roți, „Cu poză” rămâne ca până acum.
+
 ## 1.5.10
 
 - Mai multe poze la un obiect, citite toate de AI. Când adaugi un obiect, sub

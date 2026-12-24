@@ -135,30 +135,31 @@ const InvPrint = (() => {
     }
     return client;
   }
-  async function btPrint(labs, c) {
+  const MAX_COPIES = 5;
+  async function btPrint(labs, c, copies = 1) {
     const cl = await btClient(); const N = self.niimbluelib;
     const meta = cl.getModelMetadata() || { dpi: 203, printDirection: 'top', densityMin: 1, densityMax: 5 };
     const cvs = labs.map(l => draw(l, c.size, meta.dpi / 25.4, HEAD_MM));
     const density = Math.min(meta.densityMax || 5, Math.max(meta.densityMin || 1, +c.density || 3));
-    const task = cl.protocol.newPrintTask(cl.getPrintTaskType() || 'B1', { totalPages: cvs.length, density, statusPollIntervalMs: 100, statusTimeoutMs: 8000 });
+    const task = cl.protocol.newPrintTask(cl.getPrintTaskType() || 'B1', { totalPages: cvs.length * copies, density, statusPollIntervalMs: 100, statusTimeoutMs: 8000 });
     try {
       await task.printInit();
       for (const cv of cvs) {
-        await task.printPage(N.ImageEncoder.encodeCanvas(cv, N.PageColorType.SingleColor, meta.printDirection || 'top'), 1);
+        await task.printPage(N.ImageEncoder.encodeCanvas(cv, N.PageColorType.SingleColor, meta.printDirection || 'top'), copies);
         await task.waitForPageFinished();
       }
       await task.waitForFinished();
     } finally { try { await task.printEnd(); } catch { } }
   }
-  async function haPrint(labs, c) {
+  async function haPrint(labs, c, copies = 1) {
     for (const l of labs) {
       const png = draw(l, c.size, 8, HEAD_MM).toDataURL('image/png');
-      await api('api/print/ha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ png, density: +c.density || 3 }) });
+      await api('api/print/ha', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ png, density: +c.density || 3, ...(copies > 1 ? { copies } : {}) }) });
     }
   }
-  function pcPrint(labs, c) {
+  function pcPrint(labs, c, copies = 1) {
     const sz = SIZES[c.size] || SIZES['50x30'];
-    const imgs = labs.map(l => draw(l, c.size, 12).toDataURL('image/png'));
+    const imgs = labs.flatMap(l => Array(copies).fill(draw(l, c.size, 12).toDataURL('image/png')));
     const f = document.createElement('iframe'); f.title = 'Etichete'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
     document.body.append(f);
     const d = f.contentDocument;
@@ -182,7 +183,7 @@ const InvPrint = (() => {
     if (!c.method) c.method = hasBt() ? 'bt' : 'pc';
     const ov = document.createElement('div'); ov.className = 'voice psheet'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'Tipărește etichete');
     const blank = opts.blank;
-    let site = blank ? (blank.site || blank.sites[0]?.id) : null, count = blank ? 6 : 0, i = 0;
+    let site = blank ? (blank.site || blank.sites[0]?.id) : null, count = blank ? 6 : 0, i = 0, copies = 1;
     const list = () => blank ? blank.make(site, count) : labs;
     ov.innerHTML = `<div class="v-box">
       <div class="row"><h2 class="grow" data-p="title"></h2><button class="back" data-p="close" aria-label="Închide">✕</button></div>
@@ -190,6 +191,7 @@ const InvPrint = (() => {
       <div class="row" data-p="nav" style="justify-content:center"></div>
       ${blank ? `<div class="kf"><label class="f">Pentru<select data-p="site">${blank.sites.map(s => `<option value="${esc(s.id)}" ${String(s.id) === String(site) ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>
         <label class="f">Câte etichete<input data-p="count" type="number" min="1" max="60" value="${count}" inputmode="numeric"></label></div>` : ''}
+      <div class="f"><span id="p-copies-l" data-p="copies-l">Bucăți</span><div class="seg" role="radiogroup" aria-labelledby="p-copies-l" data-p="copies">${Array.from({ length: MAX_COPIES }, (_, k) => `<button type="button" role="radio" data-n="${k + 1}">${k + 1}</button>`).join('')}</div></div>
       <label class="f">Imprimanta<select data-p="method">${Object.entries(METHODS).map(([k, v]) => `<option value="${k}" ${c.method === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>
       <div class="kf" data-p="roll"><label class="f">Eticheta<select data-p="size">${Object.entries(SIZES).map(([k, v]) => `<option value="${k}" ${c.size === k ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>
         <label class="f" data-p="dens">Intensitate<select data-p="density">${[1, 2, 3, 4, 5].map(d => `<option value="${d}" ${+c.density === d ? 'selected' : ''}>${d}${d === 3 ? ' (normal)' : d === 5 ? ' (cea mai închisă)' : ''}</option>`).join('')}</select></label></div>
@@ -200,6 +202,9 @@ const InvPrint = (() => {
     const paint = async () => {
       const ls = list(); i = Math.min(i, Math.max(0, ls.length - 1));
       $p('title').textContent = ls.length === 1 ? `Eticheta ${ls[0].code}` : `${ls.length} etichete`;
+      const many = blank || ls.length > 1, total = ls.length * copies;
+      $p('copies-l').textContent = many ? 'Bucăți din fiecare' : 'Bucăți';
+      ov.querySelectorAll('[data-p="copies"] [data-n]').forEach(b => { const on = +b.dataset.n === copies; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
       const a4 = c.method === 'a4';
       $p('roll').style.display = a4 ? 'none' : ''; $p('dens').style.display = ['bt', 'ha'].includes(c.method) ? '' : 'none';
       const src = ls[i] ? draw(ls[i], c.size, c.method === 'pc' ? 12 : 8, c.method === 'pc' ? 0 : HEAD_MM) : null;
@@ -208,7 +213,7 @@ const InvPrint = (() => {
       else cv.style.display = 'none';
       $p('nav').innerHTML = ls.length > 1 && !a4 ? `<button class="chip" data-p="prev" aria-label="Eticheta dinainte">‹</button><span class="small">${i + 1} din ${ls.length}: ${esc(ls[i].code)}</span><button class="chip" data-p="next" aria-label="Eticheta următoare">›</button>` : '';
       const go = $p('go'); go.disabled = !ls.length;
-      go.textContent = a4 ? 'Deschide foaia A4' : ls.length > 1 ? `Tipărește ${ls.length}` : 'Tipărește';
+      go.textContent = a4 ? 'Deschide foaia A4' : total > 1 ? `Tipărește ${total}` : 'Tipărește';
       const hint = $p('hint');
       if (c.method === 'bt') hint.textContent = hasBt()
         ? 'Pornește imprimanta. Prima dată alegi imprimanta din listă; apoi se leagă singură. Merge și fără semnal.'
@@ -223,16 +228,18 @@ const InvPrint = (() => {
       const p = e.target.closest('[data-p]')?.dataset.p;
       if (p === 'close' || e.target === ov) return close();
       if (p === 'prev' || p === 'next') { const n = list().length; i = (i + (p === 'next' ? 1 : n - 1)) % n; return paint(); }
+      if (p === 'copies') { const b = e.target.closest('[data-n]'); if (b) { copies = +b.dataset.n; paint(); } return; }
       if (p !== 'go') return;
       const ls = list(); if (!ls.length) return;
       saveCfg(c);
-      if (c.method === 'a4') { window.open(opts.sheet(ls), '_blank'); opts.done?.(ls); return close(); }
+      if (c.method === 'a4') { const u = opts.sheet(ls); window.open(copies > 1 ? u + (u.includes('?') ? '&' : '?') + 'n=' + copies : u, '_blank'); opts.done?.(ls); return close(); }
       const go = $p('go'); go.disabled = true; go.textContent = 'Se tipărește…';
       try {
-        if (c.method === 'bt') await btPrint(ls, c);
-        else if (c.method === 'ha') await haPrint(ls, c);
-        else await pcPrint(ls, c);
-        close(); toast(c.method === 'pc' ? 'Alege imprimanta de etichete în fereastra de tipărire' : ls.length > 1 ? `Am tipărit ${ls.length} etichete` : `Am tipărit eticheta ${ls[0].code}`, 3500);
+        if (c.method === 'bt') await btPrint(ls, c, copies);
+        else if (c.method === 'ha') await haPrint(ls, c, copies);
+        else await pcPrint(ls, c, copies);
+        const total = ls.length * copies;
+        close(); toast(c.method === 'pc' ? 'Alege imprimanta de etichete în fereastra de tipărire' : total > 1 ? `Am tipărit ${total} etichete${ls.length === 1 ? ' ' + ls[0].code : ''}` : `Am tipărit eticheta ${ls[0].code}`, 3500);
         opts.done?.(ls);
       } catch (err) { $p('hint').textContent = err.message || String(err); go.disabled = false; go.textContent = 'Încearcă din nou'; }
     });
@@ -246,5 +253,5 @@ const InvPrint = (() => {
     if (c.method === 'bt') niimKit().catch(() => { });   // ready before the click: Bluetooth asks for the printer only right after a tap
     paint();
   }
-  return { open, draw, cfg, SIZES, METHODS, qrKit, niimKit, hasBt };
+  return { open, draw, cfg, SIZES, METHODS, MAX_COPIES, qrKit, niimKit, hasBt };
 })();
