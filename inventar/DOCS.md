@@ -34,6 +34,15 @@ Un obiect poate avea mai multe poze (altă parte, eticheta, accesoriile). Pe
 pagina obiectului alegi poza principală sau ștergi una. Fără semnal, poza
 așteaptă în telefon, micșorată, și pleacă singură când revine netul.
 
+AI-ul citește toate pozele unui obiect, până la 6. Când îl adaugi, „+ Poză”
+de sub poză mai face una: eticheta, plăcuța cu date (model, putere, număr de
+serie) sau spatele. Ce citește clar acolo apare la „Citit din poze”, unde
+schimbi sau ștergi; se vede în listă, se caută și îl știe Jarvis. O poză pusă
+mai târziu pe pagina obiectului e citită și ea, cu celelalte: AI-ul completează
+doar ce lipsește, nu schimbă ce ai scris tu. În „⋯” la obiect, „AI-ul citește
+iar pozele” face asta oricând. La „Lucruri pe rând”, „+ Poză” mai face o poză
+lucrului de dinainte.
+
 ## Vocea
 
 Pe prima pagină apeși microfonul și spui „adaugă maus în cutia H-03” sau „unde

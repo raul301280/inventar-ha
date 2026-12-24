@@ -412,7 +412,7 @@ def kinds_prompt(kinds):
     return "\n".join(lines)
 
 IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat UN obiect pe care vrea să-l depoziteze.
-1. Recunoaște obiectul. Nume scurt și clar în română (ex. "Bormașină Bosch cu acumulator 18V"), o descriere de o propoziție,
+{photos}1. Recunoaște obiectul. Nume scurt și clar în română (ex. "Bormașină Bosch cu acumulator 18V"), o descriere de o propoziție,
    5-10 etichete de căutare, o categorie.
 2. Dacă face parte dintr-un set cu ceva deja inventariat (vezi conținutul cutiilor) sau e un accesoriu (încărcător, acumulator,
    telecomandă, cablu specific), dă numele setului în "set" (ex. "Bormașină Bosch 18V"); altfel "".
@@ -610,6 +610,24 @@ Pentru prima pagină a fiecărui act scrie în "doc" ce e actul, citit de pe toa
 Ce nu se vede clar lași gol; nu inventa.
 Răspunde DOAR cu JSON:
 {{"pages": [{{"p": 1, "new": true, "blank": false, "dup": false, "doc": {{"name": "", "doctype": "", "from": "", "date": "", "amount": null, "ref": "", "keep": "", "expires": "", "cancel_by": "", "description": "", "tags": [], "car": null, "folder": null, "new_folder": ""}}}}, {{"p": 2, "new": false}}]}}"""
+
+# 1.5.10: several photos of the same thing, and what is read on its label or rating plate
+LABEL_FACTS = ('Ce citești clar pe o etichetă sau pe plăcuța cu date și nu are câmp la tipul lui (model, număr de serie, putere, '
+               'tensiune, capacitate, an de fabricație) pune în extra "facts", ex. [{"k": "model", "v": "GSR 18V-55"}, '
+               '{"k": "putere", "v": "1.500 W"}], cel mult 6, doar ce se citește clar. La medicamente, acte și roți: fără "facts".\n')
+
+
+def photos_line(n: int, facts: bool = True) -> str:
+    """The line about the photos: one, or several of the same thing seen from different sides, read together."""
+    if n > 1:
+        line = (f"Ai {n} poze ale aceluiași obiect, din părți diferite (față, spate, eticheta, plăcuța cu date, accesoriile): "
+                "folosește-le pe toate pentru marcă, model, culoare și ce scrie pe el.\n")
+    elif n == 1:
+        line = "Ai și o poză a obiectului: folosește-o pentru marcă, model, culoare și ce scrie pe el.\n"
+    else:
+        return ""
+    return line + (LABEL_FACTS if facts else "")
+
 
 ENRICH = """Ești asistentul de inventar al casei. Utilizatorul a adăugat în inventar obiectul „{name}”{more}.
 {photo}{naming}Completează ce trebuie ca să fie găsit ușor la căutare (și când îl caută în germană sau engleză) și ca să se știe ce fel de obiect e.

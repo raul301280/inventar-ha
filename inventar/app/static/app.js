@@ -195,7 +195,7 @@ function applyLocal(op) {
   const d = op.data;
   if (op.t === 'item') {
     const id = 'tmp-' + d.client_id;
-    if (!S.items.find(i => i.id === id || i.client_id === d.client_id)) S.items.unshift({ ...d, id, _thumb: op.thumbUrl, created: Date.now() / 1000, updated: Date.now() / 1000 });
+    if (!S.items.find(i => i.id === id || i.client_id === d.client_id)) S.items.unshift({ ...d, id, _thumb: op.thumbUrl, ...(op.moreThumbs?.length ? { _photos: [...op.moreThumbs] } : {}), created: Date.now() / 1000, updated: Date.now() / 1000 });
   } else if (op.t === 'patch') {
     const it = itemOf(op.id); if (it) Object.assign(it, d);
   } else if (op.t === 'del') {
@@ -246,6 +246,7 @@ async function flush() {
       if (d.extra?.marks) d.extra = { ...d.extra, marks: Object.fromEntries(Object.entries(d.extra.marks).map(([k, v]) => [String(fix(k)), v])) };
       if (op.t === 'item') {
         const fd = new FormData(); fd.append('data', JSON.stringify(d)); if (op.blob) fd.append('photo', op.blob, 'p.jpg');
+        (op.more || []).forEach((b, i) => fd.append('more', b, `m${i}.jpg`));   // 1.5.10: its other photos, read together with the first
         const r = await api('api/items', { method: 'POST', body: fd }); idmap['tmp-' + d.client_id] = r.id;
       } else if (op.t === 'file') {   // 1.5.9: a PDF from mail
         const fd = new FormData(); fd.append('data', JSON.stringify(d)); fd.append('file', op.blob, d.filename || 'act.pdf');
@@ -277,7 +278,7 @@ async function flush() {
         toast(rd.error ? 'Bonul e salvat, dar AI-ul nu l-a putut citi' : 'Bon citit: ' + [rd.shop, rd.price != null ? rd.price + ' €' : '', rd.date].filter(Boolean).join(' · '), 5000);
       } else if (op.t === 'iphoto') {
         const id = fix(op.id); if (String(id).startsWith('tmp-')) continue;
-        const fd = new FormData(); fd.append('photo', op.blob, 'p.jpg');
+        const fd = new FormData(); fd.append('photo', op.blob, 'p.jpg'); if (op.read) fd.append('read', '1');   // 1.5.10: the AI reads it with the others
         try { await api(`api/items/${id}/photo`, { method: 'POST', body: fd }); }
         catch (e) { if (e.status !== 404) throw e; }   // the item was deleted meanwhile: drop the photo
       } else if (op.t === 'codes') {
@@ -435,7 +436,7 @@ async function camera(mode, msg, o = {}) {
   const ov = document.createElement('div'); ov.className = 'cam';
   ov.innerHTML = `<video autoplay playsinline muted></video><div class="msg">${esc(msg || '')}</div>
     <div class="ctl"><button class="btn" data-x="close">${burst ? 'Gata' : 'Închide'}</button>${reading ? '<button class="btn" data-x="type">Scriu codul</button>' : '<button class="shutter" data-x="shot" aria-label="Fotografiază"></button>'}${reading ? '<span style="width:88px"></span>'
-      : burst ? '<button class="btn" data-x="page" style="width:88px;padding:0 6px" disabled>+ Pagină</button>' : `<button class="btn" data-x="file" style="width:88px;padding:0 6px">Din fișier</button>`}</div><span class="small cam-count" data-x="count"></span>
+      : burst ? `<button class="btn" data-x="page" style="width:88px;padding:0 6px" disabled>${esc(o.more || '+ Pagină')}</button>` : `<button class="btn" data-x="file" style="width:88px;padding:0 6px">Din fișier</button>`}</div><span class="small cam-count" data-x="count"></span>
     ${o.skip ? `<button class="btn cam-skip" data-x="skip">${esc(o.skip)}</button>` : ''}`;
   document.body.append(ov);
   const v = ov.querySelector('video'); v.srcObject = stream;
@@ -488,7 +489,7 @@ function form(blobs, extra = {}) {
   Object.entries(extra).forEach(([k, v]) => { if (k !== '_multi' && v != null && v !== '' && !String(v).startsWith('tmp-')) fd.append(k, v); });
   return fd;
 }
-const aiIdentify = blob => api('api/ai/identify', { method: 'POST', body: form([blob], { site_id: S.site }) });
+const aiIdentify = blobs => api('api/ai/identify', { method: 'POST', body: form([].concat(blobs), { site_id: S.site }) });   // 1.5.10: several photos of one thing
 const aiTriage = blobs => api('api/ai/triage', { method: 'POST', body: form(blobs, { _multi: 1, site_id: S.site }) });
 const aiScan = (blobs, locationId) => api('api/ai/scan', { method: 'POST', body: form(blobs, { _multi: 1, location_id: locationId, site_id: S.site }) });
 const aiPlan = blobs => api('api/ai/plan', { method: 'POST', body: form(blobs, { _multi: 1 }) });
@@ -1051,13 +1052,14 @@ function vNew() {
   const nbPick = !chosen && p.nb_pick && p.new_box, nbPar = nbPick && loc(p.new_box.parent_id);
   const target = chosen || (nbPick ? null : tl);
   return `<div class="row">${backBtn('#')}<h2 class="grow">Obiect nou</h2>${statusPill()}</div>
-    ${p.thumbUrl ? `<img class="big-photo" src="${esc(p.thumbUrl)}" alt="">` : `<button class="photo-add" data-act="p-photo">${I.cam}<span>Adaugă o poză (opțional)</span></button>`}
-    ${p.loading ? spinner('AI-ul se uită la poză…') : ''}
+    ${p.thumbUrl ? `<img class="big-photo" src="${esc(p.thumbUrl)}" alt="">${morePhotos(p)}` : `<button class="photo-add" data-act="p-photo">${I.cam}<span>Adaugă o poză (opțional)</span></button>`}
+    ${p.loading ? spinner((p.more || []).length ? 'AI-ul se uită la poze…' : 'AI-ul se uită la poză…') : ''}
     ${retryBox(p, 'p-retry')}
     ${p.same_id && itemOf(p.same_id) && !p.sameSeen ? `<div class="sugg" style="border-color:var(--warn)"><b>Pare că îl ai deja</b>${itemCard(itemOf(p.same_id))}
       <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div></div>` : ''}
     ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" data-auto="${esc(autoNameOf(p.kind, p.extra, p.size))}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : p.kind === 'cablu' ? 'se face singur din capete' : ['material', 'feronerie'].includes(p.kind) ? 'se face singur din ce e și mărime' : p.kind === 'aliment' ? 'ce e înăuntru, ex. Gem de caise' : 'ex. Bormașină Bosch'}"></label>
     ${p.loading ? '' : askBox(p)}
+    ${!p.loading && (p.labelFacts || []).length ? `<div class="sugg"><div class="label">Citit din poze</div>${factFields({ extra: { facts: p.labelFacts } })}</div>` : ''}
     <div class="row"><label class="f grow">Descriere<input id="p-desc" value="${esc(p.description || '')}"></label><label class="f" style="width:80px">Buc.<input id="p-qty" type="number" min="1" value="${p.qty || 1}"></label></div>
     <label class="f">Set (lucruri care merg împreună, opțional)<input id="p-set" value="${esc(p.set || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
     <label class="f">De ținut minte (opțional)<input id="p-note" value="${esc(p.note || '')}" placeholder="ex. lipsește un burghiu" autocomplete="off"></label>
@@ -1277,13 +1279,13 @@ const PLACEHOLDER = /^(Act nou, de citit|Lucru nou, de recunoscut)$/;
 async function burstAdd(lid) {
   const l = loc(lid); if (!l) return;
   const docs = isDocPlace(l);
-  const groups = await camera('burst', docs ? 'Fotografiază fiecare act. „+ Pagină” adaugă încă o pagină la actul de dinainte.' : 'Fotografiază fiecare lucru, pe rând. AI-ul le dă nume și le completează.', { hi: docs });
+  const groups = await camera('burst', docs ? 'Fotografiază fiecare act. „+ Pagină” adaugă încă o pagină la actul de dinainte.'
+    : 'Fotografiază fiecare lucru, pe rând. „+ Poză” mai face o poză lucrului de dinainte (eticheta, spatele). AI-ul le dă nume și le completează.', { hi: docs, more: docs ? '+ Pagină' : '+ Poză' });
   if (!Array.isArray(groups) || !groups.length) return;
-  for (const g of groups) {
+  for (const g of groups) {   // 1.5.10: all the photos of one thing in one go, so that the AI reads them together
     const cid = uid(), [first, ...rest] = g;
     await enqueue({ t: 'item', data: { client_id: cid, name: docs ? 'Act nou, de citit' : 'Lucru nou, de recunoscut', qty: 1, tags: '', location_id: l.id, kind: docs ? 'act' : '', extra: {}, auto: true },
-      blob: first, thumbUrl: await blobToDataUrl(await shrink(first, 480, 0.7)) }, () => {});
-    for (const pg of rest) await enqueue({ t: 'iphoto', id: 'tmp-' + cid, blob: pg, thumbUrl: await blobToDataUrl(await shrink(pg, 480, 0.7)) }, () => {});
+      blob: first, more: rest, moreThumbs: await Promise.all(rest.map(async b => blobToDataUrl(await shrink(b, 480, 0.7)))), thumbUrl: await blobToDataUrl(await shrink(first, 480, 0.7)) }, () => {});
   }
   render();
   const n = groups.length, what = docs ? (n === 1 ? 'act' : 'acte') : (n === 1 ? 'lucru' : 'lucruri');
@@ -2083,6 +2085,7 @@ function itemMenu(it) {
     tracked && !loanOf(it) ? mRow(I.swap, 'E împrumutat de la cineva', `data-act="i-borrowed" data-id="${iid}"`) : '',
     it.kind === 'medicament' && realItem(it) ? mRow(I.layers, 'Unește cu alt medicament', `data-act="i-join" data-id="${iid}"`) : '',
     it.kind === 'act' && galList(it).length > 1 ? mRow(I.layers, 'Desparte în două acte', `data-act="pg-split" data-id="${iid}"`) : '',
+    it.photo && !it.extra?.no_ai && !PLACEHOLDER.test(it.name) && !String(it.id).startsWith('tmp-') && !pagesHidden().has(String(it.id)) ? mRow(I.ai, galList(it).length > 1 ? 'AI-ul citește iar pozele' : 'AI-ul citește iar poza', `data-act="i-reread" data-id="${iid}"`) : '',
     mRow(I.trash, 'Șterge', `data-act="i-del" data-id="${iid}"`, 'danger')].join('');
 }
 
@@ -3194,7 +3197,7 @@ function followUp(cids) {
       const it = cur(); const ph = await camera('photo', 'Fotografiază ' + it.name); if (!ph) return;
       const big = await shrink(ph, 1600), thumbUrl = await blobToDataUrl(await shrink(ph, 480, 0.7));
       const keep = [ov.querySelector('#fu-parts').value, ov.querySelector('#fu-note').value, cond];
-      await enqueue({ t: 'iphoto', id: it.id, blob: big, thumbUrl }); paint();
+      await enqueue({ t: 'iphoto', id: it.id, read: 1, blob: big, thumbUrl }); paint();
       ov.querySelector('#fu-parts').value = keep[0]; ov.querySelector('#fu-note').value = keep[1]; cond = keep[2];
       if (cond !== null) ov.querySelectorAll('[data-f=cond]').forEach(x => x.classList.toggle('on', x.dataset.v === cond));
     }
@@ -3589,11 +3592,13 @@ async function startAdd(target, preset) {
   location.hash = '#new'; render();
   if (online()) {
     try {
-      const r = await aiIdentify(blob);
+      const r = await aiIdentify(blob), lf = aiFactsFrom(r);
       if (preset?.extra && (!r.kind || r.kind === preset.kind)) r.extra = { ...(r.extra || {}), ...preset.extra };
       if (preset?.kind && !r.kind) r.kind = preset.kind;
       for (const k of ['expires', 'ean']) if (preset?.[k]) r[k] = preset[k];   // read from a code: exact
-      Object.assign(S.pending, r); S.pending.ai_top = r.suggestions?.[0]?.location_id || null; directPlace(S.pending);
+      Object.assign(S.pending, r); S.pending.labelFacts = lf; S.pending.byAi = Object.fromEntries(AI_TEXT.filter(k => r[k]).map(k => [k, r[k]]));
+      S.pending.factsByAi = Object.fromEntries(lf.map(f => [norm(f.k), f.v]));
+      S.pending.ai_top = r.suggestions?.[0]?.location_id || null; directPlace(S.pending);
     }
     catch (e) { aiFailed(S.pending, e); offlineSuggest(); }
     S.pending.loading = false; if (location.hash === '#new') render();
@@ -3609,18 +3614,65 @@ const retryBox = (o, act) => o.error ? `<div class="sugg" style="border-color:va
 // „Încearcă din nou” on the new item: the same photo again; what was typed meanwhile stays, the AI fills only what is empty
 async function retryIdentify() {
   const p = S.pending; if (!p?.blob || p.loading) return;
-  p.loading = true; p.error = ''; p.retry = false; render();
+  keepPending(p); p.loading = true; p.error = ''; p.retry = false; render();
   try {
-    const r = await aiIdentify(p.blob); if (S.pending !== p) return;
-    for (const k of ['name', 'description', 'set', 'size', 'expires', 'tags', 'ean', 'category']) if (!p[k] && r[k]) p[k] = r[k];
-    if (r.kind && (!p.kind || p.kind === r.kind)) { p.kind = r.kind; p.extra = { ...(r.extra || {}), ...(p.extra || {}) }; }
-    if (r.same_id && !p.same_id) p.same_id = r.same_id;
-    if (r.new_box && !p.new_box) p.new_box = r.new_box;
-    if (!p.target && r.suggestions?.length) { p.suggestions = r.suggestions; p.ai_top = r.suggestions[0].location_id; }
-    if (!p.target) directPlace(p);
+    const r = await aiIdentify(pendBlobs(p)); if (S.pending !== p) return;
+    fillEmpty(p, r);
   } catch (e) { if (S.pending !== p) return; aiFailed(p, e); }
   p.loading = false; if (location.hash === '#new') render();
 }
+/* 1.5.10: more photos of the same thing (its label, the rating plate, the back), up to 6 in all. The AI reads them together;
+   what it reads on a label (model, serial number, power) is shown under „Citit din poze”, and all the photos stay with it. */
+const MORE_PHOTOS = 5;
+const pendBlobs = p => [p.blob, ...(p.more || []).map(m => m.blob)].filter(Boolean);
+function aiFactsFrom(r) { const f = r?.extra?.facts || []; if (r?.extra) delete r.extra.facts; return f; }
+const mergeFacts = (...lists) => lists.flat().filter(f => f?.k && f?.v).reduce((o, f) => o.length < 8 && !o.some(x => norm(x.k) === norm(f.k)) ? [...o, { k: f.k, v: f.v }] : o, []);
+/* the AI's answer for a thing on the form: what is still empty, and what the AI itself wrote before (with more photos it
+   can say it better: the model, the size); what was typed or tapped stays */
+const AI_TEXT = ['name', 'description', 'set', 'size', 'expires', 'tags', 'category'];
+function fillEmpty(p, r) {
+  const lf = aiFactsFrom(r); (p.more || []).forEach(m => { m.seen = true; });   // read together with the first
+  for (const k of AI_TEXT) if (r[k] && (!p[k] || (p.byAi?.[k] != null && p[k] === p.byAi[k]))) { p[k] = r[k]; (p.byAi ||= {})[k] = r[k]; }
+  if (!p.ean && r.ean) p.ean = r.ean;
+  if (r.kind && (!p.kind || p.kind === r.kind)) { p.kind = r.kind; p.extra = { ...(r.extra || {}), ...(p.extra || {}) }; }
+  if (r.same_id && !p.same_id) p.same_id = r.same_id;
+  if (r.new_box && !p.new_box) p.new_box = r.new_box;
+  if (!p.target && r.suggestions?.length) { p.suggestions = r.suggestions; p.ai_top = r.suggestions[0].location_id; }
+  if (!p.target) directPlace(p);
+  if (!(p.ask || []).length && r.ask?.length) p.ask = r.ask;
+  // read on a label: a value the AI gave before and nobody changed takes the newer reading (GSR 18V → GSR 18V-55)
+  const seen = p.factsByAi ||= {}, now = k => lf.find(f => norm(f.k) === norm(k));
+  p.labelFacts = mergeFacts((p.labelFacts || []).map(f => now(f.k) && seen[norm(f.k)] === f.v ? { k: f.k, v: now(f.k).v } : f), lf);
+  for (const f of p.labelFacts) if (now(f.k)?.v === f.v) seen[norm(f.k)] = f.v;
+}
+// what was typed on the form stays when it is drawn again
+function keepPending(p) {
+  if (!$('#p-name')) return;
+  Object.assign(p.extra ||= {}, readKind('p')); Object.assign(p, readCommon('p'));
+  p.name = $('#p-name').value.trim();
+  for (const [k, sel] of [['description', '#p-desc'], ['set', '#p-set'], ['note', '#p-note']]) if ($(sel)) p[k] = $(sel).value.trim();   // a medicine's short form has fewer
+  if ($('#p-qty')) p.qty = +$('#p-qty').value || 1;
+  if ($('#view [data-fact]')) p.labelFacts = readFacts();
+}
+async function addMorePhoto() {
+  const p = S.pending; if (!p || p.loading) return;
+  if (!p.blob) return addPendingPhoto();
+  const act = p.kind === 'act';
+  const blob = await camera('photo', act ? 'Încă o pagină a actului' : 'Încă o poză a lui: eticheta, plăcuța cu date sau spatele', { hi: act }); if (!blob || blob === 'skip' || S.pending !== p) return;
+  keepPending(p);
+  (p.more ||= []).push({ blob, thumbUrl: await blobToDataUrl(await shrink(blob, 480, 0.7)) });
+  if (!online()) { render(); return; }
+  p.loading = true; p.error = ''; p.retry = false; render();
+  try { const r = await aiIdentify(pendBlobs(p)); if (S.pending === p) fillEmpty(p, r); }
+  catch (e) { if (S.pending === p) aiFailed(p, e, ''); }
+  p.loading = false; if (location.hash === '#new') render();
+}
+const morePhotos = p => {
+  const n = (p.more || []).length;
+  return `<div class="pmore">${(p.more || []).map((m, i) => `<span class="pm"><img src="${esc(m.thumbUrl)}" alt=""><button class="pm-x" data-act="p-more-del" data-i="${i}" aria-label="Scoate poza">×</button></span>`).join('')}
+    ${n < MORE_PHOTOS ? `<button class="pm-add" data-act="p-more">${I.cam}<span>+ Poză</span></button>` : ''}
+    ${n ? '' : `<span class="muted small grow">Eticheta, plăcuța cu date sau spatele: AI-ul le citește pe toate.</span>`}</div>`;
+};
 /* 1.5.5: the AI would make a new box in a drawer, on a shelf, in a cupboard: that place itself is offered as well („Direct aici”),
    first when nothing else fits. A new box is a real box with its own label; it is made only when it is chosen. */
 function directPlace(p) {
@@ -3654,7 +3706,7 @@ async function addPendingPhoto() {
   if (!online()) { render(); return; }
   p.loading = true; render();
   try {
-    const r = await aiIdentify(blob);
+    const r = await aiIdentify(blob), lf = aiFactsFrom(r); p.labelFacts = mergeFacts(p.labelFacts || [], lf);
     for (const k of ['name', 'description', 'size', 'expires', 'tags']) if (!p[k] && r[k]) p[k] = r[k];
     if (r.kind && (!p.kind || p.kind === r.kind)) { p.kind = r.kind; p.extra = { ...(r.extra || {}), ...p.extra }; }
     if (!p.target && !p.manual) { p.suggestions = r.suggestions || p.suggestions; p.ai_top = r.suggestions?.[0]?.location_id || null; }
@@ -3675,7 +3727,7 @@ async function savePending() {
   }
   let target = p.target || p.suggestions?.[0]?.location_id; if (!target) return;
   Object.assign(p.extra ||= {}, readKind('p')); Object.assign(p, readCommon('p'));
-  const facts = askFacts(p); if (facts.length) p.extra.facts = facts; else delete p.extra.facts;
+  const facts = mergeFacts(askFacts(p), $('#view [data-fact]') ? readFacts() : p.labelFacts || []); if (facts.length) p.extra.facts = facts; else delete p.extra.facts;
   if (p.kind === 'aliment' && !p.extra.made) p.extra.made = todayIso();   // 1.5.8: „Pus pe”: the day it is added
   const season = { vara: 'de vară', iarna: 'de iarnă', all: 'pentru toate anotimpurile' }[p.extra?.season];
   p.name = $('#p-name').value.trim();   // kept if a question below goes back to the form
@@ -3687,11 +3739,12 @@ async function savePending() {
   }
   const data = { client_id: uid(), name, description: ($('#p-desc')?.value || '').trim(), qty, tags: p.tags || '', set_name: ($('#p-set')?.value || '').trim(), location_id: target,
     kind: p.kind || '', extra: p.extra || {}, cond: p.cond || '', cond_note: p.cond_note || '', owner: p.owner || '', size: p.size || '', expires,
-    note: ($('#p-note')?.value || '').trim(), ean: String(p.ean || '').replace(/\D/g, ''), ...(p.product_photo === false ? { product_photo: false } : {}) };
+    note: ($('#p-note')?.value || '').trim(), ean: String(p.ean || '').replace(/\D/g, ''), ...(p.product_photo === false ? { product_photo: false } : {}),
+    ...((p.more || []).some(m => !m.seen) ? { read: 1 } : {}) };   // 1.5.10: a photo taken without signal: the server's AI reads them all
   if (p.ai_top) data.suggested_location_id = p.ai_top;
   const done = async lid => {
     data.location_id = lid;
-    await enqueue({ t: 'item', data, blob: p.blob, thumbUrl: p.thumbUrl });
+    await enqueue({ t: 'item', data, blob: p.blob, more: (p.more || []).map(m => m.blob), moreThumbs: (p.more || []).map(m => m.thumbUrl), thumbUrl: p.thumbUrl });
     touchRecent(lid); S.pending = null; toast(`Salvat în ${loc(lid)?.code || loc(lid)?.name}`);
     location.hash = '#loc/' + lid;
   };
@@ -4974,9 +5027,10 @@ document.addEventListener('click', async e => {
     case 'i-photo': {
       const act = itemOf(id)?.kind === 'act';
       const ph = await camera('photo', act ? 'Încă o pagină a actului' : 'Încă o poză: altă parte, eticheta, accesoriile', { hi: act }); if (!ph) break;
-      await enqueue({ t: 'iphoto', id, blob: await shrink(ph, act ? 2400 : 1600, act ? 0.85 : 0.82), thumbUrl: await blobToDataUrl(await shrink(ph, 480, 0.7)) }, () => {});
-      const it = S.items.find(x => String(x.id) === String(id)); if (it) (S.galIdx ||= {})[id] = nPhotos(it) - 1;
-      toast(S.online ? 'Poza se trimite' : 'Poza se trimite când revine semnalul'); paintGallery(id); break;
+      const it = S.items.find(x => String(x.id) === String(id)), ai = !it?.extra?.no_ai;
+      await enqueue({ t: 'iphoto', id, read: ai ? 1 : 0, blob: await shrink(ph, act ? 2400 : 1600, act ? 0.85 : 0.82), thumbUrl: await blobToDataUrl(await shrink(ph, 480, 0.7)) }, () => {});
+      if (it) (S.galIdx ||= {})[id] = nPhotos(it) - 1;
+      toast(!S.online ? 'Poza se trimite când revine semnalul' : ai ? 'Poza se trimite. AI-ul o citește și completează ce lipsește.' : 'Poza se trimite', 4000); paintGallery(id); break;
     }
     case 'i-photo-main': case 'i-photo-del': {
       if (!S.online) { toast('Merge doar cu semnal'); break; }
@@ -5073,6 +5127,8 @@ document.addEventListener('click', async e => {
     case 'car-sv-add': { readCarForm(); const pr = SERVICE_PRESETS.find(x => x[0] === id); (S.carDraft.extra.services ||= []).push(pr ? { name: pr[0], ...(pr[1] ? { every_km: pr[1] } : {}), ...(pr[2] ? { every_months: pr[2] } : {}) } : { name: '' }); render(); break; }
     case 'car-sv-rm': readCarForm(); S.carDraft.extra.services.splice(+i, 1); render(); break;
     case 'p-photo': addPendingPhoto(); break;
+    case 'p-more': addMorePhoto(); break;
+    case 'p-more-del': { const p = S.pending; if (!p) break; keepPending(p); p.more.splice(+el.dataset.i, 1); render(); break; }
     case 'p-notsame': if (S.pending) { S.pending.sameSeen = true; render(); } break;
     case 'p-ans': {   // 1.5.7: an answer to one of the AI's questions
       const p = S.pending, q = p?.ask?.[+el.dataset.i]; if (!q) break;
@@ -5158,7 +5214,12 @@ document.addEventListener('click', async e => {
     case 'doc-burst': { const fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));
       if (!fs.length) { toast('Fă întâi un dosar: la sertarul sau dulapul lui, „Cutie, loc” › Dosar', 5000); break; }
       openPicker({ back: '#acte', title: 'În ce dosar pui actele?', prefer: fs, onOk: lid => { location.hash = '#loc/' + lid; burstAdd(lid); } }); break; }
-    case 'i-reread': { el.disabled = true; try { await api(`api/items/${id}/reread`, { method: 'POST' }); await loadSnapshot(); render(); } catch (e) { toast(e.message); el.disabled = false; } break; }
+    case 'i-reread': {
+      el.disabled = true; toast('AI-ul citește pozele…', 15000);
+      try { await api(`api/items/${id}/reread`, { method: 'POST' }); await loadSnapshot(); render(); toast('Gata: am completat ce lipsea', 4000); }
+      catch (e) { toast(e.message); el.disabled = false; }
+      break;
+    }
     case 'car-tires': startAdd(null, { kind: 'roti', extra: { car: loc(id).id } }); break;
     case 'car-dl-add': readCarForm(); (S.carDraft.extra.deadlines ||= []).push({ name: '', due: '' }); render(); break;
     case 'car-dl-rm': readCarForm(); S.carDraft.extra.deadlines.splice(+i, 1); render(); break;

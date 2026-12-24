@@ -593,7 +593,9 @@ def clean_packs(v) -> list:
 def clean_facts(v) -> list:
     """1.5.7: the answers to the AI's questions about a thing („alimentare: baterii AA”), kept whatever its kind."""
     out = []
-    for f in (v if isinstance(v, list) else [])[:8]:
+    for f in (v if isinstance(v, list) else [])[:40]:
+        if len(out) >= 8:   # 1.5.10: eight different ones (the person's answers and what is read on a label), not the first eight given
+            break
         if isinstance(f, dict):
             k, val = " ".join(str(f.get("k") or "").split())[:30], " ".join(str(f.get("v") or "").split())[:80]
             if k and val and k.lower() not in {x["k"].lower() for x in out}:
