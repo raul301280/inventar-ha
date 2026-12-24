@@ -266,14 +266,46 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
 
 ## Acte și dosare
 
-Dulapul cu acte: dulap › sertar › dosar. În dosar apeși „Acte pe rând”
-și fotografiezi fiecare act (mai multe pagini cu „+ Pagină”). AI-ul citește de
-la cine e, data, suma, numărul și cât se păstrează după regulile din Germania
-pentru persoane private: 2 ani (facturi de la meșteri, bonuri, garanții),
-3 ani (extrase, chirie, utilități), 4 ani (taxe, salariu, medicale), 10 ani
-(credite, renovări mari, pensie), pentru totdeauna (certificate, diplome, acte
-de proprietate). „Acte și dosare” are căutare, filtre și lista „Se pot arunca”.
-Pozele actelor rămân pe Home Assistant-ul tău.
+Dulapul cu acte: dulap › raft sau sertar › dosar (biblioraft). Pe pagina
+dosarului apeși **„Răsfoiește”**: camera rămâne deschisă deasupra dosarului.
+Ține telefonul deasupra foii (la un biblioraft deschis, deasupra paginii din
+dreapta), cu toată foaia în cadru. Când foaia stă nemișcată, aplicația face
+singură poza, cu un bip, iar tu întorci foaia. O poză neclară o face din nou
+singură; o pată de lumină o spune, iar „Refă ultima” o face din nou. „Poză
+singură” se poate opri: atunci faci poza cu butonul. Merge și fără semnal:
+paginile pleacă la Home Assistant când revine.
+
+AI-ul citește paginile câte 6: unde începe un act și unde continuă (pagina 2 a
+unei facturi, condițiile de pe verso), de la cine e, data, suma, numărul și cât
+se păstrează după regulile din Germania pentru persoane private: 2 ani (facturi
+de la meșteri, bonuri, garanții), 3 ani (extrase, chirie, utilități), 4 ani
+(taxe, salariu, medicale), 10 ani (credite, renovări mari, pensie), pentru
+totdeauna (certificate, diplome, acte de proprietate). Paginile goale și cele
+fotografiate de două ori merg la coș. Pe ecranul de verificare: „Desparte” și
+„Unește cu cel de sus” când AI-ul a greșit; un act care pare din alt dosar (de
+exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne aici”.
+
+- **Hârtii noi:** la „Acte și dosare”, „Hârtii noi”. Prima dată alegi locul unde
+  se adună (un sertar, o cutie). Le fotografiezi pe rând, la fel, iar aplicația
+  scrie lângă fiecare în ce dosar merge, după actele care sunt deja acolo. Pui
+  foile la locul lor și apeși „Le-am pus unde scrie”. „Alt dosar” schimbă locul
+  unei foi; pentru un dosar nou, întreabă unde stă.
+- **Dosar plin:** „⋯ Mai mult” › „Marchează plin” propune „Facturi 2” lângă el
+  (sau să-l muți într-o cutie de arhivă). Actele noi de acel fel merg apoi în
+  „Facturi 2”, iar paginile celor două dosare se trimit una la alta.
+- **Dosar mutat:** „Mută” pe pagina dosarului (de exemplu în Keller, într-o
+  cutie). Locul de unde a plecat spune 90 de zile „Mutate de aici: … → …”.
+- **PDF din mail:** „PDF din mail” la „Acte și dosare” sau în „⋯ Mai mult” al
+  unui dosar: alegi PDF-urile salvate din mail (sau poze), unul sau mai multe.
+  PDF-ul se păstrează („Deschide PDF-ul”), paginile lui devin pozele actului, iar
+  AI-ul îl pune singur în dosarul lui. Actul e marcat „doar în aplicație”, fără
+  hârtie, și așa îl spune și Jarvis. Un PDF cu parolă se păstrează, dar nu se
+  poate citi.
+- **Acte pe rând:** în „⋯ Mai mult”: câte o poză de act (mai multe pagini cu
+  „+ Pagină”), ca înainte.
+
+„Acte și dosare” are căutare, filtre și lista „Se pot arunca”. Pozele și
+PDF-urile actelor rămân pe Home Assistant-ul tău.
 
 ## Tipuri de obiecte
 

@@ -175,7 +175,7 @@ function useSnapshot(s) {
   if (s.qr_pre != null) self.invQrPre = s.qr_pre;   // what the QR on a label holds before the code (print.js)
   Object.assign(S, { locations: s.locations, items: s.items, ai: s.ai, seasons: s.seasons, reminders: s.reminders || [],
     kinds: s.kinds || {}, conditions: s.conditions || S.conditions, people: s.people || [], profiles: s.profiles || [], meProfile: s.me || '',
-    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '', nextCodes: s.next_codes || {} });
+    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '', nextCodes: s.next_codes || {}, scans: s.scans || [] });
 }
 // pages that open in a new tab (labels, insurance list, table) can't send the header: they get ?p=
 function pageUrl(path, q = {}) {
@@ -219,6 +219,10 @@ function applyLocal(op) {
     if (it) { if (!it.photo && !it._thumb) it._thumb = op.thumbUrl; else (it._photos ||= []).push(op.thumbUrl); }
   } else if (op.t === 'bulk') {
     d.items.forEach(x => { if (!S.items.find(i => i.client_id === x.client_id)) S.items.unshift({ ...x, id: 'tmp-' + x.client_id, location_id: x.location_id || d.location_id, created: Date.now() / 1000 }); });
+  } else if (op.t === 'file') {   // 1.5.9: an act from mail (a PDF): in the list at once, read once it is on the server
+    const id = 'tmp-' + d.client_id;
+    if (!S.items.find(i => i.id === id || i.client_id === d.client_id)) S.items.unshift({ id, client_id: d.client_id, name: d.filename || 'PDF', kind: 'act', qty: 1, tags: '', location_id: d.location_id ?? null,
+      extra: { digital: true }, scan: d.scan, _thumb: op.thumbUrl || '', created: nowS(), updated: nowS() });
   } else if (op.t === 'codes') {   // 1.5.6: blank labels printed: a new box never gets one of their numbers
     for (const c of d.codes || []) { const m = String(c).match(/^([A-Z]{1,3})-(\d{1,4})$/i); if (m) { const k = m[1].toUpperCase(); S.nextCodes = { ...S.nextCodes, [k]: Math.max(S.nextCodes?.[k] || 1, +m[2] + 1) }; } }
   }
@@ -237,12 +241,15 @@ async function flush() {
       if ('parent_id' in d) d.parent_id = fix(d.parent_id);
       if ('trip_to' in d) d.trip_to = fix(d.trip_to);
       if ('suggested_location_id' in d) { d.suggested_location_id = fix(d.suggested_location_id); if (String(d.suggested_location_id).startsWith('tmp-')) delete d.suggested_location_id; }
-      if (d.extra) for (const k of ['car', 'doc', 'folder']) if (d.extra[k] != null) d.extra = { ...d.extra, [k]: fix(d.extra[k]) };
+      if (d.extra) for (const k of ['car', 'doc', 'folder', 'to', 'prev', 'was_in']) if (d.extra[k] != null) d.extra = { ...d.extra, [k]: fix(d.extra[k]) };
       if (Array.isArray(d.extra?.log)) d.extra = { ...d.extra, log: d.extra.log.map(e => e.doc != null ? { ...e, doc: fix(e.doc) } : e) };
       if (d.extra?.marks) d.extra = { ...d.extra, marks: Object.fromEntries(Object.entries(d.extra.marks).map(([k, v]) => [String(fix(k)), v])) };
       if (op.t === 'item') {
         const fd = new FormData(); fd.append('data', JSON.stringify(d)); if (op.blob) fd.append('photo', op.blob, 'p.jpg');
         const r = await api('api/items', { method: 'POST', body: fd }); idmap['tmp-' + d.client_id] = r.id;
+      } else if (op.t === 'file') {   // 1.5.9: a PDF from mail
+        const fd = new FormData(); fd.append('data', JSON.stringify(d)); fd.append('file', op.blob, d.filename || 'act.pdf');
+        const r = await api('api/acts/file', { method: 'POST', body: fd }); idmap['tmp-' + d.client_id] = r.id;
       } else if (op.t === 'patch') {
         const id = fix(op.id); if (String(id).startsWith('tmp-')) continue;
         await api('api/items/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
@@ -421,7 +428,9 @@ async function camera(mode, msg, o = {}) {
   }
   if (!canStream() || (desk() && !(await hasCam()))) return noCam(false);
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }); }
+  // 1.5.9: o.hi: papers, read later by the AI: the camera's full size (4K where it has it), kept at 2400 px
+  const side = o.hi ? 2400 : 1600, qual = o.hi ? 0.85 : 0.82;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: o.hi ? 3840 : 1920 }, height: { ideal: o.hi ? 2160 : 1080 } }, audio: false }); }
   catch { toast('Nu am acces la cameră', 2500); return noCam(true); }
   const ov = document.createElement('div'); ov.className = 'cam';
   ov.innerHTML = `<video autoplay playsinline muted></video><div class="msg">${esc(msg || '')}</div>
@@ -442,14 +451,14 @@ async function camera(mode, msg, o = {}) {
       const x = e.target.closest('[data-x]')?.dataset.x;
       if (x === 'skip') finish('skip');
       if (x === 'close') finish(mode === 'frames' && frames.length ? frames : burst && groups.length ? groups : null);
-      if (x === 'shot' && burst) { flash(); groups.push([await shrink(v, 1600)]); count(); }
-      if (x === 'page' && burst && groups.length) { flash(); groups[groups.length - 1].push(await shrink(v, 1600)); count(); }
+      if (x === 'shot' && burst) { flash(); groups.push([await shrink(v, side, qual)]); count(); }
+      if (x === 'page' && burst && groups.length) { flash(); groups[groups.length - 1].push(await shrink(v, side, qual)); count(); }
       if (x === 'type') { const c = (await ask(CODE_ASK[mode]))?.trim(); if (c) finish(c); }
       if (x === 'file') {   // a PC without a camera, or a photo taken earlier
         const f = await pickFiles({ multiple: mode === 'frames', capture: false }); if (!f.length) return;
         finish(mode === 'frames' ? [...frames, ...f] : f[0]);
       }
-      if (x === 'shot' && mode === 'photo') finish(await shrink(v, 1600));
+      if (x === 'shot' && mode === 'photo') finish(await shrink(v, side, qual));
       if (x === 'shot' && mode === 'frames') {
         const btn = e.target;
         if (!timer) {
@@ -843,6 +852,7 @@ function kindLine(it) {
     const ku = keepUntil(it); p.push(x.keep === 'mereu' ? 'se păstrează mereu' : ku ? (ku < todayIso() ? 'poate fi aruncat' : 'se păstrează până în ' + ku.slice(0, 4)) : '');
     if (x.cancel_by) p.push('de reziliat până pe ' + fmtDate(x.cancel_by));
     if (x.phone) p.push('tel. ' + x.phone);
+    if (x.digital) p.push('doar în aplicație');
     const c = x.car != null && loc(x.car); if (c) p.push('pentru ' + carName(c));
   } else if (it.kind === 'lucrare') {
     p.push(x.type === 'idee' ? 'idee' : optLabel('lucrare', 'prio', x.prio), x.status && x.status !== 'de_facut' ? optLabel('lucrare', 'status', x.status) : '',
@@ -1156,8 +1166,8 @@ function vLoc(id) {
   const l = loc(id); if (!l) return `<div class="row">${backBtn()}<h2>Locul nu există</h2></div>`;
   if (l.kind === 'car') return vCar(l);
   touchRecent(l.id);
-  const docs = isDocPlace(l), lid = esc(l.id);
-  const items = S.items.filter(i => String(i.location_id) === String(l.id))
+  const docs = isDocPlace(l), lid = esc(l.id), hid = pagesHidden();
+  const items = S.items.filter(i => String(i.location_id) === String(l.id) && !hid.has(String(i.id)))
     .sort((a, b) => docs ? String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || b.created - a.created : 0);
   const kids = kidsOf(l.id), stack = stackOf(l), bays = baysOf(l), other = kids.filter(k => !stack.includes(k) && !isFront(k) && !bays.includes(k));
   const front = l.kind === 'cupboard' ? frontCells(l) : [], fstep = frontStep(l.id), rstep = !isRack(l) && rackStep(l.id);   // 1.5.2: drawn from the front
@@ -1183,8 +1193,10 @@ function vLoc(id) {
     ${rstep ? rackMini(rstep, '#loc/' + rackAt(rstep).rack.id) : ''}
     ${l.trip_to ? `<div class="small">Pe lista de drum: du în <b>${esc(pathOf(l.trip_to))}</b></div>` : ''}
     ${l.kind === 'site' ? '' : expiryBlock(l)}
-    ${sel ? '' : `<div class="label">Adaugă aici</div><div class="adds">${docs
-      ? `<button class="btn pri" data-act="l-burst" data-id="${lid}">${I.layers}<span>Acte pe rând</span></button><button class="btn" data-act="l-add" data-id="${lid}">${I.cam}<span>Un act</span></button>`
+    ${docs || l.extra?.inbox ? scansBanner(l) : ''}${l.extra?.inbox ? `<div class="pg-ban">${I.flag}<span class="grow">Aici se adună hârtiile noi. Le fotografiezi pe rând și îți spun în ce dosar merge fiecare.</span><button class="chip" data-act="l-sort" data-id="${lid}">Sortează-le</button></div>` : ''}
+    ${l.kind === 'folder' ? seriesLine(l) : ''}${movedAway(l)}${docs ? misfiledBlock(items) : ''}
+    ${sel ? '' : `<div class="label">Adaugă aici</div><div class="adds${docs ? ' docs' : ''}">${docs
+      ? `<button class="btn pri" data-act="l-scan" data-id="${lid}">${I.layers}<span>Răsfoiește</span></button><button class="btn" data-act="l-add" data-id="${lid}">${I.cam}<span>Un act</span></button>`
       : `<button class="btn pri" data-act="l-add" data-id="${lid}">${I.cam}<span>Cu poză</span></button><button class="btn pri" data-act="l-voice" data-id="${lid}">${I.mic}<span>Vocal</span></button>`}
       <button class="btn" data-act="l-child" data-id="${lid}">${I.plus}<span>${docs ? 'Dosar, loc' : 'Cutie, loc'}</span></button></div>`}
     ${placePhoto(l) ? markedPhoto(l) : ''}
@@ -1212,7 +1224,11 @@ function homeMenu() {
 function placeMenu(l) {
   const lid = esc(l.id), docs = isDocPlace(l), kids = kidsOf(l.id), stack = stackOf(l);
   const loose = S.items.filter(i => String(i.location_id) === String(l.id)).length + kids.filter(k => !stack.includes(k)).length;
-  return [docs ? mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`) : mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`),
+  const nxt = l.kind === 'folder' && nextFolder(l);
+  return [...(docs ? [mRow(I.layers, 'Acte pe rând: câte o poză de act', `data-act="l-burst" data-id="${lid}"`), mRow(I.doc, 'PDF din mail', `data-act="l-pdf" data-id="${lid}"`),
+    mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`)] : [mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`)]),
+    l.kind === 'folder' && !nxt ? mRow(I.plus, `Dosar nou în continuare: „${esc(contName(l.name))}”`, `data-act="l-cont" data-id="${lid}"`) : '',
+    ['drawer', 'box', 'folder'].includes(l.kind) || l.extra?.inbox ? mRow(I.flag, l.extra?.inbox ? 'Nu mai e locul hârtiilor noi' : 'Aici se adună hârtiile noi', `data-act="l-inbox" data-id="${lid}"`) : '',
     stack.length ? mRow(I.image, `Poze la ${shelfy(l) ? 'rafturi' : 'niveluri'}, pe rând`, `data-act="l-kidphotos" data-id="${lid}"`) : '',
     l.kind === 'cupboard' ? mRow(I.grid, frontCols(l).length ? 'Schimbă forma dulapului' : 'Forma dulapului: uși, sertare, vitrină', `href="#front/${lid}"`) : '',
     l.kind === 'cupboard' && frontCols(l).length ? mRow(I.print, 'Etichete pentru uși și sertare', `data-act="front-labels" data-id="${lid}"`) : '',
@@ -1261,7 +1277,7 @@ const PLACEHOLDER = /^(Act nou, de citit|Lucru nou, de recunoscut)$/;
 async function burstAdd(lid) {
   const l = loc(lid); if (!l) return;
   const docs = isDocPlace(l);
-  const groups = await camera('burst', docs ? 'Fotografiază fiecare act. „+ Pagină” adaugă încă o pagină la actul de dinainte.' : 'Fotografiază fiecare lucru, pe rând. AI-ul le dă nume și le completează.');
+  const groups = await camera('burst', docs ? 'Fotografiază fiecare act. „+ Pagină” adaugă încă o pagină la actul de dinainte.' : 'Fotografiază fiecare lucru, pe rând. AI-ul le dă nume și le completează.', { hi: docs });
   if (!Array.isArray(groups) || !groups.length) return;
   for (const g of groups) {
     const cid = uid(), [first, ...rest] = g;
@@ -1273,9 +1289,326 @@ async function burstAdd(lid) {
   const n = groups.length, what = docs ? (n === 1 ? 'act' : 'acte') : (n === 1 ? 'lucru' : 'lucruri');
   toast(`Am pus ${n} ${what} în ${placeTitle(l)}. ${S.online ? 'AI-ul le citește acum; verifică-le apoi.' : 'AI-ul le citește când revine semnalul.'}`, 6000);
 }
+// ---------------- 1.5.9: a binder's papers sheet after sheet, the drawer of new papers, PDFs from mail ----------------
+/* „Răsfoiește”: the camera stays open over the binder. When the sheet has stood still for a moment and something moved
+   since the last photo (the page was turned), it takes the photo by itself, with a beep. A photo that came out blurred is
+   taken again. The pages go to the server like any act, with their batch; once all of them are there, the AI reads them
+   a few at a time: where an act ends, what it is, and where it belongs. Nothing stays in the phone's gallery. */
+const PAGE_NAME = 'Act nou, de citit';
+const SCAN_TIP = 'Ține telefonul deasupra foii, cu toată foaia în cadru. Când stă nemișcată fac poza singur, cu un bip; apoi întorci foaia.';
+// a small grey copy of what the camera sees, to tell whether the sheet stands still
+function grayOf(src, w, ctx) {
+  const vw = src.videoWidth || src.width, vh = src.videoHeight || src.height;
+  if (!vw || !vh) return null;
+  const h = Math.max(1, Math.round(w * vh / vw));
+  if (ctx.canvas.width !== w || ctx.canvas.height !== h) { ctx.canvas.width = w; ctx.canvas.height = h; }
+  ctx.drawImage(src, 0, 0, w, h);
+  const d = ctx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+  return g;
+}
+const frameDiff = (a, b) => { if (!a || !b || a.length !== b.length) return 255; let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+function canvasOf(src, max) {
+  const w = src.videoWidth || src.width, h = src.videoHeight || src.height, k = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c;
+}
+const jpegOf = (c, q) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
+/* how sharp a page is: on the edges of the letters, the second derivative against the first one (a blurred photo has
+   soft edges, so the ratio falls: about 0.8 sharp, 0.4 a little blurred, under 0.26 unreadable); and whether a lamp's
+   reflection burnt a part of it white (in a 12 × 12 grid: one cell almost all white, most cells not) */
+function pageQuality(c) {
+  const w = c.width, h = c.height, d = c.getContext('2d').getImageData(0, 0, w, h).data, g = new Int16Array(w * h);
+  const cw = Math.ceil(w / 12), ch = Math.ceil(h / 12), cells = new Uint32Array(144);
+  let white = 0;
+  for (let i = 0, j = 0; j < g.length; i += 4, j++) {
+    g[j] = (d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8;
+    if (d[i] > 251 && d[i + 1] > 251 && d[i + 2] > 251) { white++; cells[Math.min(11, Math.floor(j / w / ch)) * 12 + Math.min(11, Math.floor((j % w) / cw))]++; }
+  }
+  let lap = 0, grad = 0, n = 0;
+  for (let y = 1; y < h - 1; y++) for (let k = y * w + 1, e = y * w + w - 1; k < e; k++) {
+    const gr = Math.abs(g[k + 1] - g[k - 1]) + Math.abs(g[k + w] - g[k - w]);
+    if (gr > 40) { lap += Math.abs(4 * g[k] - g[k - 1] - g[k + 1] - g[k - w] - g[k + w]); grad += gr; n++; }
+  }
+  // a reflection is a white spot on a page that is otherwise not white: a page all bright (much light, white paper) is no glare
+  const fr = [...cells].map(x => x / (cw * ch)).sort((a, b) => a - b);
+  return { sharp: n > 200 ? lap / grad : null, glare: white / (w * h) > 0.006 && fr[143] > 0.6 && fr[72] < 0.1 };
+}
+// a short beep and a buzz when a page is in; two lower ones when it should be taken again
+function beeper() {
+  let ac = null; try { ac = new (window.AudioContext || window.webkitAudioContext)(); ac.resume?.(); } catch { }
+  const beep = (hz = 1320, ms = 70, n = 1) => {
+    try { navigator.vibrate?.(n > 1 ? [40, 70, 40] : 35); } catch { }
+    if (!ac) return;
+    for (let i = 0; i < n; i++) {
+      const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + i * (ms + 70) / 1000;
+      o.frequency.value = hz; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + ms / 1000);
+      o.connect(g); g.connect(ac.destination); o.start(t); o.stop(t + ms / 1000 + 0.03);
+    }
+  };
+  beep.close = () => { try { ac?.close(); } catch { } };
+  return beep;
+}
+// the screen stays on while the pages are photographed (also from inside Home Assistant's page)
+async function keepAwake() {
+  let top = null; try { top = window.top.navigator; } catch { }
+  for (const nav of [navigator, top]) { try { if (nav?.wakeLock) return await nav.wakeLock.request('screen'); } catch { } }
+  return null;
+}
+// the camera over a binder: returns the pages (Blob[]), in order, or null
+async function scanCamera(title) {
+  const files = async () => { const f = await pickFiles({ multiple: true, capture: !desk() }); return f.length ? f : null; };
+  if (!canStream() || (desk() && !(await hasCam()))) return files();
+  const beep = beeper();   // made now, while the tap that opened it counts: otherwise a phone may play no sound
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 3840 }, height: { ideal: 2160 } }, audio: false }); }
+  catch { beep.close(); toast('Nu am acces la cameră', 2500); return files(); }
+  const track = stream.getVideoTracks()[0], caps = track.getCapabilities?.() || {};
+  if (caps.focusMode?.includes?.('continuous')) track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => { });
+  const ov = document.createElement('div'); ov.className = 'cam scan';
+  ov.innerHTML = `<video autoplay playsinline muted></video>
+    <div class="msg"><div>${esc(title)}</div><div class="scan-tip" data-x="tip">${esc(SCAN_TIP)}</div></div>
+    <div class="scan-bar">${caps.torch ? '<button class="chip" data-x="torch">Lanternă</button>' : ''}<button class="chip on" data-x="auto" aria-pressed="true">Poză singură</button><button class="chip" data-x="redo" disabled>Refă ultima</button></div>
+    <div class="scan-strip" data-x="strip"></div>
+    <div class="ctl"><button class="btn" data-x="close">Gata</button><button class="shutter" data-x="shot" aria-label="Fă poza acum"></button><span class="scan-n" data-x="count">0 pagini</span></div>`;
+  document.body.append(ov);
+  const v = ov.querySelector('video'); v.srcObject = stream;
+  const lock = await keepAwake();
+  return new Promise(resolve => {
+    const pages = [], tiny = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), mid = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    let auto = true, prev = null, last = null, still = 0, moved = true, busy = false, done = false, tries = 0, lim = 3, shaky = 0, torch = false;
+    const $x = k => ov.querySelector(`[data-x=${k}]`);
+    const tip = (t, warn) => { const e = $x('tip'); e.textContent = t || SCAN_TIP; e.classList.toggle('warn', !!warn); };
+    const paint = () => {
+      $x('count').textContent = nr(pages.length, 'pagină', 'pagini'); $x('redo').disabled = !pages.length;
+      const from = Math.max(0, pages.length - 5);
+      $x('strip').innerHTML = pages.slice(from).map((p, i) => `<span class="scan-t ${p.bad ? 'bad' : ''}"><img src="${p.url}" alt=""><span>${from + i + 1}</span></span>`).join('');
+    };
+    const finish = () => {
+      if (done) return; done = true; clearInterval(timer); off(); beep.close(); try { lock?.release(); } catch { }
+      stream.getTracks().forEach(t => t.stop()); ov.remove(); pages.forEach(p => URL.revokeObjectURL(p.url));
+      resolve(pages.length ? pages.map(p => p.blob) : null);
+    };
+    const off = onLeave(finish);   // Back on the phone: what was photographed stays
+    const take = async how => {
+      if (busy || done || !v.videoWidth) return; busy = true;
+      try {
+        const c = canvasOf(v, 2400), qc = canvasOf(c, 1200), q = pageQuality(qc);
+        const sh = pages.map(p => p.q.sharp).filter(x => x != null).sort((a, b) => a - b), med = sh[sh.length >> 1];
+        // no edge at all: so blurred that no letter is left, or an empty page (that one is kept after two tries)
+        const none = q.sharp == null && sh.length > 0;
+        const blur = q.sharp != null && (q.sharp < 0.26 || (sh.length >= 2 && q.sharp < 0.55 * med));
+        if ((blur || none) && how === 'auto' && tries < 2) { tries++; beep(520, 110, 2); tip('Ieșise neclară: o fac din nou. Ține telefonul nemișcat.', true); still = 0; moved = true; return; }
+        tries = 0;
+        const blob = await jpegOf(c, 0.85), th = await jpegOf(canvasOf(qc, 200), 0.6);
+        pages.push({ blob, url: URL.createObjectURL(th), q, bad: blur || q.glare });
+        last = grayOf(v, 160, mid); moved = false; still = 0;
+        ov.classList.add('flash'); setTimeout(() => ov.classList.remove('flash'), 140);
+        if (blur) { beep(520, 110, 2); tip(`Pagina ${pages.length} e neclară: „Refă ultima”, sau las-o așa.`, true); }
+        else if (none) { beep(); tip(`Pagina ${pages.length} pare goală. Dacă nu e, „Refă ultima”.`, true); }
+        else if (q.glare) { beep(520, 110, 2); tip(`Pe pagina ${pages.length} e o pată de lumină: înclină puțin telefonul și „Refă ultima”.`, true); }
+        else { beep(); tip(''); }
+        paint();
+      } finally { busy = false; }
+    };
+    const timer = setInterval(() => {
+      if (busy || done || !auto) return;
+      const f = grayOf(v, 64, tiny); if (!f) return;
+      const m = frameDiff(f, prev); prev = f;
+      if (m > 12) moved = true;   // a hand, a page turning
+      if (m < lim) still++;
+      else { still = 0; if (moved && m < lim + 3 && ++shaky > 25) { lim = Math.min(6, lim + 1); shaky = 0; } }   // shaky hands: a bit less strict
+      $x('shot').classList.toggle('ready', still >= 3);
+      if (still < 6 || !moved) return;
+      let sum = 0; for (const x of f) sum += x; if (sum / f.length < 25) return;   // dark: the phone lies on its face
+      if (last && frameDiff(grayOf(v, 160, mid), last) < 1.2) { moved = false; return; }   // the same sheet, not moved at all
+      take('auto');
+    }, 120);
+    ov.addEventListener('click', e => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'close') finish();
+      else if (x === 'shot') take('hand');
+      else if (x === 'auto') { auto = !auto; const b = $x('auto'); b.classList.toggle('on', auto); b.setAttribute('aria-pressed', String(auto)); b.textContent = auto ? 'Poză singură' : 'Poză doar cu butonul'; still = 0; }
+      else if (x === 'torch') { torch = !torch; track.applyConstraints({ advanced: [{ torch }] }).catch(() => { }); $x('torch').classList.toggle('on', torch); }
+      else if (x === 'redo' && pages.length) { const p = pages.pop(); URL.revokeObjectURL(p.url); last = null; moved = true; still = 0; tries = 0; tip('O fac din nou: ține foaia în cadru, nemișcată.'); paint(); }
+    });
+  });
+}
+// the pages, sent like any act, with their batch: the server reads them once all are there. mode 'sort': new papers, each to its folder
+async function scanPages(lid, mode = '') {
+  const l = loc(lid);
+  const pages = await scanCamera(mode === 'sort' ? 'Hârtiile noi, foaie cu foaie' : `„${l ? placeTitle(l) : 'Dosarul'}”, de la prima foaie`);
+  if (!pages?.length) return;
+  const b = uid().replace(/[^\w]/g, '').slice(0, 24), n = pages.length;
+  for (let i = 0; i < n; i++) {
+    const blob = pages[i] instanceof File ? await shrink(pages[i], 2400, 0.85) : pages[i];
+    await enqueue({ t: 'item', data: { client_id: uid(), name: PAGE_NAME, qty: 1, tags: '', location_id: l ? l.id : null, kind: 'act', extra: {}, scan: { b, i, n, mode } },
+      blob, thumbUrl: await blobToDataUrl(await shrink(blob, 320, 0.6)) }, () => { });
+  }
+  location.hash = '#pagini/' + b;
+}
+// acts that came by mail: PDFs (or pictures) chosen on the phone or the computer, only in the app, no paper
+async function pdfAdd(lid = null) {
+  const all = await pickFiles({ accept: 'application/pdf,image/*', multiple: true, capture: false });
+  const files = all.filter(f => (/pdf/i.test(f.type) || /\.pdf$/i.test(f.name) || /^image\//.test(f.type)) && f.size <= 40e6);
+  if (all.length > files.length) toast(all.length - files.length === 1 ? 'Un fișier nu e PDF sau poză, ori are peste 40 MB: l-am lăsat.' : `${all.length - files.length} fișiere nu sunt PDF sau poze, ori au peste 40 MB: le-am lăsat.`, 5000);
+  if (!files.length) return;
+  const b = uid().replace(/[^\w]/g, '').slice(0, 24), n = files.length;
+  for (let i = 0; i < n; i++) {
+    const f = files[i], img = /^image\//.test(f.type);
+    await enqueue({ t: 'file', data: { client_id: uid(), location_id: lid, filename: f.name, scan: { b, i, n, mode: 'pdf' } },
+      blob: img ? await shrink(f, 2400, 0.85) : f, thumbUrl: img ? await blobToDataUrl(await shrink(f, 320, 0.6)) : '' }, () => { });
+  }
+  location.hash = '#pagini/' + b;
+}
+// a place chosen in the list of places, as a promise: null when he goes back without choosing
+function pickPlace(opts) {
+  return new Promise(res => {
+    const back = location.hash; let ok = false;
+    const h = () => { if (location.hash !== '#pick') { removeEventListener('hashchange', h); if (!ok) res(null); } };
+    openPicker({ ...opts, back, onOk: lid => { ok = true; res(lid); location.hash = back; } });
+    setTimeout(() => addEventListener('hashchange', h), 0);
+  });
+}
+// „Facturi” → „Facturi 2” → „Facturi 3”; „Facturi 2019” → „Facturi 2019, dosarul 2”
+const contName = name => { const s = String(name || 'Dosar').trim(), m = s.match(/^(.*\D)(\d{1,2})$/); return m ? m[1] + (+m[2] + 1) : /\d{4}$/.test(s) ? s + ', dosarul 2' : s + ' 2'; };
+const folderHomes = () => [...new Set(S.locations.filter(l => l.kind === 'folder' && l.parent_id).map(l => String(l.parent_id)))];
+const nextFolder = f => S.locations.find(x => x.kind === 'folder' && String(x.extra?.prev) === String(f.id));
+// a new folder (asked where it stands, unless parent is given); prev: the full folder it goes on from
+async function newFolder(name, prev = null, parent) {
+  let pid = parent;
+  if (pid === undefined) { pid = await pickPlace({ title: `Unde stă dosarul nou „${name}”?`, containersOnly: true, allowSite: true, prefer: folderHomes() }); if (pid == null) return null; }
+  const tmp = 'tmp-' + uid();
+  await enqueue({ t: 'loc', data: { tmp_id: tmp, kind: 'folder', name, parent_id: pid ?? null, extra: prev != null ? { prev } : {} } }, () => { });
+  return tmp;
+}
+// the folder that goes on a full one: next to it, or the one made before
+const contFolder = async f => { const n = nextFolder(f); return n ? n.id : newFolder(contName(f.name), f.id, f.parent_id ?? null); };
+async function fileAct(it, dest) {
+  const x = { ...(it.extra || {}) }; delete x.to;
+  await enqueue({ t: 'patch', id: it.id, data: { location_id: dest, extra: x } }, () => { });
+}
+// where the AI says an act goes: its folder (the next one when it is full), or a new folder; null when he gives up
+async function destOf(it) {
+  const to = it.extra?.to;
+  if (typeof to === 'string' && to.startsWith('new:')) return newFolder(to.slice(4));
+  const f = loc(to); if (!f) return null;
+  return f.full ? contFolder(f) : f.id;
+}
+const hasTo = it => it?.extra?.to != null && it.extra.to !== '';
+// the pages of batches not read yet: the folder shows the batch, not each page
+function pagesHidden() {
+  const h = new Set();
+  for (const sc of S.scans || []) if (sc.status !== 'done') sc.pages.forEach(p => h.add(String(p)));
+  for (const i of S.items) if (i.scan && String(i.id).startsWith('tmp-')) h.add(String(i.id));
+  return h;
+}
+// the batches of a place (all of them when l is null), on its page: still being sent, being read, read and not looked at
+function scansBanner(l) {
+  const at = x => l == null || String(x) === String(l.id);
+  const mine = (S.scans || []).filter(sc => at(sc.place) && !(sc.status === 'done' && sc.seen)).sort((a, b) => b.at - a.at).slice(0, 3);
+  const local = [...new Set(S.items.filter(i => i.scan && String(i.id).startsWith('tmp-') && at(i.location_id)).map(i => i.scan.b))].filter(b => !mine.some(sc => sc.b === b));
+  const what = sc => sc.mode === 'pdf' ? nr(sc.n, 'fișier din mail', 'fișiere din mail') : nr(sc.n, 'pagină', 'pagini');
+  const row = (b, t, warn) => `<a class="pg-ban ${warn ? 'warn' : ''}" href="#pagini/${esc(b)}">${I.layers}<span class="grow">${t}</span>${I.caret}</a>`;
+  return [...local.map(b => row(b, 'Pagini încă pe telefon: se trimit când e semnal')),
+    ...mine.map(sc => row(sc.b, sc.status === 'done' ? `${cap(agoText(sc.at))}: ${what(sc)} → ${nr(sc.docs.length, 'act', 'acte')}. Verifică-le`
+      : sc.status === 'failed' ? `${cap(what(sc))} așteaptă AI-ul: atinge ca să mai încerci` : `AI-ul citește ${what(sc)}…`, sc.status === 'failed'))].join('');
+}
+// on a folder's page: the one it goes on from, the one that goes on it
+function seriesLine(l) {
+  const prev = loc(l.extra?.prev), next = nextFolder(l);
+  const where = x => String(x.parent_id) !== String(l.parent_id) && pathOf(x.parent_id) ? ` <span class="muted">(${esc(pathOf(x.parent_id))})</span>` : '';
+  return prev || next ? `<div class="small">${prev ? `Continuarea lui <a href="#loc/${esc(prev.id)}">„${esc(placeTitle(prev))}”</a>${where(prev)}` : ''}${prev && next ? ' · ' : ''}${next ? `Continuă în <a href="#loc/${esc(next.id)}">„${esc(placeTitle(next))}”</a>${where(next)}` : ''}</div>` : '';
+}
+// on the page of the place a folder or a box left: where it went (90 days)
+function movedAway(l) {
+  const old = addDays(todayIso(), -90);
+  const gone = S.locations.filter(x => String(x.extra?.was_in) === String(l.id) && String(x.parent_id) !== String(l.id) && (x.extra?.moved_on || '') >= old);
+  return gone.length ? `<div class="small muted">Mutate de aici: ${gone.map(x => `<a href="#loc/${esc(x.id)}">„${esc(placeTitle(x))}”</a> → ${esc(pathOf(x.parent_id) || 'fără loc')}`).join('; ')}</div>` : '';
+}
+// what is said about where an act goes, on the check screen and on the act's page
+function toLine(it, mode) {
+  const to = it.extra?.to, id = esc(it.id), go = (t = 'Mută-l') => `<button class="chip" data-act="pg-go" data-id="${id}">${t}</button>`;
+  if (mode === '') {   // a folder looked through: only the ones that seem to belong elsewhere
+    if (typeof to === 'string' && to.startsWith('new:')) return { cls: 'warn', html: `Pare că merge într-un dosar nou: „${esc(to.slice(4))}”`, btns: go() + `<button class="chip" data-act="pg-stay" data-id="${id}">Rămâne aici</button>` };
+    const f = hasTo(it) && loc(to);
+    return f ? { cls: 'warn', html: `Pare din „${esc(placeTitle(f))}”${pathOf(f.parent_id) ? ' · ' + esc(pathOf(f.parent_id)) : ''}`, btns: go() + `<button class="chip" data-act="pg-stay" data-id="${id}">Rămâne aici</button>` } : null;
+  }
+  const other = t => `<button class="chip" data-act="pg-other" data-id="${id}" data-m="${esc(mode)}">${t}</button>`;
+  if (typeof to === 'string' && to.startsWith('new:')) return { html: `→ dosar nou: „${esc(to.slice(4))}”`, btns: other('Alt dosar') };
+  const f = hasTo(it) && loc(to);
+  if (f) return { html: `→ „${esc(placeTitle(f))}”${f.full ? `, care e plin: în „${esc(nextFolder(f) ? placeTitle(nextFolder(f)) : contName(f.name))}”${nextFolder(f) ? '' : ', nou, lângă el'}` : pathOf(f.parent_id) ? ' · ' + esc(pathOf(f.parent_id)) : ''}`, btns: other('Alt dosar') };
+  const here = loc(it.location_id);
+  if (isDocPlace(here)) return { cls: 'ok', html: `✓ în „${esc(placeTitle(here))}”`, btns: other('Alt dosar') };
+  return { cls: 'warn', html: 'Nu știu în ce dosar merge', btns: other('Alege dosarul') };
+}
+function pgRow(it, above, mode) {
+  const id = esc(it.id), list = galList(it), n = list.length, d = toLine(it, mode), p = list[0];
+  return `<div class="pg-doc"><a class="pg-th" href="#item/${id}">${p ? `<img src="${esc(p.url || 'photos/' + (p.thumb || p.file))}" alt="" loading="lazy">` : `<span class="thumb">${I.doc}</span>`}${n > 1 ? `<b>${n}</b>` : ''}</a>
+    <div class="col grow" style="gap:3px;min-width:0"><a href="#item/${id}" class="ln" style="color:inherit"><b>${esc(it.name)}</b></a>
+      ${kindLine(it) ? `<span class="small ln muted">${esc(kindLine(it))}</span>` : ''}
+      ${d ? `<span class="small pg-to ${d.cls || ''}">${d.html}</span>` : ''}
+      <span class="row pg-acts">${d?.btns || ''}${n > 1 ? `<button class="chip" data-act="pg-split" data-id="${id}">Desparte</button>` : ''}${above && !it.file && !above.file ? `<button class="chip" data-act="pg-join" data-id="${id}" data-to="${esc(above.id)}">Unește cu cel de sus</button>` : ''}</span></div></div>`;
+}
+// on a folder's page: the acts the AI thinks belong in another folder
+function misfiledBlock(items) {
+  const bad = items.filter(i => i.kind === 'act' && hasTo(i));
+  if (!bad.length) return '';
+  return `<div class="pg-mis"><b>${bad.length === 1 ? 'Un act pare pus greșit' : bad.length + ' acte par puse greșit'}</b>${bad.slice(0, 8).map(it => { const d = toLine(it, '');
+    return `<div><a href="#item/${esc(it.id)}" style="color:inherit"><b>${esc(it.name)}</b></a>${d ? `<div class="small">${d.html}</div><div class="row pg-acts">${d.btns}</div>` : ''}</div>`; }).join('')}
+    ${bad.length > 8 ? `<div class="small">și încă ${bad.length - 8}</div>` : ''}</div>`;
+}
+// what the AI made of a batch: the acts, in the order they were photographed, and where each goes
+let pagesTimer = null;
+function vPages(b) {
+  const sc = (S.scans || []).find(x => x.b === b), local = S.items.filter(i => String(i.id).startsWith('tmp-') && i.scan?.b === b);
+  const n = sc?.n ?? local[0]?.scan?.n ?? 0, mode = sc ? sc.mode : local[0]?.scan?.mode || '';
+  const place = loc(sc ? sc.place : local[0]?.location_id), back = place && mode !== 'pdf' ? '#loc/' + place.id : '#acte';
+  const what = mode === 'pdf' ? ['fișier', 'fișiere'] : ['pagină', 'pagini'];
+  const head = `<div class="row">${backBtn(back)}<h2 class="grow ln">${mode === 'pdf' ? 'Acte din mail' : mode === 'sort' ? 'Hârtii noi' : `Răsfoit: „${esc(place ? placeTitle(place) : 'dosar')}”`}</h2>${statusPill()}</div>`;
+  if (!sc && !local.length) return head + '<div class="muted">Nu le mai găsesc: le arăt aici 14 zile.</div>';
+  const docs = (sc?.docs || []).map(id => itemOf(id)).filter(Boolean);
+  let state = '';
+  if (local.length) state = `<div class="pg-state"><span class="spin s"></span><span>Trimit ${nr(n, ...what)} la Home Assistant…${S.online ? '' : ' Acum nu e semnal: le trimit singur când revine. Poți închide aplicația.'}</span></div>`;
+  else if (sc.status === 'failed') state = `<div class="pg-state warn"><span class="grow">${esc(sc.err || 'AI-ul n-a putut citi acum.')}</span><button class="chip" data-act="pg-retry" data-id="${esc(b)}">Mai încearcă</button></div>`;
+  else if (sc.status !== 'done') state = `<div class="pg-state"><span class="spin s"></span><span>${sc.got < sc.n ? `Am primit ${sc.got} din ${nr(sc.n, ...what)}.` : `AI-ul citește ${nr(sc.n, ...what)}…`}${docs.length ? ` Până acum: ${nr(docs.length, 'act', 'acte')}.` : ''}</span></div>`;
+  else state = `<div class="muted small">${cap(nr(sc.n, ...what))} → ${nr(docs.length, 'act', 'acte')}.${mode === '' ? ' Paginile unui act stau împreună; dacă AI-ul a greșit: „Desparte” sau „Unește cu cel de sus”.' : ''}</div>`;
+  const busy = local.length || (sc && !['done', 'failed'].includes(sc.status));
+  clearTimeout(pagesTimer);
+  if (busy && !local.length) pagesTimer = setTimeout(() => pagesPoll(b), 3000);
+  const pend = docs.filter(hasTo).length, done = sc?.status === 'done';
+  const hint = mode === 'sort' && pend ? '<div class="small">Pune fiecare foaie în dosarul scris lângă ea, apoi apasă „Le-am pus unde scrie”.</div>'
+    : mode === 'pdf' && docs.length ? '<div class="small">Sunt doar în aplicație, fără hârtie. Cele cu dosar sigur sunt deja puse la locul lor.</div>' : '';
+  return `${head}${state}${hint}<div class="pg-list">${docs.map((it, i) => pgRow(it, docs[i - 1], mode)).join('')}</div>
+    ${!done ? '' : mode !== '' && pend ? `<div class="grid2"><button class="btn pri" data-act="pg-all" data-id="${esc(b)}">${mode === 'pdf' ? 'Pune-le unde scrie' : 'Le-am pus unde scrie'}</button>
+      <button class="btn" data-act="pg-done" data-id="${esc(b)}">Mai târziu</button></div>` : `<button class="btn pri" data-act="pg-done" data-id="${esc(b)}">Gata</button>`}`;
+}
+// while the AI reads: the list of batches only (small), the whole snapshot when something changed
+async function pagesPoll(b) {
+  if (location.hash !== '#pagini/' + b) return;
+  try {
+    const r = await api('api/scans'), nw = r.scans.find(x => x.b === b), old = (S.scans || []).find(x => x.b === b);
+    if (!nw || !old || nw.status !== old.status || nw.docs.length !== old.docs.length || nw.got !== old.got) await loadSnapshot(); else S.scans = r.scans;
+  } catch { }
+  if (location.hash === '#pagini/' + b) render();
+}
+// „Hârtii noi” on the page of the papers: the place they gather in (asked once), then the camera
+async function newPapers() {
+  const boxes = S.locations.filter(l => l.extra?.inbox);
+  let lid = boxes.length === 1 ? boxes[0].id : null;
+  if (boxes.length > 1) lid = await choose('Unde sunt hârtiile noi?', boxes.map(x => [String(x.id), placeTitle(x) + (pathOf(x.parent_id) ? ' · ' + pathOf(x.parent_id) : '')]));
+  else if (!boxes.length) {
+    lid = await pickPlace({ title: 'Unde se adună hârtiile noi? (un sertar, o cutie)', containersOnly: true, prefer: folderHomes() });
+    if (lid == null) return;
+    await enqueue({ t: 'loc', data: { id: lid, extra: { inbox: 1 } } }, () => { });
+    toast('Ținut minte: aici se adună hârtiile noi.', 3000);
+  }
+  if (lid == null) return;
+  scanPages(lid, 'sort');
+}
 // all the papers: search, by kind, the ones that may go
 function vDocs(sub) {
-  const docs = S.items.filter(i => i.kind === 'act'), f = S.docFilter || '', q = norm(S.docQ || '').trim();
+  const hid = pagesHidden(), docs = S.items.filter(i => i.kind === 'act' && !hid.has(String(i.id))), f = S.docFilter || '', q = norm(S.docQ || '').trim();
   const old = docs.filter(d => { const k = keepUntil(d); return k && k < todayIso(); });
   let list = sub === 'vechi' ? old : docs.filter(d => !f || d.extra?.doctype === f);
   if (q && sub !== 'vechi') list = list.filter(d => norm([d.name, d.description, d.tags, d.note, d.extra?.from, d.extra?.ref, d.extra?.date].join(' ')).includes(q));
@@ -1284,13 +1617,15 @@ function vDocs(sub) {
   const unread = docs.filter(d => PLACEHOLDER.test(d.name)).length;
   return `<div class="row">${backBtn(sub ? '#acte' : '#')}<h2 class="grow">${sub === 'vechi' ? 'Acte care se pot arunca' : 'Acte și dosare'}</h2>${statusPill()}</div>
     ${sub === 'vechi' ? '<div class="muted small">Au trecut de timpul cât trebuie păstrate (regulile din Germania pentru persoane private). Uită-te peste ele întâi; ce are date personale merge la tocător.</div>'
-    : `<div class="search">${I.search}<input id="docq" type="search" placeholder="Caută: Telekom, chirie, 2024…" value="${esc(S.docQ || '')}" autocomplete="off" aria-label="Caută în acte"></div>
+    : `<div class="adds docs"><button class="btn pri" data-act="doc-new">${I.layers}<span>Hârtii noi</span></button><button class="btn" data-act="doc-scan">${I.doc}<span>Răsfoiește</span></button><button class="btn" data-act="doc-pdf">${I.doc}<span>PDF din mail</span></button></div>
+      <div class="muted small">Hârtii noi: îți spun în ce dosar merge fiecare. Răsfoiește: un dosar întreg, foaie cu foaie. PDF din mail: rămâne doar în aplicație.</div>
+      ${scansBanner(null)}
+      <div class="search">${I.search}<input id="docq" type="search" placeholder="Caută: Telekom, chirie, 2024…" value="${esc(S.docQ || '')}" autocomplete="off" aria-label="Caută în acte"></div>
       ${types.length ? `<div class="chips"><button class="chip ${!f ? 'on' : ''}" data-act="doc-f" data-id="">Toate (${docs.length})</button>${types.map(t => `<button class="chip ${f === t ? 'on' : ''}" data-act="doc-f" data-id="${esc(t)}">${esc(cap(optLabel('act', 'doctype', t)))}</button>`).join('')}</div>` : ''}
       ${old.length ? `<a class="btn" href="#acte/vechi">Se pot arunca: ${old.length}</a>` : ''}
       ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}`}
-    <div class="cards">${list.map(it => itemCard(it)).join('')}</div>${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar: la dulapul sau sertarul lui, „Cutie, loc” › Dosar. Apoi „Acte pe rând”: fotografiezi fiecare act, iar AI-ul citește de la cine e, data, suma și cât se păstrează.'}</div>`}
-    ${sub === 'vechi' ? '' : `<div class="label">Dosare</div><div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}
-      <button class="btn pri" data-act="doc-burst">Acte pe rând, cu poze</button>`}`;
+    <div class="cards">${list.map(it => itemCard(it)).join('')}</div>${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar: la dulapul sau sertarul lui, „Cutie, loc” › Dosar. Apoi „Răsfoiește”: îl fotografiezi foaie cu foaie, iar AI-ul împarte paginile pe acte și citește de la cine e fiecare, data, suma și cât se păstrează.'}</div>`}
+    ${sub === 'vechi' ? '' : `<div class="label">Dosare</div><div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}`}`;
 }
 // things by condition: spare parts, missing something, to repair, broken
 function vStates() {
@@ -1703,7 +2038,8 @@ function vItem(id) {
     ${loanOf(it) ? loanBanner(it) : it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
     ${twinsBlock(it)}${stockRow(it)}${it.kind === 'medicament' ? packsCard(it) : openedRow(it)}
     ${it.trip_to ? `<div class="row"><div class="grow small">Pe lista de drum: du în <b>${esc(pathOf(it.trip_to))}</b></div><button class="chip" data-act="trip-rm" data-k="item" data-id="${iid}">Scoate</button></div>` : ''}
-    ${PLACEHOLDER.test(it.name) && it.photo ? `<button class="btn" data-act="i-reread" data-id="${iid}">${I.ai} Citește din nou cu AI</button>` : ''}
+    ${PLACEHOLDER.test(it.name) && it.photo && !pagesHidden().has(String(it.id)) ? `<button class="btn" data-act="i-reread" data-id="${iid}">${I.ai} Citește din nou cu AI</button>` : ''}
+    ${it.kind === 'act' ? actBlock(it) : ''}
     ${useBlock(it)}
     <label class="f">Descriere<input id="i-desc" value="${esc(it.description || '')}"></label>
     <label class="f">De ținut minte<span class="row" style="gap:6px"><textarea id="i-note" rows="2" class="grow" placeholder="ex. acumulatorul ține puțin, de cumpărat burghie de 6">${esc(it.note || '')}</textarea>${SR ? `<button class="back" data-act="dictate" data-for="i-note" aria-label="Spune nota">${I.mic}</button>` : ''}</span></label>
@@ -1729,6 +2065,13 @@ function vItem(id) {
       ${it.extra?.status === 'facut' ? '' : `<div class="grid2">${it.extra?.type !== 'idee' && it.extra?.status !== 'in_lucru' ? `<button class="btn" data-act="task-doing" data-id="${iid}">Încep</button>` : ''}<button class="btn pri" data-act="task-done" data-id="${iid}">Gata, am făcut-o</button></div>`}` : ''}
     ${sibs.length ? `<div class="label">Din același set: ${esc(it.set_name)}</div><div class="cards">${sibs.map(it => itemCard(it)).join('')}</div>` : ''}`;
 }
+// 1.5.9: on an act's page: its PDF, and the folder the AI says it belongs in
+function actBlock(it) {
+  const filed = isDocPlace(loc(it.location_id)), d = hasTo(it) ? toLine(it, filed ? '' : 'sort') : null;
+  const go = d && !filed ? `<button class="chip" data-act="pg-go" data-id="${esc(it.id)}">${it.extra?.digital ? 'Pune-l acolo' : 'L-am pus acolo'}</button>` : '';
+  return `${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}
+    ${d ? `<div class="pg-mis"><div class="small">${d.html}</div><div class="row pg-acts">${go}${d.btns}</div></div>` : ''}`;
+}
 // „⋯ Mai mult” on the page of a thing
 function itemMenu(it) {
   const iid = esc(it.id), f = fateOf(it), tracked = !NOT_TRACKED.has(it.kind) && realItem(it);
@@ -1739,6 +2082,7 @@ function itemMenu(it) {
     tracked && !loanOf(it) ? mRow(I.swap, 'Îl împrumut cuiva', `data-act="i-lend" data-id="${iid}"`) : '',
     tracked && !loanOf(it) ? mRow(I.swap, 'E împrumutat de la cineva', `data-act="i-borrowed" data-id="${iid}"`) : '',
     it.kind === 'medicament' && realItem(it) ? mRow(I.layers, 'Unește cu alt medicament', `data-act="i-join" data-id="${iid}"`) : '',
+    it.kind === 'act' && galList(it).length > 1 ? mRow(I.layers, 'Desparte în două acte', `data-act="pg-split" data-id="${iid}"`) : '',
     mRow(I.trash, 'Șterge', `data-act="i-del" data-id="${iid}"`, 'danger')].join('');
 }
 
@@ -2093,7 +2437,7 @@ async function carPaper(c, type) {
   const P = PAPER[type]; if (!P) return;
   const shots = [];
   for (let i = 0; i < 12; i++) {
-    const b = await camera('photo', P.shots[i] || `${P.name}: încă o pagină`, i ? { skip: 'Gata, atât' } : {});
+    const b = await camera('photo', P.shots[i] || `${P.name}: încă o pagină`, i ? { skip: 'Gata, atât', hi: true } : { hi: true });
     if (!b || b === 'skip') { if (!shots.length) return; break; }
     shots.push(b);
     if (i + 1 >= P.shots.length && await choose(`${P.name}: ${shots.length === 1 ? 'o poză' : shots.length + ' poze'}. Mai faci una?`, [['done', 'Gata'], ['more', 'Încă o pagină']]) !== 'more') break;
@@ -2268,7 +2612,7 @@ async function taskSet(id, status) {
 async function attachDoc(c, tg = {}) {
   const how = await choose(tg.what ? `Factura pentru „${tg.what}”` : `Act pentru ${carName(c)}`, [['photo', 'Fac poză acum'], ['pick', 'Aleg un act pus deja']]); if (!how) return;
   if (how === 'pick') { S.docLink = { car: String(c.id), ...tg, q: '' }; location.hash = '#doclink'; return; }
-  const blob = await camera('photo', tg.what ? 'Fotografiază factura' : 'Fotografiază actul'); if (!blob || blob === 'skip') return;
+  const blob = await camera('photo', tg.what ? 'Fotografiază factura' : 'Fotografiază actul', { hi: true }); if (!blob || blob === 'skip') return;
   const file = async lid => {
     const cid = uid(), thumbUrl = await blobToDataUrl(await shrink(blob, 480, 0.7));
     const extra = { car: c.id, ...(tg.what ? { doctype: 'factura' } : {}) };
@@ -2633,6 +2977,7 @@ async function savePlace() {
     if (rackForm) { data.extra.rack = L; data.extra.dir = d.dir || ''; }
     const was = d.id && loc(d.id);
     if (was && was.trip_to && String(was.parent_id) !== String(d.parent_id)) data.trip_to = null;   // it got there: off the trip list
+    if (was && d.moving && was.parent_id && String(was.parent_id) !== String(d.parent_id)) { data.extra.was_in = was.parent_id; data.extra.moved_on = todayIso(); }   // 1.5.9: the old place says where it went
   }
   const clash = data.code && k !== 'site' && S.locations.find(x => (x.code || '').toUpperCase() === data.code && String(x.id) !== String(d.id));
   if (clash) return toast(`Codul ${data.code} e deja la ${placeTitle(clash)}`);
@@ -3154,6 +3499,7 @@ function render() {
   else if (h.startsWith('#front/')) html = vFront(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#task/')) { const [c, t] = h.slice(6).split('/'); html = vTask(decodeURIComponent(c), t === 'idee' ? 'idee' : 'problema'); }
   else if (h === '#acte' || h === '#acte/vechi') html = vDocs(h === '#acte/vechi' ? 'vechi' : '');
+  else if (h.startsWith('#pagini/')) html = vPages(decodeURIComponent(h.slice(8)));
   else if (h === '#stari') html = vStates();
   else if (h === '#doclink') html = vDocLink();
   else if (h === '#ordine') html = vOrder();
@@ -3229,8 +3575,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) came
 // ---------------- flows ----------------
 const online = () => S.online && S.ai;
 async function startAdd(target, preset) {
-  const tires = preset?.kind === 'roti';
-  const blob = await camera('photo', tires ? 'Fotografiază o roată, cu flancul (dimensiunea și DOT) la vedere' : 'Fotografiază obiectul', { skip: tires ? 'Fără poză: scriu eu datele' : 'Fără poză: scriu eu' });
+  const tires = preset?.kind === 'roti', paper = isDocPlace(loc(target));
+  const blob = await camera('photo', tires ? 'Fotografiază o roată, cu flancul (dimensiunea și DOT) la vedere' : paper ? 'Fotografiază actul' : 'Fotografiază obiectul', { skip: tires ? 'Fără poză: scriu eu datele' : 'Fără poză: scriu eu', hi: paper });
   if (!blob) return;
   if (blob === 'skip') {   // typed by hand; a photo can still be added on the form
     S.pending = { blob: null, thumbUrl: '', name: '', qty: 1, target: target || null, loading: false, suggestions: [], kind: '', extra: {}, ...(preset || {}), manual: true };
@@ -4536,7 +4882,12 @@ document.addEventListener('click', async e => {
     case 'l-film': startFrames(null, 'film'); break;
     case 'l-full': {
       const l = loc(id), full = l.full ? 0 : 1; await enqueue({ t: 'loc', data: { id: l.id, full } });
-      if (full && l.kind === 'folder') toastAction('Dosarul e plin. Îl pui într-o cutie de arhivă?', 'Mută-l', () => movePlace(l.id));
+      if (full && l.kind === 'folder' && !nextFolder(l)) {   // 1.5.9: a full folder goes on in a second one, or goes to the archive
+        const c = await choose(`„${placeTitle(l)}” e plin. Ce faci cu el?`, [['cont', `Încep „${contName(l.name)}”, lângă el`], ['move', 'Îl mut într-o cutie de arhivă'], ['none', 'Nimic acum']],
+          'Actele noi de felul lui merg apoi în dosarul nou; aplicația le știe pe amândouă.');
+        if (c === 'cont') { const t = await contFolder(l); if (t) { location.hash = '#loc/' + t; toast(`„${contName(l.name)}” e gata, lângă „${placeTitle(l)}”`, 4000); } }
+        else if (c === 'move') movePlace(l.id);
+      } else if (full && l.kind === 'folder') toastAction('Dosarul e plin. Îl pui într-o cutie de arhivă?', 'Mută-l', () => movePlace(l.id));
       break;
     }
     case 'l-move': movePlace(id); break;
@@ -4621,8 +4972,9 @@ document.addEventListener('click', async e => {
     case 'r3d': { S.rot3d = +id ? Math.max(-60, Math.min(60, (S.rot3d ?? -18) + +id)) : 0; document.querySelector('.rig')?.style.setProperty('--ry', S.rot3d + 'deg'); break; }
     case 'gal': (S.galIdx ||= {})[id] = +i; paintGallery(id); break;
     case 'i-photo': {
-      const ph = await camera('photo', 'Încă o poză: altă parte, eticheta, accesoriile'); if (!ph) break;
-      await enqueue({ t: 'iphoto', id, blob: await shrink(ph, 1600), thumbUrl: await blobToDataUrl(await shrink(ph, 480, 0.7)) }, () => {});
+      const act = itemOf(id)?.kind === 'act';
+      const ph = await camera('photo', act ? 'Încă o pagină a actului' : 'Încă o poză: altă parte, eticheta, accesoriile', { hi: act }); if (!ph) break;
+      await enqueue({ t: 'iphoto', id, blob: await shrink(ph, act ? 2400 : 1600, act ? 0.85 : 0.82), thumbUrl: await blobToDataUrl(await shrink(ph, 480, 0.7)) }, () => {});
       const it = S.items.find(x => String(x.id) === String(id)); if (it) (S.galIdx ||= {})[id] = nPhotos(it) - 1;
       toast(S.online ? 'Poza se trimite' : 'Poza se trimite când revine semnalul'); paintGallery(id); break;
     }
@@ -4736,6 +5088,71 @@ document.addEventListener('click', async e => {
       toast(`Expiră cam pe ${fmtDate(inp.value)}`); break;
     }
     case 'l-burst': burstAdd(id); break;
+    case 'l-scan': scanPages(id, ''); break;   // 1.5.9: a binder, sheet after sheet
+    case 'l-sort': scanPages(id, 'sort'); break;   // the new papers gathered here, each to its folder
+    case 'l-pdf': pdfAdd(id); break;
+    case 'l-cont': {
+      const l = loc(id); if (!l) break; const t = await contFolder(l); if (!t) break;
+      if (!l.full) await enqueue({ t: 'loc', data: { id: l.id, full: 1 } }, () => { });
+      location.hash = '#loc/' + t; toast(`„${placeTitle(l)}” e marcat plin; actele noi merg în „${contName(l.name)}”`, 5000); break;
+    }
+    case 'l-inbox': { const l = loc(id); if (!l) break; const on = !l.extra?.inbox; await enqueue({ t: 'loc', data: { id: l.id, extra: { inbox: on ? 1 : '' } } });
+      toast(on ? 'Ținut minte: aici se adună hârtiile noi' : 'Nu mai e locul hârtiilor noi'); break; }
+    case 'doc-new': newPapers(); break;
+    case 'doc-scan': { const fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));
+      if (!fs.length) { toast('Fă întâi un dosar: la dulapul sau sertarul lui, „Cutie, loc” › Dosar', 5000); break; }
+      const lid = await pickPlace({ title: 'Ce dosar răsfoiești?', prefer: fs }); if (lid == null) break;
+      location.hash = '#loc/' + lid; scanPages(lid, ''); break; }
+    case 'doc-pdf': pdfAdd(null); break;
+    case 'pg-retry': { el.disabled = true; try { await api(`api/scans/${encodeURIComponent(id)}/read`, { method: 'POST' }); await loadSnapshot(); } catch (e) { toast(e.message); } render(); break; }
+    case 'pg-done': {
+      const sc = (S.scans || []).find(x => x.b === id); if (sc) sc.seen = true;
+      api(`api/scans/${encodeURIComponent(id)}/seen`, { method: 'POST' }).catch(() => { });
+      location.hash = sc && sc.place && sc.mode !== 'pdf' && loc(sc.place) ? '#loc/' + sc.place : '#acte'; break;
+    }
+    case 'pg-go': {   // to the folder the AI says (the next one when it is full; a new one: asked where it stands)
+      const it = itemOf(id); if (!it || !hasTo(it)) break;
+      const dest = await destOf(it); if (dest == null) break;
+      await fileAct(it, dest); render(); toast(`Mutat în „${placeTitle(loc(dest)) || 'dosarul nou'}”`); break;
+    }
+    case 'pg-stay': { const it = itemOf(id); if (!it) break; const x = { ...(it.extra || {}) }; delete x.to; await enqueue({ t: 'patch', id: it.id, data: { extra: x } }); break; }
+    case 'pg-other': {
+      const it = itemOf(id); if (!it) break;
+      const lid = await pickPlace({ title: `În ce dosar pui „${it.name}”?`, prefer: S.locations.filter(l => l.kind === 'folder').map(l => String(l.id)) }); if (lid == null) break;
+      if (el.dataset.m === 'sort') { await enqueue({ t: 'patch', id: it.id, data: { extra: { ...(it.extra || {}), to: lid } } }, () => { }); render(); }   // still in the drawer: where it will go
+      else { await fileAct(it, lid); render(); toast(`Pus în „${placeTitle(loc(lid))}”`); }
+      break;
+    }
+    case 'pg-all': {   // every act of the batch to the folder written next to it; a new folder is made once for all its acts
+      const sc = (S.scans || []).find(x => x.b === id); if (!sc) break;
+      const made = {}; let n = 0;
+      for (const it of sc.docs.map(x => itemOf(x)).filter(hasTo)) {
+        const to = it.extra.to, f = loc(to), key = typeof to === 'string' && to.startsWith('new:') ? to : f?.full ? 'c' + f.id : null;
+        let dest;
+        if (key) { if (!(key in made)) made[key] = await destOf(it); dest = made[key]; } else dest = f ? f.id : null;
+        if (dest == null) continue;
+        await fileAct(it, dest); n++;
+      }
+      render(); if (n) toast(`${cap(nr(n, 'act pus', 'acte puse'))} la dosarul lor`, 3500); break;
+    }
+    case 'pg-split': {
+      const it = itemOf(id); if (!it) break; const n = galList(it).length; if (n < 2) break;
+      if (String(it.id).startsWith('tmp-') || !S.online) { toast('Se poate când actul e pe Home Assistant și e semnal'); break; }
+      const at = await choose('De la ce pagină începe alt act?', Array.from({ length: Math.min(n - 1, 15) }, (_, k) => [String(k + 1), `De la pagina ${k + 2} din ${n}`]),
+        'Paginile de dinainte rămân la actul ăsta. Celelalte devin un act nou, pe care îl citește AI-ul.');
+      if (!at) break;
+      try { await api(`api/items/${it.id}/split`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ at: +at }) }); await loadSnapshot(); render(); toast('Despărțit. AI-ul citește actul nou.', 3500); }
+      catch (e) { toast(e.message); }
+      break;
+    }
+    case 'pg-join': {
+      const it = itemOf(id), into = itemOf(el.dataset.to); if (!it || !into) break;
+      if (String(it.id).startsWith('tmp-') || !S.online) { toast('Se poate când actul e pe Home Assistant și e semnal'); break; }
+      if (!(await sure(`Pui paginile lui „${it.name}” după cele ale lui „${into.name}”, ca un singur act?`, 'Da, unește-le'))) break;
+      try { await api(`api/items/${it.id}/join`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ into: into.id }) }); await loadSnapshot(); render(); toast('Unite într-un singur act'); }
+      catch (e) { toast(e.message); }
+      break;
+    }
     case 'cond-mode': S.condAt = String(S.condAt) === String(id) ? null : id; render(); break;
     case 'doc-f': S.docFilter = id || ''; render(); break;
     case 'doc-burst': { const fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));

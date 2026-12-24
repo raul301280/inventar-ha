@@ -313,6 +313,11 @@ KINDS = {
             {"k": "phone", "label": "Telefon (asistență, daune)", "placeholder": "+49 …"},
             # 1.5: the car's papers (talon, insurance) stay only in Home Assistant: no AI reads their photos
             {"k": "no_ai", "label": "Fără AI: pozele nu pleacă din Home Assistant", "type": "check", "ai": False},
+            # 1.5.9: the folder it should go in, as the AI read it (a new paper, or one in the wrong folder);
+            # "new:<name>" when none fits and a new folder is proposed
+            {"k": "to", "label": "De pus în dosarul", "type": "ref", "ai": False},
+            # 1.5.9: it came by mail: only its PDF is kept, in the app; there is no paper of it in the folder
+            {"k": "digital", "label": "Doar în aplicație (PDF din mail, fără hârtie)", "type": "check", "ai": False},
         ],
     },
     # not a thing on a shelf: a job for a car (a problem to fix, an idea for later), with its text and photos.
@@ -616,6 +621,16 @@ def clean_ask(v, kind) -> list:
             field = str(q.get("field") or "")
             out.append({"k": k, "q": text, "a": ans[:5], **({"field": field} if field in fields else {})})
     return out
+
+
+def option_label(kind, key, value):
+    """The words of a chosen option: „factura” → „factură”."""
+    for f in KINDS.get(kind, {}).get("fields", []):
+        if f["k"] == key and f.get("type") == "select":
+            for o in f["options"]:
+                if o[0] == value:
+                    return o[1]
+    return str(value or "")
 
 
 def clean(kind, extra):

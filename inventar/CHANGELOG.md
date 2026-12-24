@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.5.9
+
+- „Răsfoiește” pe pagina unui dosar: camera rămâne deschisă deasupra dosarului
+  și face singură poza când foaia stă nemișcată, cu un bip; tu doar întorci
+  foile. O poză neclară o face din nou singură; o pată de lumină o spune;
+  „Refă ultima”, lanterna și „Poză singură” (de oprit) sunt pe ecran. Ecranul
+  rămâne aprins. Pozele actelor au acum până la 2400 px, ca să se citească bine
+  și scrisul mic.
+- AI-ul citește paginile câte 6 și le împarte pe acte: pagina 2 a unei facturi
+  sau versoul stau la actul lor; paginile goale și cele fotografiate de două ori
+  merg la coș. Pe ecranul de verificare: „Desparte”, „Unește cu cel de sus” și,
+  la un act care pare din alt dosar, „Mută-l” sau „Rămâne aici”.
+- „Hârtii noi”: locul unde se adună hârtiile (un sertar) se alege o dată; le
+  fotografiezi pe rând și aplicația scrie lângă fiecare în ce dosar merge, după
+  actele care sunt deja acolo. „Le-am pus unde scrie” le mută pe toate; un dosar
+  nou se face o singură dată, unde spui tu.
+- Dosar plin: „Facturi 2” lângă el, legat de primul (fiecare pagină spune unde
+  continuă); actele noi de felul lui merg în ultimul dosar din serie. Un dosar
+  mutat (de exemplu în Keller) lasă la vechiul loc „Mutate de aici”.
+- „PDF din mail”: alegi unul sau mai multe PDF-uri (sau poze) salvate din mail;
+  PDF-ul se păstrează și se deschide din aplicație, paginile lui devin pozele
+  actului, iar AI-ul îl pune singur în dosarul lui. Actul e „doar în aplicație”,
+  și Jarvis spune asta. Un PDF cu parolă se păstrează, necitit.
+- Paginile care încă se citesc nu apar una câte una în dosar și nici în lista
+  lui Jarvis: dosarul arată lotul, cu „Verifică-le”.
+- „Acte pe rând” (o poză de act, cu „+ Pagină”) e în „⋯ Mai mult”.
+
 ## 1.5.8
 
 - Tipuri noi pentru un stoc ca la magazinul de bricolaj:
