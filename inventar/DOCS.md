@@ -282,6 +282,11 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
   vezi și „Direct aici, fără cutie nouă”; cutia se face doar dacă o alegi.
 - **Unde îi e locul?:** o poză sau un film scurt la un lucru. Dacă îl ai deja,
   vezi unde stă; dacă nu, AI-ul spune unde i-ar fi locul și îl adaugi acolo.
+- **Filmează (în „⋯” la un loc):** butonul roșu pornește filmarea; mergi încet
+  de-a lungul raftului, cu etichetele cutiilor la vedere, și apeși iar ca să
+  oprești (după 12 secunde se oprește singură). AI-ul citește cutiile din film.
+  Pe un calculator fără cameră alegi un film sau poze făcute înainte: filmul e
+  citit în pagină, câte un cadru pe secundă, și nu se păstrează.
 
 ## Acte și dosare
 
