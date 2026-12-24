@@ -1,14 +1,14 @@
 # Scriptul „Unde găsesc ceva” pentru Jarvis (Assist din Home Assistant).
 # Caută în lista „Unde sunt lucrurile” (todo.unde_sunt_lucrurile), pe care aplicația Inventar o ține la zi,
 # și mai poate reține sau uita lucruri spuse de tine („reține că pașapoartele sunt în sertarul de sus”).
-# Caută fără diacritice, cu forme ca „bateriile” și după numele în germană. Nu șterge niciodată intrările
-# puse de aplicație (cele cu „inventar:” în descriere).
+# Caută fără diacritice, cu forme ca „bateriile”, la plural („telecomenzi” găsește „telecomandă”, „roți” găsește „roată”)
+# și după numele în germană. Nu șterge niciodată intrările puse de aplicație (cele cu „inventar:” în descriere).
 #
 # Cum îl pui: Setări › Automatizări și scene › Scripturi › Script nou › meniul ⋮ › Editează în YAML,
 # lipești tot fișierul și salvezi. Pașii întregi sunt în inventar/DOCS.md, la „Jarvis”.
 alias: Unde găsesc ceva
-description: 'Baza de cunoștințe „Unde sunt lucrurile” (aplicația Inventar și ce ai reținut de mână). actiune=cauta: caută unde e un obiect (lucru = numele obiectului; merge și fără diacritice, cu forme ca „bateriile” sau cu numele în germană). Caută și după la ce e bun: la „am ceva pentru dureri de gât?” pui lucru = „dureri de gât” (medicamentele se găsesc după „pentru ce e”). Folosește-l înainte să dai sfaturi, ca să spui ce are de fapt acasă. Fiecare rezultat e „obiect → loc”; după loc, în paranteză, scrie dacă e încă bun („expiră pe …” sau „a expirat pe …”) și, la medicamente, câte cutii și câte bucăți (pastile, plicuri…) are: spune-le și pe acestea. actiune=retine: memorează unde e un obiect (lucru + loc), ex. „reține că pașapoartele sunt în sertarul de sus”. actiune=sterge: uită un obiect reținut de mână (cele din aplicația Inventar se schimbă din aplicație).'
-icon: 'mdi:map-search'
+description: 'Baza de cunoștințe „Unde sunt lucrurile” (aplicația Inventar și ce ai reținut de mână). actiune=cauta: caută unde e un obiect (lucru = numele obiectului, de preferat la singular, ex. „telecomandă” la „câte telecomenzi am?”; merge și la plural, fără diacritice, cu forme ca „bateriile” sau cu numele în germană). La „câte … am?” numără rezultatele. Dacă nu găsește nimic, mai caută o dată cu alt nume (sinonim sau în germană) înainte să spui că nu are. Caută și după la ce e bun: la „am ceva pentru dureri de gât?” pui lucru = „dureri de gât” (medicamentele se găsesc după „pentru ce e”). Folosește-l înainte să dai sfaturi, ca să spui ce are de fapt acasă. Fiecare rezultat e „obiect → loc”; după loc, în paranteză, scrie dacă e încă bun („expiră pe …” sau „a expirat pe …”) și, la medicamente, câte cutii și câte bucăți (pastile, plicuri…) are: spune-le și pe acestea. actiune=retine: memorează unde e un obiect (lucru + loc), ex. „reține că pașapoartele sunt în sertarul de sus”. actiune=sterge: uită un obiect reținut de mână (cele din aplicația Inventar se schimbă din aplicație).'
+icon: mdi:map-search
 mode: queued
 fields:
   actiune:
@@ -22,6 +22,7 @@ fields:
         - sterge
   lucru:
     name: Lucru
+    description: Numele obiectului, de preferat la singular (ex. telecomandă)
     required: true
     selector:
       text: {}
@@ -38,7 +39,52 @@ sequence:
     status: needs_action
   response_variable: lista
 - variables:
-    potriviri: '{%- macro fold(s) -%}{{ (s ~ '''') | lower | replace(''ă'',''a'') | replace(''â'',''a'') | replace(''î'',''i'') | replace(''ș'',''s'') | replace(''ş'',''s'') | replace(''ț'',''t'') | replace(''ţ'',''t'') | replace(''ä'',''a'') | replace(''ö'',''o'') | replace(''ü'',''u'') | replace(''ß'',''ss'') | replace(''é'',''e'') }}{%- endmacro -%}{%- macro stem(w) -%}{{ w if w | length <= 4 else w[:[4, w | length - 2] | max] }}{%- endmacro -%}{%- macro covers(a, b) -%}{%- set m = namespace(ok=a | length > 0) -%}{%- for x in a -%}{%- set f = namespace(x=false) -%}{%- for y in b -%}{%- if x == y or (x | length > 2 and y | length > 2 and (y.startswith(stem(x)) or x.startswith(stem(y)))) -%}{%- set f.x = true -%}{%- endif -%}{%- endfor -%}{%- if not f.x -%}{%- set m.ok = false -%}{%- endif -%}{%- endfor -%}{{ ''y'' if m.ok else '''' }}{%- endmacro -%}{%- macro same(a, b) -%}{{ ''y'' if (a | length == 0 and b | length == 0) or (covers(a, b) == ''y'' and covers(b, a) == ''y'') else '''' }}{%- endmacro -%}{%- set stop = [''unde'',''este'',''ceva'',''vreun'',''vreo'',''orice'',''avem'',''aveti'',''gasesc'',''gasim'',''sunt'',''sint'',''era'',''pus'',''pusa'',''mea'',''meu'',''mele'',''mei'',''tau'',''tale'',''sale'',''imi'',''iti'',''isi'',''mai'',''din'',''pentru'',''care'',''cel'',''cea'',''cei'',''cele'',''lui'',''lor'',''ale'',''sau'',''niste'',''una'',''unui'',''unei'',''asta'',''acest'',''acesta'',''aceasta'',''aceste'',''acum'',''aici'',''acolo'',''uri'',''urile'',''ului'',''ilor'',''elor'',''und'',''mit'',''fur'',''der'',''die'',''das'',''den'',''dem'',''des'',''ein'',''eine'',''mein'',''meine'',''von'',''vom'',''zum'',''zur'',''ist'',''sind'',''the'',''and'',''with'',''my'',''de'',''la'',''in'',''cu'',''pe'',''si'',''al'',''ai'',''ar'',''am'',''au'',''ce'',''ca'',''da'',''nu'',''sa'',''se'',''te'',''ma'',''mi'',''le'',''ii'',''il'',''un'',''ea'',''el'',''eu'',''tu'',''ne'',''va'',''ti'',''li'',''ia'',''fi'',''ul'',''zu'',''im'',''an'',''um'',''es'',''er'',''ob'',''so'',''wo'',''ja'',''du'',''ab'',''of'',''to'',''at'',''by'',''is'',''it'',''or'',''on'',''as'',''do''] -%}{%- macro words(s) -%}{{ fold(s) | regex_findall(''[a-z0-9]+'') | select(''match'', ''..'') | reject(''in'', stop) | join('' '') }}{%- endmacro -%}{%- set qa = words(lucru).split() -%}{%- set qL = qa | select(''match'', ''...'') | list -%}{%- set qS = qa | reject(''match'', ''...'') | list -%}{%- set q0 = fold(lucru) | trim -%}{%- set ns = namespace(r=[]) -%}{%- for i in lista[''todo.unde_sunt_lucrurile''][''items''] -%}{%- set name = i.summary.split('' → '')[0] -%}{%- set d = i.description | default('''', true) -%}{%- set app = d.startswith(''inventar:'') -%}{%- set more = (d.split('' | '', 1)[1] if '' | '' in d else '''') if app else d -%}{%- set na = words(name).split() -%}{%- set ma = words(more).split() -%}{%- set nL = na | select(''match'', ''...'') | list -%}{%- set nS = na | reject(''match'', ''...'') | list -%}{%- set hL = nL + (ma | select(''match'', ''...'') | list) -%}{%- set hS = nS + (ma | reject(''match'', ''...'') | list) -%}{%- set hit = covers(qL, hL) == ''y'' if qL else (covers(qS, hS) == ''y'' if qS else (q0 != '''' and q0 == fold(name) | trim)) -%}{%- if hit -%}{%- set exact = (qL | length + qS | length) > 0 and same(qL, nL) == ''y'' and same(qS, nS) == ''y'' -%}{%- set rank = 2 if exact else (1 if qS and covers(qS, hS) == ''y'' else 0) -%}{%- set ns.r = ns.r + [{''s'': i.summary, ''uid'': i.uid, ''app'': app, ''exact'': exact, ''rank'': rank}] -%}{%- endif -%}{%- endfor -%}{{ ns.r | sort(attribute=''rank'', reverse=true) }}'
+    potriviri: |-
+      {%- macro fold(s) -%}{{ (s ~ '') | lower | replace('ă','a') | replace('â','a') | replace('î','i') | replace('ș','s') | replace('ş','s') | replace('ț','t') | replace('ţ','t') | replace('ä','a') | replace('ö','o') | replace('ü','u') | replace('ß','ss') | replace('é','e') }}{%- endmacro -%}
+      {%- macro stem(w) -%}{{ w if w | length <= 4 else w[:[4, w | length - 2] | max] }}{%- endmacro -%}
+      {%- macro covers(a, b) -%}{%- set m = namespace(ok=a | length > 0) -%}{%- for x in a -%}{%- set f = namespace(x=false) -%}{%- for y in b -%}{%- if x == y or (x | length > 2 and y | length > 2 and (y.startswith(stem(x)) or x.startswith(stem(y)))) -%}{%- set f.x = true -%}{%- endif -%}{%- endfor -%}{%- if not f.x -%}{%- set m.ok = false -%}{%- endif -%}{%- endfor -%}{{ 'y' if m.ok else '' }}{%- endmacro -%}
+      {%- macro same(a, b) -%}{{ 'y' if (a | length == 0 and b | length == 0) or (covers(a, b) == 'y' and covers(b, a) == 'y') else '' }}{%- endmacro -%}
+      {%- set stop = ['unde','este','ceva','vreun','vreo','orice','avem','aveti','gasesc','gasim','sunt','sint','era','pus','pusa','mea','meu','mele','mei','tau','tale','sale','imi','iti','isi','mai','din','pentru','care','cel','cea','cei','cele','lui','lor','ale','sau','niste','una','unui','unei','asta','acest','acesta','aceasta','aceste','acum','aici','acolo','uri','urile','ului','ilor','elor','und','mit','fur','der','die','das','den','dem','des','ein','eine','mein','meine','von','vom','zum','zur','ist','sind','the','and','with','my','de','la','in','cu','pe','si','al','ai','ar','am','au','ce','ca','da','nu','sa','se','te','ma','mi','le','ii','il','un','ea','el','eu','tu','ne','va','ti','li','ia','fi','ul','zu','im','an','um','es','er','ob','so','wo','ja','du','ab','of','to','at','by','is','it','or','on','as','do'] -%}
+      {%- macro words(s) -%}{{ fold(s) | regex_findall('[a-z0-9]+') | select('match', '..') | reject('in', stop) | join(' ') }}{%- endmacro -%}
+      {%- set qa = words(lucru).split() -%}
+      {%- set qL = qa | select('match', '...') | list -%}
+      {%- set qS = qa | reject('match', '...') | list -%}
+      {%- set q0 = fold(lucru) | trim -%}
+      {%- set alt = [['^(.*)()enzi$','anda',''], ['^(.*)()nzi$','nda',''], ['^(.*)()ozi$','oada',''], ['^(.*)()azi$','ada',''], ['^(.*)()zi$','d',''], ['^(.*)o([^aeiou]+)i$','oa','a'], ['^(.*)o([^aeiou]+)i$','oa','e'], ['^(.*)e([^aeiou]+)i$','ea','a'], ['^(.*)()st[ie]$','sca',''], ['^(.*)e([^aeiou]+)e$','a','a'], ['^(.*)()anda$','enzi',''], ['^(.*)()nda$','nzi',''], ['^(.*)()oada$','ozi',''], ['^(.*)()ada$','azi',''], ['^(.*)()d$','zi',''], ['^(.*)oa([^aeiou]+)[ae]$','o','i'], ['^(.*)ea([^aeiou]+)a$','e','i'], ['^(.*)()sca$','sti',''], ['^(.*)a([^aeiou]+)a$','e','e'], ['^(..+)()[aei]$','a',''], ['^(..+)()[aei]$','e',''], ['^(..+)()[aei]$','i','']] -%}
+      {%- set pp = namespace(v=[]) -%}
+      {%- for x in qL if actiune == 'cauta' -%}
+      {%- set bb = [x] + ([x[:-2]] if x | length > 5 and x[-3:] in ['ile', 'ele'] else []) + ([x[:-1], x[:-2]] if x | length > 4 and x[-2:] == 'ul' else []) -%}
+      {%- set cc = namespace(v=bb[1:]) -%}
+      {%- for b in bb -%}{%- for r in alt -%}{%- set g = b | regex_findall(r[0]) -%}{%- if g -%}{%- set cc.v = cc.v + [g[0][0] ~ r[1] ~ g[0][1] ~ r[2]] -%}{%- endif -%}{%- endfor -%}{%- endfor -%}
+      {%- set pa = namespace(v=[]) -%}
+      {%- for c in cc.v | unique if c != x and c | length > 2 -%}{%- set pa.v = pa.v + [c[:-1] if c | length > 5 else c ~ '$'] -%}{%- endfor -%}
+      {%- set pp.v = pp.v + [('^(?:' ~ (pa.v | unique | join('|')) ~ ')') if pa.v else ''] -%}
+      {%- endfor -%}
+      {%- set alts = pp.v | select | list | count > 0 -%}
+      {%- set ns = namespace(r=[]) -%}
+      {%- for i in lista['todo.unde_sunt_lucrurile']['items'] -%}
+      {%- set name = i.summary.split(' → ')[0] -%}
+      {%- set d = i.description | default('', true) -%}
+      {%- set app = d.startswith('inventar:') -%}
+      {%- set more = (d.split(' | ', 1)[1] if ' | ' in d else '') if app else d -%}
+      {%- set na = words(name).split() -%}
+      {%- set ma = words(more).split() -%}
+      {%- set nL = na | select('match', '...') | list -%}
+      {%- set nS = na | reject('match', '...') | list -%}
+      {%- set hL = nL + (ma | select('match', '...') | list) -%}
+      {%- set hS = nS + (ma | reject('match', '...') | list) -%}
+      {%- set hit = covers(qL, hL) == 'y' if qL else (covers(qS, hS) == 'y' if qS else (q0 != '' and q0 == fold(name) | trim)) -%}
+      {%- if hit -%}
+      {%- set exact = (qL | length + qS | length) > 0 and same(qL, nL) == 'y' and same(qS, nS) == 'y' -%}
+      {%- set rank = 2 if exact else (1 if qS and covers(qS, hS) == 'y' else 0) -%}
+      {%- set ns.r = ns.r + [{'s': i.summary, 'uid': i.uid, 'app': app, 'exact': exact, 'rank': rank}] -%}
+      {%- elif alts -%}
+      {%- set m = namespace(ok=true) -%}
+      {%- for x in qL -%}{%- if m.ok and not (pp.v[loop.index0] and hL | select('match', pp.v[loop.index0]) | list) and (qL | length == 1 or covers([x], hL) != 'y') -%}{%- set m.ok = false -%}{%- endif -%}{%- endfor -%}
+      {%- if m.ok -%}{%- set ns.r = ns.r + [{'s': i.summary, 'uid': i.uid, 'app': app, 'exact': false, 'rank': -1}] -%}{%- endif -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.r | sort(attribute='rank', reverse=true) }}
 - variables:
     sterg: '{%- set man = potriviri | rejectattr(''app'') | list -%}{%- set exact = man | selectattr(''exact'') | list -%}{%- if actiune == ''retine'' -%}{{ exact | map(attribute=''uid'') | list }}{%- elif actiune == ''sterge'' -%}{{ (exact if exact else (man if man | length == 1 else [])) | map(attribute=''uid'') | list }}{%- else -%}{{ [] }}{%- endif -%}'
 - repeat:
