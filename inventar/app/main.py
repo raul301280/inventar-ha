@@ -397,7 +397,7 @@ async def jarvis_sync_loop():
                 where = it["path"] or "fără loc"
                 if (it.get("extra") or {}).get("digital"):   # 1.5.9: it came by mail: only its PDF, in the app
                     where = "doar în aplicație (PDF din mail)" + (f", la {it['path']}" if it["path"] else "")
-                note = rem_mod.shelf_note(it, today)   # 1.5.4: Jarvis can say whether it is still good
+                note = rem_mod.shelf_note(it, today)   # 1.5.4: Jarvis can say whether it is still good; 1.5.12: and how many
                 if note:
                     where += f" ({note})"
                 if it["out_note"]:
