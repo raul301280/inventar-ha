@@ -533,6 +533,11 @@ unguent sau un sirop, doar cutiile). Textul se schimbă singur după
 miezul nopții. Medicamentele se găsesc și după „pentru ce e”, deci merge și
 „Jarvis, am ceva pentru dureri de gât?”.
 
+Jarvis înțelege și pluralul: la „câte telecomenzi am?” găsește fiecare
+„Telecomandă…”, iar la „unde sunt roțile?” găsește și „Roată…”. Dacă ai pus
+scriptul mai demult, îl deschizi în Home Assistant, meniul ⋮ › Editează în
+YAML, și lipești peste el fișierul nou de la pasul 2.
+
 ## Actualizări
 
 După „Actualizează” în Home Assistant, aplicația se încarcă singură în versiunea
