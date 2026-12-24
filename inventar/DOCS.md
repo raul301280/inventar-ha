@@ -80,6 +80,10 @@ Le tipărești în trei feluri:
   etichete libere și tipărești la 100 %, fără „potrivire în pagină”. Conținutul
   stă la cel puțin 4 mm de marginea foii.
 
+**Câte bucăți:** la tipărire alegi „Bucăți” de la 1 la 5 (la mai multe etichete,
+„Bucăți din fiecare”), de exemplu pentru o cutie cu etichetă pe două părți. Pe
+foaia A4, etichetele la fel stau una lângă alta; o poți schimba și pe foaie.
+
 „Etichete noi, goale” scoate coduri nefolosite, care continuă de unde ai rămas.
 O etichetă nouă scanată prima dată deschide formularul cutiei, cu codul completat.
 
@@ -268,6 +272,12 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
   le împarte AI-ul pe cutii sau alegi tu locul. Ce e deja în inventar se mută,
   nu apare de două ori. Dacă AI-ul propune o cutie nouă, „Fără cutie: direct în
   …” pune lucrurile direct în sertarul sau pe raftul unde ar fi stat cutia.
+  Fiecare lucru primește partea lui din poză (o vezi mică, pe rândul lui); ce
+  scrii tu în plus primește toată poza.
+- **Mai multe lucruri într-un loc:** pe pagina locului, „Cu poză”: dacă AI-ul
+  vede în poză mai multe lucruri diferite, te întreabă dacă le adaugă separat
+  acolo („E un singur lucru” păstrează unul). Sau direct: „⋯ › Mai multe lucruri
+  dintr-o poză”. La medicamente, acte și roți nu întreabă.
 - **Cutie nouă propusă de AI:** e o cutie adevărată, cu eticheta ei. Lângă ea
   vezi și „Direct aici, fără cutie nouă”; cutia se face doar dacă o alegi.
 - **Unde îi e locul?:** o poză sau un film scurt la un lucru. Dacă îl ai deja,

@@ -842,6 +842,7 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
     auto = bool(d.pop("auto", False))   # photographed in a row, nothing typed: the AI names it in the background
     read_all = bool(d.pop("read", False))   # 1.5.10: it has photos the AI has not seen yet (taken without signal)
     want_photo = d.pop("product_photo", True) is not False   # 1.5: from a scanned product, its picture unless declined
+    pile = bool(d.pop("pile", False))   # 1.5.11: its photo shows the whole pile it came from: the AI reads only its name
     scan = clean_scan(d.pop("scan", None))   # 1.5.9: a page of papers photographed one after another
     raw = await photo.read() if photo is not None else None
     if raw is not None:
@@ -860,7 +861,9 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
         db.add_photo(iid, b, s)
     if auto and raw is not None:
         later(enrich(iid, item_images(iid), naming=True))
-    elif raw is not None and (read_all or not d.get("tags")) and not d.get("id") and not again:
+    elif raw is not None and pile and not d.get("tags") and not d.get("id") and not again:
+        later(enrich(iid))
+    elif raw is not None and not pile and (read_all or not d.get("tags")) and not d.get("id") and not again:
         later(enrich(iid, item_images(iid)))   # a photo but no search words yet (typed by hand, found by photo)
     if sugg and d.get("location_id") and str(sugg) != str(d["location_id"]):
         db.add_correction(d.get("name", ""), d.get("tags", ""), sugg, d["location_id"])
@@ -1621,6 +1624,29 @@ def _site_hint(site_id, by_id):
     return ""
 
 
+def _count(v, most: int = 30) -> int:
+    """A number of things the AI counted: 2-30, else 0 (one thing, or nonsense)."""
+    try:
+        n = int(float(v))
+    except (TypeError, ValueError):
+        return 0
+    return n if 2 <= n <= most else 0
+
+
+def _box(v):
+    """1.5.11: where one thing is on the photo, as the AI gives it: [ymin, xmin, ymax, xmax] from 0 to 1000.
+    A box that is too small, upside down or the whole photo is dropped (the thing then gets the whole photo)."""
+    if not isinstance(v, (list, tuple)) or len(v) != 4:
+        return None
+    try:
+        y0, x0, y1, x1 = (max(0, min(1000, int(round(float(n))))) for n in v)
+    except (TypeError, ValueError):
+        return None
+    if y1 - y0 < 30 or x1 - x0 < 30 or (y1 - y0) * (x1 - x0) > 960_000:
+        return None
+    return [y0, x0, y1, x1]
+
+
 def _item_id(v, items):
     """An item id the model gave, if it is one of the things this person sees."""
     try:
@@ -1663,6 +1689,8 @@ async def api_identify(request: Request, photo: UploadFile | None = File(None), 
     res["ask"] = kinds_mod.clean_ask(res.get("ask"), res["kind"])   # 1.5.7: questions about this very thing
     res["ean"] = re.sub(r"\D", "", str(res.get("ean") or ""))[:14]
     res["same_id"] = _item_id(res.get("same_id"), items)
+    # 1.5.11: several different things in one photo: the app offers to add each of them on its own
+    res["several"] = _count(res.get("several")) if len(imgs) == 1 else 0
     nb = res.get("new_box")
     if nb and nb.get("parent_id") not in by_id:
         nb["parent_id"] = site_id
@@ -1701,7 +1729,9 @@ async def api_triage(request: Request, photos: list[UploadFile] = File(...), sit
         if not lid and not key and not kid:
             key = "?"
         items.append(clean_ai_item({**it, "location_id": lid, "new_box": key, "known_id": kid,
-                                    "advice": str(it.get("advice") or "")[:120], "tags": tags_str(it.get("tags"))}))
+                                    "advice": str(it.get("advice") or "")[:120], "tags": tags_str(it.get("tags")),
+                                    "box": _box(it.get("box_2d") or it.get("box")) if len(photos) == 1 else None}))
+        items[-1].pop("box_2d", None)
     if any(i["new_box"] == "?" for i in items):
         new_boxes["?"] = {"key": "?", "theme": "Diverse", "size": "M", "parent_id": site_id}
     return {"items": items, "new_boxes": list(new_boxes.values())}
@@ -2266,6 +2296,7 @@ SITE_COLORS = {"C": "#6B3FA0", "K": "#0F6E61", "H": "#24527A"}
 # A4 label sheets: name, columns, rows, label width and height, gaps between labels (mm). The labels are centred
 # on the sheet; a printer that shifts the page is corrected with dx/dy, gaps that differ with gx/gy.
 # All of these work in an inkjet printer; "cut" sheets get cutting lines.
+LABEL_COPIES = 5   # 1.5.11: at most 5 of each label, on the roll and on the A4 sheet
 LABEL_FORMATS = {
     "70x37": ("TopStick 8706, Herma 4453 · 70 × 37 mm · 24 pe foaie", 3, 8, 70, 37, 0, 0),
     "105x74": ("Avery Zweckform 3427 și altele · 105 × 74 mm · 8 pe foaie", 2, 4, 105, 74, 0, 0),
@@ -2342,10 +2373,11 @@ def folder_inside(l, locs, items):
 
 @app.get("/labels", response_class=HTMLResponse)
 def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt: str = "", start: int = 1,
-           dx: str = "", dy: str = "", gx: str = "", gy: str = "", test: int = 0, codes: str = ""):
+           dx: str = "", dy: str = "", gx: str = "", gy: str = "", test: int = 0, codes: str = "", n: int = 1):
     """Printable label sheets. ?ids=1,2 → those places; ?new=24&prefix=K → fresh, unused codes;
     ?codes=K-07,K-08 → exactly these new codes (the app chose them, the same as on the label printer).
-    fmt = the sheet, start = the first free label on a sheet already begun, test=1 → only the outlines."""
+    fmt = the sheet, start = the first free label on a sheet already begun, test=1 → only the outlines,
+    n = how many of each label (1-5), side by side."""
     fmt = fmt if fmt in LABEL_FORMATS else (db.setting("labels_fmt") or "70x37")
     if fmt not in LABEL_FORMATS:
         fmt = "70x37"
@@ -2407,6 +2439,9 @@ def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt:
                 sub = " · ".join(x for x in (rack.get("name"), site.get("name")) if x)
             cells.append((l["code"], title, sub,
                           SITE_COLORS.get((site.get("code") or "").upper(), "#14181C")))
+    n = max(1, min(int(n or 1), LABEL_COPIES))
+    kinds = len(cells)
+    cells = [c for c in cells for _ in range(n)][:1000]
     per = cols * rows
     start = max(1, min(int(start or 1), per))
     left = (210 - cols * w - (cols - 1) * adj["gx"]) / 2 + adj["dx"]
@@ -2434,6 +2469,7 @@ def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt:
                    for k, v in (("ids", ids), ("new", new or ""), ("prefix", prefix), ("codes", codes),
                                 ("p", request.query_params.get("p", ""))) if v)
     count = len(cells)
+    copies = "".join(f'<option value={k}{" selected" if k == n else ""}>{k}</option>' for k in range(1, LABEL_COPIES + 1))
     custom = "" if fmt != "custom" else (
         f'<label>Coloane<input type=number name=cols min=1 max=10 value={cols}></label>'
         f'<label>Rânduri<input type=number name=rows min=1 max=20 value={rows}></label>'
@@ -2463,6 +2499,7 @@ def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt:
 <form class=bar>{keep}
 <label>Foaia<select name=fmt onchange="this.form.submit()">{opts}</select></label>
 {custom}<label>Încep de la eticheta nr.<input type=number name=start min=1 max={per} value={start}></label>
+<label>Bucăți din fiecare<select name=n onchange="this.form.submit()">{copies}</select></label>
 <label>Mută stânga/dreapta (mm)<input type=number step=.5 name=dx value="{adj['dx']:g}"></label>
 <label>Mută sus/jos (mm)<input type=number step=.5 name=dy value="{adj['dy']:g}"></label>
 <label>Spațiu între coloane<input type=number step=.5 name=gx value="{adj['gx']:g}"></label>
@@ -2471,7 +2508,7 @@ def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt:
 <label><span>&nbsp;</span><button type=submit name=test value=1>Foaie de probă</button></label>
 <label><span>&nbsp;</span><button type=button class=p onclick=print()>Tipărește</button></label>
 </form>
-<div class=hint>{count} etichete · {html_mod.escape(name)}. La tipărire alege scara 100% („Dimensiune reală”) și fără margini.
+<div class=hint>{count} etichete{f" ({kinds} × {n})" if n > 1 else ""} · {html_mod.escape(name)}. La tipărire alege scara 100% („Dimensiune reală”) și fără margini.
 Pe marginea foii textul și codul stau la 4 mm de margine, cât lasă albă o imprimantă cu cerneală.
 Foaia de probă o tipărești pe hârtie simplă și o ții peste foaia de etichete, în fața unei lumini: dacă nu se potrivesc, mută cu câțiva mm.
 Când ai început deja o foaie, alege numărul primei etichete libere.</div>
@@ -2764,7 +2801,7 @@ async def api_print_ha(request: Request):
     density, copies = d.get("density"), d.get("copies")
     if isinstance(density, int) and 1 <= density <= 5:
         data["density"] = density
-    if isinstance(copies, int) and 1 < copies <= 50:
+    if isinstance(copies, int) and 1 < copies <= LABEL_COPIES:
         data["copies"] = copies
     try:
         await ha_service("niimbot", "print", data, response=False)

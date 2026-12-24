@@ -433,6 +433,10 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
    fără), stare; cablu fără lungime scrisă → lungime (30 cm / 1 m / 2 m), field "length"; placă fără grosime scrisă → grosime
    (12 mm / 18 mm / 22 mm), field "size"; sculă cu acumulator → acumulatori (unul / doi / fără); borcan făcut în casă →
    de la cine (făcut acasă / cumpărat / primit), field "from". La medicamente, acte și roți: [].
+8. "several": dacă în poză sunt de fapt mai multe lucruri DIFERITE, puse împreună ca să fie notate deodată, scrie câte
+   sunt (ex. 4); altfel 0. Nu se numără: părțile și accesoriile aceluiași obiect, un set în cutia sau husa lui, mai multe
+   bucăți la fel (acelea sunt cantitatea), ce se vede doar în fundal. Dacă sunt mai multe, la pașii 1-7 vorbește
+   despre cel mai mare sau cel din mijloc.
 
 {kinds}
 
@@ -448,7 +452,7 @@ Locuri disponibile:
 
 Răspunde DOAR cu JSON:
 {{"name": "...", "description": "...", "tags": ["..."], "category": "...", "set": "",
-  "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "", "same_id": null,
+  "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "", "same_id": null, "several": 0,
   "ask": [{{"k": "...", "q": "...", "a": ["...", "..."], "field": ""}}],
   "suggestions": [{{"location_id": 12, "reason": "..."}}],
   "new_box": {{"theme": "...", "size": "M", "parent_id": null, "reason": "..."}}}}"""
@@ -465,6 +469,8 @@ TRIAGE = """Ești asistentul de inventar al casei. Poza arată o GRĂMADĂ de lu
 4. "advice": un sfat scurt (cel mult 10 cuvinte), doar când chiar ajută: ai deja unul la fel (spune unde), pare expirat
    sau stricat, pare nefolosit de mult (de vândut sau de dat); altfel "".
 5. Nu inventa obiecte pe care nu le vezi clar.
+6. "box_2d": unde se vede fiecare obiect (sau grupul de obiecte la fel) în prima poză: [ymin, xmin, ymax, xmax], numere
+   întregi de la 0 la 1000, față de colțul din stânga sus. Cu el se decupează poza fiecărui obiect, deci tot obiectul în el.
 {site_hint}
 
 {kinds}
@@ -481,7 +487,8 @@ Locuri disponibile:
 
 Răspunde DOAR cu JSON:
 {{"items": [{{"name": "...", "qty": 1, "tags": ["..."], "set": "", "kind": "", "extra": {{}}, "size": "", "expires": "",
-              "location_id": 12, "new_box": null, "known_id": null, "advice": "", "reason": "..."}}],
+              "location_id": 12, "new_box": null, "known_id": null, "advice": "", "reason": "...",
+              "box_2d": [120, 80, 560, 430]}}],
   "new_boxes": [{{"key": "A", "theme": "...", "size": "M", "parent_id": null}}]}}"""
 
 RECONCILE = """Ești asistentul de inventar al casei. Pozele arată cutia/locul „{place}” (cutiile sunt transparente,

@@ -317,6 +317,19 @@ async function shrink(src, max, q = 0.82) {
   return new Promise(res => c.toBlob(res, 'image/jpeg', q));
 }
 const blobToDataUrl = b => new Promise(res => { const r = new FileReader(); r.onload = () => res(r.result); r.readAsDataURL(b); });
+/* 1.5.11: the part of a photo where the AI saw one thing (box = [ymin, xmin, ymax, xmax], from 0 to 1000), with a margin
+   around it, so that each thing from a pile gets a photo of its own */
+async function cropBox(src, box, max = 1600, q = 0.85) {
+  const img = src instanceof Blob ? await loadImg(src) : src;
+  const W = img.naturalWidth, H = img.naturalHeight;
+  let [y0, x0, y1, x1] = box.map(v => v / 1000);
+  const mx = (x1 - x0) * 0.08, my = (y1 - y0) * 0.08;
+  x0 = Math.max(0, x0 - mx); x1 = Math.min(1, x1 + mx); y0 = Math.max(0, y0 - my); y1 = Math.min(1, y1 + my);
+  const sw = (x1 - x0) * W, sh = (y1 - y0) * H, k = Math.min(1, max / Math.max(sw, sh)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(sw * k)); c.height = Math.max(1, Math.round(sh * k));
+  c.getContext('2d').drawImage(img, x0 * W, y0 * H, sw, sh, 0, 0, c.width, c.height);
+  return new Promise(res => c.toBlob(res, 'image/jpeg', q));
+}
 
 // ---------------- camera (in-app: nothing is saved to the phone's gallery) ----------------
 const canStream = () => window.isSecureContext && navigator.mediaDevices?.getUserMedia;
@@ -1055,6 +1068,7 @@ function vNew() {
     ${p.thumbUrl ? `<img class="big-photo" src="${esc(p.thumbUrl)}" alt="">${morePhotos(p)}` : `<button class="photo-add" data-act="p-photo">${I.cam}<span>Adaugă o poză (opțional)</span></button>`}
     ${p.loading ? spinner((p.more || []).length ? 'AI-ul se uită la poze…' : 'AI-ul se uită la poză…') : ''}
     ${retryBox(p, 'p-retry')}
+    ${splitBox(p)}
     ${p.same_id && itemOf(p.same_id) && !p.sameSeen ? `<div class="sugg" style="border-color:var(--warn)"><b>Pare că îl ai deja</b>${itemCard(itemOf(p.same_id))}
       <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div></div>` : ''}
     ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" data-auto="${esc(autoNameOf(p.kind, p.extra, p.size))}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : p.kind === 'cablu' ? 'se face singur din capete' : ['material', 'feronerie'].includes(p.kind) ? 'se face singur din ce e și mărime' : p.kind === 'aliment' ? 'ce e înăuntru, ex. Gem de caise' : 'ex. Bormașină Bosch'}"></label>
@@ -1073,19 +1087,25 @@ function vNew() {
     <div class="grid2"><button class="btn" data-act="pick">Altă cutie / locație</button><button class="btn pri" data-act="p-save" ${target || nbPick ? '' : 'disabled'}>${target ? 'Pune în ' + esc(target.code || target.name) : nbPick ? 'Pune în cutia nouă' : 'Alege unde'}</button></div>`;
 }
 
-function vTriage() {
-  const t = S.triage; if (!t) { location.hash = ''; return ''; }
-  const groups = {};
-  t.items.forEach((x, i) => { const k = x.location_id ? 'L:' + x.location_id : x.new_box != null ? 'N:' + x.new_box : 'U'; (groups[k] ||= []).push(i); });
+// what can be saved from a pile: the things kept and named, and whether each of them has a place
+function triageState(t) {
   const nb = key => t.new_boxes.find(b => String(b.key) === String(key)) || { key, theme: 'Diverse', size: 'M', parent_id: S.site };
   const on = t.items.filter(x => x.on && x.name.trim()), n = on.length;
   const homeless = on.some(x => !x.location_id && x.new_box != null && !loc(nb(x.new_box).parent_id));
   const nowhere = on.filter(x => !x.location_id && x.new_box == null).length;
+  return { nb, n, homeless, nowhere, ready: !!n && !homeless && !nowhere };
+}
+const saveLabel = n => `Salvează ${n} ${n === 1 ? 'lucru' : 'lucruri'}`;
+function vTriage() {
+  const t = S.triage; if (!t) { location.hash = ''; return ''; }
+  const groups = {};
+  t.items.forEach((x, i) => { const k = x.location_id ? 'L:' + x.location_id : x.new_box != null ? 'N:' + x.new_box : 'U'; (groups[k] ||= []).push(i); });
+  const { nb, n, homeless, nowhere, ready } = triageState(t);
   const row = i => {
     const x = t.items[i], k = x.known_id && itemOf(x.known_id);
     const note = k ? (String(k.location_id) === String(x.location_id) ? (t.mode === 'ai' ? 'e deja în inventar: locul lui e aici' : 'deja notat aici') : `e trecut la ${pathOf(k.location_id) || 'fără loc'}: îl mut`) : '';
     const adv = t.mode === 'ai' && x.advice;
-    return `<div class="t-row"><div class="row" style="gap:6px"><input type="checkbox" data-act="t-chk" data-i="${i}" ${x.on ? 'checked' : ''} aria-label="Păstrează"><input class="grow t-in" data-act="t-name" data-i="${i}" value="${esc(x.name)}" placeholder="ce e" aria-label="Nume"><span class="muted small">×${x.qty || 1}</span><button class="chip" data-act="t-move" data-i="${i}">${x.location_id || x.new_box != null ? 'Altundeva' : 'Unde?'}</button></div>
+    return `<div class="t-row"><div class="row" style="gap:6px"><input type="checkbox" data-act="t-chk" data-i="${i}" ${x.on ? 'checked' : ''} aria-label="Păstrează">${x.thumb ? `<img class="t-th" src="${esc(x.thumb)}" alt="">` : ''}<input class="grow t-in" data-act="t-name" data-i="${i}" value="${esc(x.name)}" placeholder="ce e" aria-label="Nume"><span class="muted small">×${x.qty || 1}</span><button class="chip" data-act="t-move" data-i="${i}">${x.location_id || x.new_box != null ? 'Altundeva' : 'Unde?'}</button></div>
       ${note || adv ? `<div class="small t-note">${note ? `<span class="known">${esc(note)}</span>` : ''}${adv ? `<span class="muted">${esc(x.advice)}</span>` : ''}</div>` : ''}</div>`;
   };
   const block = ([k, idxs]) => {
@@ -1098,7 +1118,7 @@ function vTriage() {
       ${isNew ? `<div class="chips">${loc(b.parent_id) && loc(b.parent_id).kind !== 'site' && !loc(b.parent_id).full ? `<button class="chip" data-act="t-nbflat" data-key="${esc(b.key)}">Fără cutie: direct în ${esc(placeTitle(loc(b.parent_id)))}</button>` : ''}<button class="chip ${loc(b.parent_id) ? '' : 'on'}" data-act="t-nbedit" data-key="${esc(b.key)}">${loc(b.parent_id) ? 'Schimbă tema sau locul cutiei' : 'Alege unde stă cutia nouă'}</button></div>` : ''}</div>`;
   };
   const order = Object.entries(groups).sort((a, b) => (a[0] === 'U') - (b[0] === 'U'));
-  return `<div class="row">${backBtn('#')}<h2 class="grow">Grămadă</h2>${statusPill()}</div>
+  return `<div class="row">${backBtn(t.back || '#')}<h2 class="grow">Grămadă</h2>${statusPill()}</div>
     <img class="big-photo" src="${esc(t.thumbUrl)}" alt="">
     <div class="seg" role="radiogroup" aria-label="Ce faci cu ele">${TRIAGE_MODES.map(([v, , short]) => `<button class="${t.mode === v ? 'on' : ''}" data-act="t-mode" data-id="${v}" role="radio" aria-checked="${t.mode === v}">${short}</button>`).join('')}</div>
     <div class="muted small">${t.mode === 'here' ? (t.here ? `Rămân în <b>${esc(pathOf(t.here))}</b>. Le notez acolo; ce era trecut în altă parte se mută aici. <button class="chip" data-act="t-here">Alt loc</button>` : '<button class="chip on" data-act="t-here">Alege unde sunt</button>')
@@ -1108,7 +1128,7 @@ function vTriage() {
     ${order.map(block).join('')}
     ${t.loading ? '' : `<button class="chip" data-act="t-addrow" style="align-self:flex-start">+ Adaug eu ceva</button>`}
     ${!t.loading && t.items.length ? `${homeless ? '<div class="muted small">Mai trebuie ales unde stă cutia nouă.</div>' : ''}${nowhere ? `<div class="muted small">Mai alege locul pentru ${nowhere === 1 ? 'un lucru' : nowhere + ' lucruri'}.</div>` : ''}
-      <button class="btn pri" data-act="t-save" ${n && !homeless && !nowhere ? '' : 'disabled'}>Salvează ${n} ${n === 1 ? 'lucru' : 'lucruri'}</button>` : ''}`;
+      <button class="btn pri" data-act="t-save" ${ready ? '' : 'disabled'}>${saveLabel(n)}</button>` : ''}`;
 }
 
 function vScanRes() {
@@ -1228,7 +1248,8 @@ function placeMenu(l) {
   const loose = S.items.filter(i => String(i.location_id) === String(l.id)).length + kids.filter(k => !stack.includes(k)).length;
   const nxt = l.kind === 'folder' && nextFolder(l);
   return [...(docs ? [mRow(I.layers, 'Acte pe rând: câte o poză de act', `data-act="l-burst" data-id="${lid}"`), mRow(I.doc, 'PDF din mail', `data-act="l-pdf" data-id="${lid}"`),
-    mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`)] : [mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`)]),
+    mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`)] : [mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`),
+      mRow(I.grid, 'Mai multe lucruri dintr-o poză', `data-act="l-pile" data-id="${lid}"`)]),
     l.kind === 'folder' && !nxt ? mRow(I.plus, `Dosar nou în continuare: „${esc(contName(l.name))}”`, `data-act="l-cont" data-id="${lid}"`) : '',
     ['drawer', 'box', 'folder'].includes(l.kind) || l.extra?.inbox ? mRow(I.flag, l.extra?.inbox ? 'Nu mai e locul hârtiilor noi' : 'Aici se adună hârtiile noi', `data-act="l-inbox" data-id="${lid}"`) : '',
     stack.length ? mRow(I.image, `Poze la ${shelfy(l) ? 'rafturi' : 'niveluri'}, pe rând`, `data-act="l-kidphotos" data-id="${lid}"`) : '',
@@ -3611,6 +3632,21 @@ function aiFailed(o, e, meanwhile = 'Între timp poți scrie tu numele și alege
   o.error = (e.status ? e.message : 'Fără semnal: AI-ul nu e disponibil acum.') + (meanwhile ? ' ' + meanwhile : '');
 }
 const retryBox = (o, act) => o.error ? `<div class="sugg" style="border-color:var(--warn)"><div class="small">${esc(o.error)}</div>${o.retry && !o.loading ? `<button class="btn" data-act="${act}">Încearcă din nou</button>` : ''}</div>` : '';
+/* 1.5.11: the AI saw several different things in the photo taken for one: each of them on its own, with its own part of
+   the photo, in the place chosen (or, without one, as with a pile: where they stay, where the AI says, or where you say) */
+const splitOk = p => p.several >= 2 && p.blob && !p.oneThing && !(p.more || []).length && !['medicament', 'act', 'roti'].includes(p.kind) && !isDocPlace(loc(p.target));
+function splitBox(p) {
+  if (p.loading || !splitOk(p)) return '';
+  const l = p.target && loc(p.target);
+  return `<div class="sugg" style="border-color:var(--acc)"><b>În poză văd ${p.several} lucruri diferite</b>
+    <div class="small">Le adaug pe fiecare separat${l ? ` în <b>${esc(placeTitle(l))}</b>` : ''}, fiecare cu poza lui?</div>
+    <div class="grid2"><button class="btn pri" data-act="p-split">Da, separat</button><button class="btn" data-act="p-one">E un singur lucru</button></div></div>`;
+}
+async function splitPending() {
+  const p = S.pending; if (!p?.blob) return;
+  keepPending(p);
+  await pileFrom(p.blob, p.target || null, () => { if (S.pending === p) S.pending = null; });
+}
 // „Încearcă din nou” on the new item: the same photo again; what was typed meanwhile stays, the AI fills only what is empty
 async function retryIdentify() {
   const p = S.pending; if (!p?.blob || p.loading) return;
@@ -3636,6 +3672,7 @@ function fillEmpty(p, r) {
   if (!p.ean && r.ean) p.ean = r.ean;
   if (r.kind && (!p.kind || p.kind === r.kind)) { p.kind = r.kind; p.extra = { ...(r.extra || {}), ...(p.extra || {}) }; }
   if (r.same_id && !p.same_id) p.same_id = r.same_id;
+  if (r.several && !p.several && !(p.more || []).length) p.several = r.several;
   if (r.new_box && !p.new_box) p.new_box = r.new_box;
   if (!p.target && r.suggestions?.length) { p.suggestions = r.suggestions; p.ai_top = r.suggestions[0].location_id; }
   if (!p.target) directPlace(p);
@@ -3877,13 +3914,21 @@ function applyTriageMode(t) {
   }
 }
 const pickHere = t => openPicker({ back: '#triage', title: 'Unde sunt acum lucrurile din poză?', allowSite: true, onOk: lid => { t.here = lid; applyTriageMode(t); location.hash = '#triage'; } });
-async function startTriage() {
-  const blob = await camera('photo', 'Fotografiază toată grămada, să se vadă fiecare lucru'); if (!blob) return;
-  const big = online() ? shrink(blob, 1600, 0.85) : null;
-  const job = big ? big.then(b => aiTriage([b])).then(r => ({ r }), e => ({ e })) : null;
-  const mode = await choose('Ce faci cu lucrurile din poză?', TRIAGE_MODES.map(([v, l]) => [v, l])); if (!mode) return;
-  const t = S.triage = { mode, thumbUrl: await blobToDataUrl(await shrink(blob, 720, 0.7)), items: [], new_boxes: [], loading: !!job, here: null, big };
-  if (mode === 'here') pickHere(t); else { location.hash = '#triage'; render(); }
+async function startTriage(here) {
+  const l = here && loc(here);
+  const blob = await camera('photo', l ? `Fotografiază lucrurile din ${placeTitle(l)}, să se vadă fiecare` : 'Fotografiază toată grămada, să se vadă fiecare lucru'); if (!blob) return;
+  return pileFrom(blob, l ? l.id : null);
+}
+/* here: the place chosen before the photo; its things are noted there, each on its own, without asking what to do with them.
+   Each thing gets the part of the photo where the AI saw it. */
+async function pileFrom(blob, here, started) {
+  const big = shrink(blob, 1600, 0.85);
+  const job = online() ? big.then(b => aiTriage([b])).then(r => ({ r }), e => ({ e })) : null;
+  const mode = here ? 'here' : await choose('Ce faci cu lucrurile din poză?', TRIAGE_MODES.map(([v, l]) => [v, l])); if (!mode) return;
+  const thumbUrl = await blobToDataUrl(await shrink(blob, 720, 0.7));
+  started?.();   // the thing's form is left only now, right before the pile opens
+  const t = S.triage = { mode, thumbUrl, items: [], new_boxes: [], loading: !!job, here: here || null, big, back: here ? '#loc/' + here : '#' };
+  if (mode === 'here' && !t.here) pickHere(t); else { location.hash = '#triage'; render(); }
   if (!job) {
     t.error = 'Fără semnal, AI-ul nu poate recunoaște lucrurile. Scrie-le tu mai jos, sau fă poza din nou când ai net.';
     t.items = [{ name: '', qty: 1, on: true }]; applyTriageMode(t); if (location.hash === '#triage') render(); return;
@@ -3898,8 +3943,17 @@ function triageRead(t, r, e) {
     t.items = [...r.items.map(x => ({ ...x, on: true, ai_location_id: x.location_id, ai_new_box: x.new_box })), ...typed];
     t.new_boxes = r.new_boxes; applyTriageMode(t);
     if (!t.items.length) t.error = 'N-am recunoscut nimic. Încearcă o poză mai de aproape, cu lucrurile întinse pe masă.';
+    triageThumbs(t);
   }
   t.loading = false; if (location.hash === '#triage') render();
+}
+// the small photo of each thing, on its row: so that one can see what the AI meant by each name
+async function triageThumbs(t) {
+  try {
+    const img = await loadImg(await t.big);
+    for (const x of t.items) if (x.box && !x.thumb) x.thumb = await blobToDataUrl(await cropBox(img, x.box, 160, 0.7));
+  } catch { return; }
+  if (S.triage === t && location.hash === '#triage') render();
 }
 async function retryTriage() {
   const t = S.triage; if (!t?.big || t.loading) return;
@@ -3926,9 +3980,15 @@ async function saveTriage() {
     if (String(k.location_id) !== String(x.location_id)) { await enqueue({ t: 'patch', id: k.id, data: { location_id: x.location_id, out_note: '' } }, () => {}); moved++; }
     else { if (k.out_note) await enqueue({ t: 'patch', id: k.id, data: { out_note: '' } }, () => {}); same++; }
   }
-  if (fresh.length) await enqueue({ t: 'bulk', data: { items: fresh.map(x => ({ client_id: uid(), name: x.name.trim(), qty: x.qty || 1, tags: x.tags || '', set_name: x.set || '', location_id: x.location_id,
+  const row = x => ({ client_id: uid(), name: x.name.trim(), qty: x.qty || 1, tags: x.tags || '', set_name: x.set || '', location_id: x.location_id,
     suggested_location_id: t.mode === 'ai' && x.ai_location_id ? x.ai_location_id : undefined,
-    kind: x.kind || '', extra: x.extra || {}, size: x.size || '', expires: x.expires || '' })) } }, () => {});
+    kind: x.kind || '', extra: x.extra || {}, size: x.size || '', expires: x.expires || '' });
+  let img = null; try { img = t.big && await loadImg(await t.big); } catch { }
+  if (!img) { if (fresh.length) await enqueue({ t: 'bulk', data: { items: fresh.map(row) } }, () => {}); }
+  else for (const x of fresh) {   // 1.5.11: each thing with the part of the photo where it is; one the AI did not mark gets the whole photo
+    const blob = x.box ? await cropBox(img, x.box) : await t.big;
+    await enqueue({ t: 'item', data: { ...row(x), ...(x.box ? {} : { pile: 1 }) }, blob, thumbUrl: await blobToDataUrl(await shrink(blob, 480, 0.7)) }, () => {});
+  }
   const boxes = new Set(chosen.map(x => String(x.location_id)));
   S.triage = null;
   toast([fresh.length && `Am adăugat ${fresh.length}`, moved && `am mutat ${moved}`, same && `${same} erau deja la locul lor`].filter(Boolean).join(', ').replace(/^./, c => c.toUpperCase())
@@ -4796,7 +4856,11 @@ document.addEventListener('input', e => {
     if (t.dataset.xk) { const x = S.pending.extra ||= {}; const v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? (t.value === '' ? '' : +t.value) : t.value; if (v === '' || v === false) delete x[t.dataset.xk]; else x[t.dataset.xk] = v; }
     if (t.dataset.cf) S.pending[t.dataset.cf] = t.value;
   }
-  if (a === 't-name') S.triage.items[i].name = t.value;
+  if (a === 't-name') {
+    S.triage.items[i].name = t.value;
+    const st = triageState(S.triage), btn = $('#view [data-act=t-save]');
+    if (btn) { btn.disabled = !st.ready; btn.textContent = saveLabel(st.n); }
+  }
   const arr = b === 'u' ? S.scan?.unassigned : S.scan?.boxes[b]?.new;
   if (a === 's-name' && arr) arr[i].name = t.value;
   if (a === 's-qty' && arr) arr[i].qty = +t.value || 1;
@@ -4903,6 +4967,8 @@ document.addEventListener('click', async e => {
     case 'p-nbundo': if (S.pending) { S.pending.nb_pick = false; render(); } break;
     case 'p-save': savePending(); break;
     case 'p-retry': retryIdentify(); break;
+    case 'p-split': splitPending(); break;
+    case 'p-one': if (S.pending) { keepPending(S.pending); S.pending.oneThing = true; render(); } break;
     case 't-retry': retryTriage(); break;
     case 's-retry': retryScan(); break;
     case 'pick': openPicker({ back: '#new', title: 'Unde pui obiectul?', onOk: lid => { S.pending.target = lid; S.pending.nb_pick = false; location.hash = '#new'; } }); break;
@@ -5144,6 +5210,7 @@ document.addEventListener('click', async e => {
       toast(`Expiră cam pe ${fmtDate(inp.value)}`); break;
     }
     case 'l-burst': burstAdd(id); break;
+    case 'l-pile': startTriage(id); break;
     case 'l-scan': scanPages(id, ''); break;   // 1.5.9: a binder, sheet after sheet
     case 'l-sort': scanPages(id, 'sort'); break;   // the new papers gathered here, each to its folder
     case 'l-pdf': pdfAdd(id); break;
