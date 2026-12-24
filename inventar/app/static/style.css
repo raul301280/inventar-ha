@@ -615,3 +615,11 @@ input.bad{border-color:var(--warn)!important;box-shadow:0 0 0 2px color-mix(in s
 .pg-doc a{text-decoration:none}
 /* 1.5.9: a narrow phone (360 px): „Răsfoiește” is one long word; the paper buttons keep only their words */
 @media (max-width:380px){.adds.docs .btn svg{display:none}}
+/* 1.5.10: the other photos of a new thing (its label, the rating plate, the back) and „+ Poză” */
+.pmore{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.pm{position:relative;width:64px;height:64px;flex:none}
+.pm img{width:64px;height:64px;object-fit:cover;border-radius:12px;border:1px solid var(--line);display:block}
+.pm-x{position:absolute;top:-8px;right:-8px;width:28px;height:28px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-size:16px;font-weight:700;line-height:1;padding:0;cursor:pointer;box-shadow:var(--shadow)}
+.pm-add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;width:64px;height:64px;flex:none;border:2px dashed var(--line);border-radius:12px;background:var(--card);color:var(--muted);font:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:0}
+.pm-add svg{color:var(--acc);width:20px;height:20px}
+.pmore .grow{flex:1 1 140px;min-width:0}

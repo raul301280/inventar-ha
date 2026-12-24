@@ -836,15 +836,18 @@ def api_delete_location(lid: int, request: Request, contents: str = "none", key:
 
 
 @app.post("/api/items")
-async def api_save_item(request: Request, data: str = Form(...), photo: UploadFile | None = File(None)):
+async def api_save_item(request: Request, data: str = Form(...), photo: UploadFile | None = File(None),
+                        more: list[UploadFile] | None = File(None)):
     d = clean_item(json.loads(data))
     auto = bool(d.pop("auto", False))   # photographed in a row, nothing typed: the AI names it in the background
+    read_all = bool(d.pop("read", False))   # 1.5.10: it has photos the AI has not seen yet (taken without signal)
     want_photo = d.pop("product_photo", True) is not False   # 1.5: from a scanned product, its picture unless declined
     scan = clean_scan(d.pop("scan", None))   # 1.5.9: a page of papers photographed one after another
     raw = await photo.read() if photo is not None else None
     if raw is not None:
         d["photo"], d["thumb"] = save_photo(raw, 2400 if d.get("kind") == "act" else 1600)
     sugg = d.pop("suggested_location_id", None)
+    again = not d.get("id") and d.get("client_id") and db.item_by_client(d["client_id"])   # sent again: the answer did not reach the phone
     iid = db.save_item(d, by=who(request))
     if scan:   # read with the other pages of its batch, once they are all here: not on its own
         sc = db.scan_page(scan["b"], scan["i"], scan["n"], iid, d.get("location_id"), scan["mode"], by=who(request))
@@ -852,10 +855,13 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
             later(read_scan(scan["b"]))
         changed()
         return {"id": iid, "item": db.item(iid)}
+    for f in [] if again else (more or [])[:AI_PHOTOS * 2]:   # 1.5.10: more photos of the same thing, taken with it (the label, the back)
+        b, s = save_photo(await f.read(), 2400 if d.get("kind") == "act" else 1600)
+        db.add_photo(iid, b, s)
     if auto and raw is not None:
-        later(enrich(iid, ai_jpeg(raw), naming=True))
-    elif raw is not None and not d.get("tags") and not d.get("id"):
-        later(enrich(iid, ai_jpeg(raw)))   # a photo but no search words yet (typed by hand, found by photo)
+        later(enrich(iid, item_images(iid), naming=True))
+    elif raw is not None and (read_all or not d.get("tags")) and not d.get("id") and not again:
+        later(enrich(iid, item_images(iid)))   # a photo but no search words yet (typed by hand, found by photo)
     if sugg and d.get("location_id") and str(sugg) != str(d["location_id"]):
         db.add_correction(d.get("name", ""), d.get("tags", ""), sugg, d["location_id"])
     if photo is None and d.get("ean") and want_photo:
@@ -869,30 +875,32 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
 
 
 @app.post("/api/items/{iid}/photo")
-async def api_item_photo(iid: int, photo: UploadFile = File(...)):
-    """One more photo of an item (the first one becomes its main photo)."""
+async def api_item_photo(iid: int, photo: UploadFile = File(...), read: int = Form(0)):
+    """One more photo of an item (the first one becomes its main photo). read: the AI looks at all its photos again
+    and fills what is still empty (1.5.10: a label or a rating plate photographed later)."""
     it = db.item(iid)
     if not it:
         raise HTTPException(404, "Obiectul nu există")
     raw = await photo.read()
     big, small = save_photo(raw, 2400 if it.get("kind") == "act" else 1600)
     db.add_photo(iid, big, small)
-    if not it.get("tags") or not it.get("description") or not it.get("kind"):
-        later(enrich(iid, ai_jpeg(raw)))
+    if read or not it.get("tags") or not it.get("description") or not it.get("kind"):
+        later(enrich(iid, item_images(iid), naming=stand_in(it)))
     changed()
     return {"item": db.item(iid), "photos": db.photos().get(iid, [])}
 
 
 @app.post("/api/items/{iid}/reread")
 async def api_item_reread(iid: int):
-    """Photographed in a row but not named (the AI was not reachable then): read its photo again."""
+    """Read its photos again, all of them (1.5.10): what is still empty gets filled. Photographed in a row but not
+    named (the AI was not reachable then): it gets its name too; a name the person gave stays."""
     it = db.item(iid)
     if not it or not it.get("photo"):
         raise HTTPException(404, "Obiectul nu are poză")
-    f = PHOTOS / Path(it["photo"]).name
-    if not f.exists():
+    imgs = item_images(iid)
+    if not imgs:
         raise HTTPException(404, "Poza nu mai există")
-    await enrich(iid, ai_jpeg(f.read_bytes()), naming=True)
+    await enrich(iid, imgs, naming=stand_in(it))
     return {"item": db.item(iid)}
 
 
@@ -922,12 +930,40 @@ def later(coro):
     t.add_done_callback(_bg.discard)
 
 
-async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
+AI_PHOTOS = 6          # 1.5.10: the photos of one thing the AI looks at together (front, label, rating plate, back)
+NO_FACTS = ("medicament", "act", "roti")   # these have their own fields: nothing read on a label goes to the facts
+
+
+def stand_in(it: dict) -> bool:
+    """Photographed in a row while the AI was not reachable: it still has the name the phone gave it, so the AI names it."""
+    return it.get("name") in (PAGE_NAME, "Lucru nou, de recunoscut")
+
+
+def item_images(iid: int) -> list:
+    """1.5.10: the photos of a thing as the AI gets them, in their order, at most AI_PHOTOS: with more, the main one and
+    the newest (a photo just added, often its label, is always read)."""
+    it = db.item(iid) or {}
+    files = [PHOTOS / Path(f).name for f in [it.get("photo")] + [p["file"] for p in db.photos().get(iid, [])] if f]
+    files = [f for f in files if f.exists()]
+    if len(files) > AI_PHOTOS:
+        files = files[:1] + files[-(AI_PHOTOS - 1):]
+    out = []
+    for f in files:
+        try:
+            out.append(ai_jpeg(f.read_bytes()))
+        except Exception as e:   # a damaged file: the others are still read
+            print("photo for the AI:", f.name, ai_mod.one_line(e), flush=True)
+    return out
+
+
+async def enrich(iid: int, image: bytes | list | None = None, naming: bool = False):
     """Search words, description and kind for an item that has only a name (said or typed),
-    from the name or from its photo. Only fills what is still empty: the user's own words win.
+    from the name or from its photos (1.5.10: all of them, read together). Only fills what is still empty: the user's
+    own words win; what the AI reads on a label or a rating plate is added to the facts, next to the person's own.
     naming: photographed in a row with a stand-in name, so the AI names it too (unless renamed meanwhile)."""
     if not ai.available:
         return
+    imgs = [image] if isinstance(image, (bytes, bytearray)) else [i for i in (image or []) if i][:AI_PHOTOS]
     try:
         it = db.item(iid)
         if not it or (it.get("extra") or {}).get("no_ai"):   # 1.5: a paper kept away from the AI (talon, insurance)
@@ -936,7 +972,7 @@ async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
         more = f" (pus în {path(it['location_id'])})" if it.get("location_id") else ""
         if it.get("note"):
             more += f"; notă: {it['note']}"
-        photo = "Ai și o poză a obiectului: folosește-o pentru marcă, model, culoare și ce scrie pe el.\n" if image else ""
+        photo = ai_mod.photos_line(len(imgs), facts=it.get("kind") not in NO_FACTS) if imgs else ""
         first_name = it["name"]
         naming_txt = ("Numele de acum e doar provizoriu: pune în \"name\" un nume scurt și clar, cum l-ar căuta omul "
                       "(la acte: ce e și de la cine, ex. „Factură Telekom noiembrie 2026”).\n") if naming else ""
@@ -951,8 +987,7 @@ async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
                         "(după numărul de înmatriculare sau model: service, piese, asigurare, impozit, TÜV, talon) sau roți "
                         "pentru ea, pune id-ul ei în extra \"car\".\n")
         res = await ai.ask(ai_mod.ENRICH.format(name=it["name"], more=more, photo=photo, naming=naming_txt,
-                                                kinds=ai_mod.kinds_prompt(kinds_mod.KINDS), cars=cars_txt),
-                           [image] if image else [])
+                                                kinds=ai_mod.kinds_prompt(kinds_mod.KINDS), cars=cars_txt), imgs)
         res = clean_ai_item(res if isinstance(res, dict) else {})
         x = res.get("extra") or {}
         if "car" in x and str(x["car"]) not in {str(c["id"]) for c in cars}:
@@ -967,9 +1002,16 @@ async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
             upd["tags"] = tags_str(res["tags"])[:300]
         if not it.get("description") and res.get("description"):
             upd["description"] = str(res["description"])[:300]
+        read = [] if (it.get("kind") or res.get("kind")) in NO_FACTS else (res.get("extra") or {}).get("facts") or []
         if res.get("kind") and (not it.get("kind") or it["kind"] == res["kind"]):
             # the kind it was filed as (a paper in a folder) keeps the user's fields; the AI fills the rest
             upd["kind"], upd["extra"] = res["kind"], {**res.get("extra", {}), **(it.get("extra") or {})}
+        mine = (it.get("extra") or {}).get("facts") or []
+        facts = kinds_mod.clean_facts(mine + read)   # 1.5.10: the person's own answers first; a key read again is not doubled
+        if facts != mine:
+            upd["extra"] = {**(upd.get("extra") or it.get("extra") or {}), "facts": facts}
+        elif "extra" in upd and not mine:
+            upd["extra"].pop("facts", None)
         for k in ("size", "expires"):
             if not it.get(k) and res.get(k):
                 upd[k] = res[k]
@@ -1589,9 +1631,17 @@ def _item_id(v, items):
 
 
 @app.post("/api/ai/identify")
-async def api_identify(request: Request, photo: UploadFile = File(...), site_id: int | None = Form(None)):
+async def api_identify(request: Request, photo: UploadFile | None = File(None), photos: list[UploadFile] | None = File(None),
+                       site_id: int | None = Form(None)):
+    """What is this, and where does it go. 1.5.10: several photos of the same thing (its label, the rating plate, the back)
+    are read together."""
+    files = ([photo] if photo is not None else []) + list(photos or [])
+    if not files:
+        raise HTTPException(400, "Lipsește poza")
+    imgs = [ai_jpeg(await f.read()) for f in files[:AI_PHOTOS]]
     locs, items, by_id, path, cond, site = ctx(viewer(request))
     prompt = ai_mod.IDENTIFY.format(
+        photos=ai_mod.photos_line(len(imgs)) if len(imgs) > 1 else ai_mod.LABEL_FACTS,
         boxes=ai_mod.boxes_context(locs, items, path, cond, with_ids=True),
         sites=ai_mod.sites_context(locs, cond),
         site_hint=_site_hint(site_id, by_id),
@@ -1599,7 +1649,7 @@ async def api_identify(request: Request, photo: UploadFile = File(...), site_id:
         rules=ai_mod.RULES,
         learned=ai_mod.corrections_context(db.corrections(), path),
     )
-    res = await ask(prompt, [ai_jpeg(await photo.read())])
+    res = await ask(prompt, imgs)
     sugg = []
     for s in res.get("suggestions", [])[:3]:
         lid = s.get("location_id")
@@ -1608,6 +1658,8 @@ async def api_identify(request: Request, photo: UploadFile = File(...), site_id:
     res["suggestions"] = sugg
     res["tags"] = tags_str(res.get("tags"))
     clean_ai_item(res)
+    if res["kind"] in NO_FACTS:   # 1.5.10: read on a label: only for things without a form of their own
+        (res.get("extra") or {}).pop("facts", None)
     res["ask"] = kinds_mod.clean_ask(res.get("ask"), res["kind"])   # 1.5.7: questions about this very thing
     res["ean"] = re.sub(r"\D", "", str(res.get("ean") or ""))[:14]
     res["same_id"] = _item_id(res.get("same_id"), items)

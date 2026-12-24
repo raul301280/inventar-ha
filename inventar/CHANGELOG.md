@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.10
+
+- Mai multe poze la un obiect, citite toate de AI. Când adaugi un obiect, sub
+  poză e „+ Poză”: eticheta, plăcuța cu date, spatele sau accesoriile (până la 6
+  poze). AI-ul se uită la toate odată, iar ce citește clar pe etichetă (model,
+  număr de serie, putere, tensiune, capacitate, an) apare la „Citit din poze”,
+  unde poți schimba sau șterge. Toate pozele rămân la obiect.
+- Ce ai scris tu rămâne: AI-ul completează doar ce e gol, iar numele sau
+  descrierea date de el le poate face mai exacte după poza nouă.
+- O poză pusă mai târziu pe pagina obiectului e citită și ea: AI-ul se uită iar
+  la toate pozele și completează ce lipsește. În „⋯” la obiect: „AI-ul citește
+  iar pozele”.
+- „Lucruri pe rând”: „+ Poză” mai face o poză lucrului de dinainte; pozele unui
+  lucru sunt citite împreună. La „Acte pe rând”, AI-ul citește acum toate
+  paginile actului, nu doar prima.
+- La medicamente, acte și roți nu se adaugă nimic la „Citit din poze”: au
+  câmpurile lor.
+
 ## 1.5.9
 
 - „Răsfoiește” pe pagina unui dosar: camera rămâne deschisă deasupra dosarului
