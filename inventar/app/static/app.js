@@ -370,9 +370,46 @@ function nativeScan(mode, msg) {
 }
 function pickFiles({ accept = 'image/*', multiple = false, capture = true }) {
   return new Promise(res => {
-    const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; if (capture) i.capture = 'environment';
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; if (capture) i.setAttribute('capture', 'environment');   // the attribute: what every phone browser reads
     i.onchange = () => res([...i.files]); i.click();
   });
+}
+/* 1.5.13: a film from the computer or from the phone's own camera, read here as frames, as the in-app camera takes them
+   (1024 px): one a second, at most `max`, spread over a longer film. Nothing of the film is kept but these frames;
+   [] when this browser cannot play it. */
+async function videoFrames(file, max = 12) {
+  const url = URL.createObjectURL(file), v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  const on = ev => new Promise((ok, no) => {
+    const t = setTimeout(() => no(new Error('timeout')), 15000);
+    v.addEventListener(ev, () => { clearTimeout(t); ok(); }, { once: true });
+    v.addEventListener('error', () => { clearTimeout(t); no(new Error('video')); }, { once: true });
+  });
+  try {
+    const loaded = on('loadeddata'); v.src = url; await loaded;
+    const d = Number.isFinite(v.duration) ? v.duration : 0, n = Math.max(1, Math.min(max, Math.round(d)));
+    const out = [];
+    for (let k = 0; k < n; k++) {
+      const at = n === 1 ? Math.min(d / 2, 0.5) : (k + 0.5) * d / n;
+      if (Math.abs(v.currentTime - at) > 0.01) { const sk = on('seeked'); v.currentTime = at; await sk; }
+      out.push(await shrink(v, 1024, 0.75));
+    }
+    return out;
+  } catch { return []; }
+  finally { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); }
+}
+const isFilm = f => /^video\//.test(f.type || '') || /\.(mp4|m4v|mov|webm|3gp|mkv|avi)$/i.test(f.name || '');
+// photos stay photos; each film becomes its frames, all of them together at most `max`
+async function framesFrom(files, max = 12) {
+  const out = [];
+  for (const f of files) {
+    if (out.length >= max) break;
+    if (!isFilm(f)) { out.push(f); continue; }
+    const fr = await videoFrames(f, max - out.length);
+    if (!fr.length) toast('Filmul acesta nu se poate citi aici. Alege poze, sau filmează din aplicație.', 4500);
+    out.push(...fr);
+  }
+  return out;
 }
 /* mode: 'photo' → Blob, 'frames' → Blob[] (one frame/second while recording),
    'qr' → string (a box label), 'code' → string (a box label or a product's barcode) */
@@ -431,6 +468,16 @@ async function camera(mode, msg, o = {}) {
   // and the choice to go on without a photo; a sheet first when the click that opened this may be too old for a file window
   const noCam = async late => {
     if (reading) { const c = (await ask(CODE_ASK[mode], '', window.isSecureContext ? {} : { text: NO_CAM_HTTP }))?.trim(); return c || null; }
+    if (mode === 'frames') {   // 1.5.13: nothing to film with in the app: a film from the computer, or the phone's own camera, set to film
+      const pc = desk();
+      const c = await choose(pc ? 'Calculatorul acesta nu are cameră' : (msg || 'Filmează'), pc ? [['file', 'Aleg un film sau poze']]
+        : [['film', 'Filmez cu camera telefonului'], ['file', 'Aleg un film sau poze']],
+        pc ? 'Filmezi din aplicație, de pe telefon. Aici poți alege un film sau poze făcute înainte: le citesc la fel.' : '');
+      if (!c) return null;
+      const f = await pickFiles({ accept: c === 'film' ? 'video/*' : 'video/*,image/*', multiple: c === 'file', capture: c === 'film' });
+      if (!f.length) return null;
+      const fr = await framesFrom(f); return fr.length ? fr : null;
+    }
     const pick = desk() ? 'Aleg o poză din calculator' : 'Fac o poză';
     if (o.skip || late) { const c = await choose(msg || 'Poză', [['photo', pick], ...(o.skip ? [['skip', o.skip]] : [])]); if (!c) return null; if (c === 'skip') return 'skip'; }
     const f = await pickFiles({ multiple: mode === 'frames' || burst, capture: !desk() }); if (!f.length) return null;
@@ -448,7 +495,7 @@ async function camera(mode, msg, o = {}) {
   catch { toast('Nu am acces la cameră', 2500); return noCam(true); }
   const ov = document.createElement('div'); ov.className = 'cam';
   ov.innerHTML = `<video autoplay playsinline muted></video><div class="msg">${esc(msg || '')}</div>
-    <div class="ctl"><button class="btn" data-x="close">${burst ? 'Gata' : 'Închide'}</button>${reading ? '<button class="btn" data-x="type">Scriu codul</button>' : '<button class="shutter" data-x="shot" aria-label="Fotografiază"></button>'}${reading ? '<span style="width:88px"></span>'
+    <div class="ctl"><button class="btn" data-x="close">${burst ? 'Gata' : 'Închide'}</button>${reading ? '<button class="btn" data-x="type">Scriu codul</button>' : mode === 'frames' ? '<button class="shutter vid" data-x="shot" aria-label="Pornește filmarea"></button>' : '<button class="shutter" data-x="shot" aria-label="Fotografiază"></button>'}${reading ? '<span style="width:88px"></span>'
       : burst ? `<button class="btn" data-x="page" style="width:88px;padding:0 6px" disabled>${esc(o.more || '+ Pagină')}</button>` : `<button class="btn" data-x="file" style="width:88px;padding:0 6px">Din fișier</button>`}</div><span class="small cam-count" data-x="count"></span>
     ${o.skip ? `<button class="btn cam-skip" data-x="skip">${esc(o.skip)}</button>` : ''}`;
   document.body.append(ov);
@@ -468,16 +515,17 @@ async function camera(mode, msg, o = {}) {
       if (x === 'shot' && burst) { flash(); groups.push([await shrink(v, side, qual)]); count(); }
       if (x === 'page' && burst && groups.length) { flash(); groups[groups.length - 1].push(await shrink(v, side, qual)); count(); }
       if (x === 'type') { const c = (await ask(CODE_ASK[mode]))?.trim(); if (c) finish(c); }
-      if (x === 'file') {   // a PC without a camera, or a photo taken earlier
-        const f = await pickFiles({ multiple: mode === 'frames', capture: false }); if (!f.length) return;
-        finish(mode === 'frames' ? [...frames, ...f] : f[0]);
+      if (x === 'file') {   // a PC without a camera, or a photo taken earlier; 1.5.13: when filming, a film too
+        const f = await pickFiles({ accept: mode === 'frames' ? 'video/*,image/*' : 'image/*', multiple: mode === 'frames', capture: false }); if (!f.length) return;
+        if (mode !== 'frames') return finish(f[0]);
+        const fr = await framesFrom(f, 12 - frames.length); if (fr.length || frames.length) finish([...frames, ...fr]);
       }
       if (x === 'shot' && mode === 'photo') finish(await shrink(v, side, qual));
       if (x === 'shot' && mode === 'frames') {
         const btn = e.target;
         if (!timer) {
-          btn.classList.add('rec'); ov.querySelector('.msg').textContent = 'Mergi încet de-a lungul raftului. Apasă iar ca să oprești.';
-          const grab = async () => { frames.push(await shrink(v, 1024, 0.75)); ov.querySelector('[data-x=count]').textContent = frames.length + ' cadre'; if (frames.length >= 12) finish(frames); };
+          btn.classList.add('rec'); btn.setAttribute('aria-label', 'Oprește filmarea'); ov.querySelector('.msg').textContent = 'Filmez. Mergi încet; apasă iar ca să oprești.';
+          const grab = async () => { frames.push(await shrink(v, 1024, 0.75)); ov.querySelector('[data-x=count]').textContent = `● ${frames.length} din 12 cadre`; if (frames.length >= 12) finish(frames); };
           grab(); timer = setInterval(grab, 1000);
         } else finish(frames);
       }

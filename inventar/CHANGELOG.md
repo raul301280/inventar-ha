@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.13
+
+- „Filmează” arată acum ca o cameră video: butonul de jos e roșu, iar cât
+  filmezi vezi câte cadre a luat (cel mult 12, câte unul pe secundă).
+- Pe un calculator fără cameră, „Filmează” nu mai deschide direct pozele: spune
+  că aici nu e cameră și te lasă să alegi un film sau poze făcute înainte.
+  Filmul e citit în pagină, câte un cadru pe secundă, și nu se păstrează.
+- Unde aplicația nu are voie la cameră, telefonul deschide camera lui direct pe
+  filmare, nu pe poze. În camera aplicației, „Din fișier” primește și un film.
+- La fel la „Unde îi e locul?” (filmat din mai multe părți) și la „Plan de
+  cutii”.
+
 ## 1.5.12
 
 - Jarvis știe câte bucăți ai: în lista lui, după loc, scrie „4 bucăți” când la
