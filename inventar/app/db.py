@@ -100,6 +100,24 @@ CREATE TABLE IF NOT EXISTS barcodes (         -- products looked up by their bar
     source   TEXT DEFAULT '',
     at       REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS scans (            -- 1.5.9: papers photographed one after another, read by the AI together
+    batch    TEXT PRIMARY KEY,                -- chosen by the phone
+    n        INTEGER NOT NULL,                -- how many pages it has
+    place    INTEGER,                         -- where they went: a folder, or the place where new papers gather
+    mode     TEXT DEFAULT '',                 -- '' the pages of this folder | sort: papers to file, each one gets a folder
+    status   TEXT DEFAULT '',                 -- '' pages still coming | reading | done | failed
+    err      TEXT DEFAULT '',
+    docs     TEXT DEFAULT '',                 -- JSON: the acts the pages became, in order
+    seen     INTEGER NOT NULL DEFAULT 0,      -- looked over on the phone
+    by       TEXT DEFAULT '',
+    at       REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scan_pages (
+    batch    TEXT NOT NULL,
+    idx      INTEGER NOT NULL,                -- 0, 1, 2… in the order they were photographed
+    item_id  INTEGER NOT NULL,                -- an act of its own until the AI puts it with the act it belongs to
+    PRIMARY KEY (batch, idx)
+);
 """
 
 
@@ -145,6 +163,7 @@ class DB:
                 ("barcodes", "info", "TEXT DEFAULT ''"),     # 1.5: a short description from the database (size, model, kind)
                 ("barcodes", "link", "TEXT DEFAULT ''"),     # 1.5: the product's page on that database
                 ("items", "loan", "TEXT DEFAULT ''"),       # 1.5: JSON {to, dir: out (lent) | in (borrowed), since, due}
+                ("items", "file", "TEXT DEFAULT ''"),       # 1.5.9: an act that came by mail: its PDF (its pages are its photos)
             ):
                 cols = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
                 if col not in cols:
@@ -218,6 +237,11 @@ class DB:
             r = c.execute(
                 "SELECT * FROM locations WHERE deleted IS NULL AND (upper(code)=upper(?) OR nfc=?)", (code, code)
             ).fetchone()
+            return self._row(r) if r else None
+
+    def item_by_client(self, cid):
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM items WHERE client_id=?", (cid,)).fetchone()
             return self._row(r) if r else None
 
     def item(self, iid):
@@ -441,7 +465,7 @@ class DB:
         fields = ["client_id", "location_id", "name", "description", "tags", "qty", "photo", "thumb", "out_note", "set_name",
                   "price", "bought", "warranty_until", "shop", "receipt", "trip_to",
                   "kind", "extra", "cond", "cond_note", "owner", "size", "expires", "note", "ean", "used", "fate", "fate_at", "ad",
-                  "grp", "min_qty", "restock", "loan"]
+                  "grp", "min_qty", "restock", "loan", "file"]
         vals = {k: data[k] for k in fields if k in data}
         for k in ("extra", "ad", "loan"):
             if isinstance(vals.get(k), dict):
@@ -597,10 +621,10 @@ class DB:
                              if r["id"] not in kept}
             files = []
             for iid in item_ids:
-                r = c.execute("SELECT photo, thumb, receipt FROM items WHERE id=? AND deleted IS NOT NULL", (iid,)).fetchone()
+                r = c.execute("SELECT photo, thumb, receipt, file FROM items WHERE id=? AND deleted IS NOT NULL", (iid,)).fetchone()
                 if not r:
                     continue
-                files += [r["photo"], r["thumb"], r["receipt"]]
+                files += [r["photo"], r["thumb"], r["receipt"], r["file"]]
                 for p in c.execute("SELECT file, thumb FROM photos WHERE item_id=?", (iid,)).fetchall():
                     files += [p["file"], p["thumb"]]
                 c.execute("DELETE FROM photos WHERE item_id=?", (iid,))
@@ -616,7 +640,7 @@ class DB:
             files = {f for f in files if f}
             if files:   # a file still used by something else stays
                 used = set()
-                for q in ("SELECT photo, thumb, receipt FROM items", "SELECT file, thumb FROM photos", "SELECT photo FROM locations"):
+                for q in ("SELECT photo, thumb, receipt, file FROM items", "SELECT file, thumb FROM photos", "SELECT photo FROM locations"):
                     for r in c.execute(q):
                         used |= {v for v in r if v}
                 files -= used
@@ -684,6 +708,80 @@ class DB:
             c.execute("DELETE FROM photos WHERE id=?", (pid,))
             c.execute("UPDATE items SET updated=? WHERE id=?", (now, iid))
             return [r["file"], r["thumb"]]
+
+    def move_photos(self, src, dst):
+        """1.5.9: the photos of one act go after those of another (two pages of one paper, read as one act).
+        The first one keeps none; the files stay, now the other's."""
+        now = time.time()
+        with self.conn() as c:
+            s = c.execute("SELECT photo, thumb FROM items WHERE id=?", (src,)).fetchone()
+            d = c.execute("SELECT photo FROM items WHERE id=?", (dst,)).fetchone()
+            if not s or not d or src == dst:
+                return False
+            files = ([(s["photo"], s["thumb"])] if s["photo"] else []) + \
+                [(p["file"], p["thumb"]) for p in c.execute("SELECT file, thumb FROM photos WHERE item_id=? ORDER BY id", (src,))]
+            c.execute("DELETE FROM photos WHERE item_id=?", (src,))
+            c.execute("UPDATE items SET photo='', thumb='', updated=? WHERE id=?", (now, src))
+            main = d["photo"]
+            for f, t in files:
+                if not main:   # it had no photo: the first one becomes its main photo
+                    c.execute("UPDATE items SET photo=?, thumb=? WHERE id=?", (f, t, dst))
+                    main = f
+                else:
+                    c.execute("INSERT INTO photos(item_id,file,thumb,created) VALUES(?,?,?,?)", (dst, f, t, now))
+            c.execute("UPDATE items SET updated=? WHERE id=?", (now, dst))
+            return True
+
+    def split_photos(self, iid, at, new_iid):
+        """1.5.9: the photos from the at-th on (0 = the main one) go to another act, in the same order (two papers
+        read as one)."""
+        now = time.time()
+        with self.conn() as c:
+            ps = c.execute("SELECT * FROM photos WHERE item_id=? ORDER BY id", (iid,)).fetchall()
+            if not 1 <= at <= len(ps):
+                return False
+            moving = ps[at - 1:]
+            c.execute("UPDATE items SET photo=?, thumb=?, updated=? WHERE id=?", (moving[0]["file"], moving[0]["thumb"], now, new_iid))
+            c.execute("DELETE FROM photos WHERE id=?", (moving[0]["id"],))
+            for p in moving[1:]:
+                c.execute("UPDATE photos SET item_id=? WHERE id=?", (new_iid, p["id"]))
+            c.execute("UPDATE items SET updated=? WHERE id=?", (now, iid))
+            return True
+
+    # ---------- papers photographed one after another (1.5.9) ----------
+    def scan_page(self, batch, idx, n, item_id, place=None, mode="", by=""):
+        """A page of a batch has arrived; the batch, with "got": how many of its pages are here."""
+        with self.conn() as c:
+            c.execute("INSERT OR IGNORE INTO scans(batch,n,place,mode,by,at) VALUES(?,?,?,?,?,?)",
+                      (batch, n, place, mode, by, time.time()))
+            c.execute("INSERT OR REPLACE INTO scan_pages(batch,idx,item_id) VALUES(?,?,?)", (batch, idx, item_id))
+        return self.scan(batch)
+
+    def scan(self, batch):
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM scans WHERE batch=?", (batch,)).fetchone()
+            if not r:
+                return None
+            pages = [dict(p) for p in c.execute("SELECT idx, item_id FROM scan_pages WHERE batch=? ORDER BY idx", (batch,))]
+        d = dict(r)
+        try:
+            d["docs"] = json.loads(d["docs"] or "[]")
+        except ValueError:
+            d["docs"] = []
+        d["pages"], d["got"] = pages, len(pages)
+        return d
+
+    def scans(self, since):
+        """The batches started after that time, newest first."""
+        with self.conn() as c:
+            keys = [r["batch"] for r in c.execute("SELECT batch FROM scans WHERE at > ? ORDER BY at DESC", (since,))]
+        return [self.scan(b) for b in keys]
+
+    def scan_set(self, batch, **kv):
+        if "docs" in kv:
+            kv["docs"] = json.dumps(kv["docs"])
+        with self.conn() as c:
+            c.execute(f"UPDATE scans SET {','.join(k + '=?' for k in kv)} WHERE batch=?", (*kv.values(), batch))
 
     def main_photo(self, iid, pid):
         """Make an extra photo the main one (the old main one goes among the extras)."""

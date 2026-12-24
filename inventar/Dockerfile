@@ -2,7 +2,8 @@ FROM ghcr.io/home-assistant/base-python:3.13-alpine3.24
 
 # Tailscale gives the phone its own private HTTPS address, so the app can be
 # installed on the phone and keep working without signal (see app/phone.py).
-RUN apk add --no-cache tailscale tzdata
+# poppler-utils: pdftoppm turns the pages of a PDF that came by mail into pictures, to see and to read (1.5.9)
+RUN apk add --no-cache tailscale tzdata poppler-utils
 
 WORKDIR /opt/inventar
 COPY requirements.txt .

@@ -5,6 +5,8 @@ import hashlib
 import csv
 import ipaddress
 import socket
+import subprocess
+import tempfile
 import datetime as dt
 import html as html_mod
 import io
@@ -13,6 +15,7 @@ import os
 import re
 import time
 import uuid
+from collections import Counter
 from contextlib import asynccontextmanager
 from email.header import decode_header, make_header
 from pathlib import Path
@@ -190,13 +193,14 @@ def scope(pid: str = ""):
     return [l for l in locs if l["id"] in ok], items, by_id
 
 
-def save_photo(raw: bytes) -> tuple[str, str]:
-    """Store a normalised JPEG (max 1600px) and a small thumbnail. Returns (photo, thumb) names."""
+def save_photo(raw: bytes, side: int = 1600) -> tuple[str, str]:
+    """Store a normalised JPEG (max 1600px; 1.5.9: a paper 2400px, so that its small print can be read when zoomed in)
+    and a small thumbnail. Returns (photo, thumb) names."""
     img = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGB")
     name = uuid.uuid4().hex
     big = img.copy()
-    big.thumbnail((1600, 1600))
-    big.save(PHOTOS / f"{name}.jpg", "JPEG", quality=82)
+    big.thumbnail((side, side))
+    big.save(PHOTOS / f"{name}.jpg", "JPEG", quality=85 if side > 1600 else 82)
     small = img.copy()
     small.thumbnail((240, 240))
     small.save(PHOTOS / f"{name}_t.jpg", "JPEG", quality=70)
@@ -246,7 +250,7 @@ def snapshot(pid: str = ""):
             "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
             "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people,
             "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid, "v": ASSET_V,
-            "next_codes": db.next_codes()}
+            "next_codes": db.next_codes(), "scans": scans_seen(locs)}
 
 
 def tags_str(t):
@@ -388,9 +392,11 @@ async def jarvis_sync_loop():
             want = {}
             today = dt.date.today()
             for it in snap["items"]:
-                if it.get("kind") == kinds_mod.TASK:   # a job for a car, not a thing to find
+                if it.get("kind") == kinds_mod.TASK or it["name"] == PAGE_NAME:   # a job for a car; a page not read yet
                     continue
                 where = it["path"] or "fără loc"
+                if (it.get("extra") or {}).get("digital"):   # 1.5.9: it came by mail: only its PDF, in the app
+                    where = "doar în aplicație (PDF din mail)" + (f", la {it['path']}" if it["path"] else "")
                 note = rem_mod.shelf_note(it, today)   # 1.5.4: Jarvis can say whether it is still good
                 if note:
                     where += f" ({note})"
@@ -757,6 +763,13 @@ def clean_place_extra(new, old) -> dict:
             out["bay"] = ""
     if "dir" in new:    # 1.5.8: bay 1 on the right, looking at the rack (on the left when empty)
         out["dir"] = "right" if new["dir"] == "right" else ""
+    for k in ("prev", "was_in"):   # 1.5.9: a folder that goes on another one („Facturi 2”); where a folder stood before it went away
+        if k in new:
+            out[k] = int(new[k]) if str(new[k] or "").isdigit() else ""
+    if "moved_on" in new:   # 1.5.9: the day it went away from was_in
+        out["moved_on"] = kinds_mod._date(new["moved_on"]) or ""
+    if "inbox" in new:   # 1.5.9: the place where new papers gather until they go in their folders
+        out["inbox"] = 1 if new["inbox"] in (1, True, "1", "true") else ""
     for k in ("col", "row"):   # 1.5.2: where a door, a drawer or a vitrine is on the front of a cupboard (column, from the top)
         if k in new:
             try:
@@ -827,11 +840,18 @@ async def api_save_item(request: Request, data: str = Form(...), photo: UploadFi
     d = clean_item(json.loads(data))
     auto = bool(d.pop("auto", False))   # photographed in a row, nothing typed: the AI names it in the background
     want_photo = d.pop("product_photo", True) is not False   # 1.5: from a scanned product, its picture unless declined
+    scan = clean_scan(d.pop("scan", None))   # 1.5.9: a page of papers photographed one after another
     raw = await photo.read() if photo is not None else None
     if raw is not None:
-        d["photo"], d["thumb"] = save_photo(raw)
+        d["photo"], d["thumb"] = save_photo(raw, 2400 if d.get("kind") == "act" else 1600)
     sugg = d.pop("suggested_location_id", None)
     iid = db.save_item(d, by=who(request))
+    if scan:   # read with the other pages of its batch, once they are all here: not on its own
+        sc = db.scan_page(scan["b"], scan["i"], scan["n"], iid, d.get("location_id"), scan["mode"], by=who(request))
+        if sc and sc["got"] >= sc["n"] and sc["status"] == "":
+            later(read_scan(scan["b"]))
+        changed()
+        return {"id": iid, "item": db.item(iid)}
     if auto and raw is not None:
         later(enrich(iid, ai_jpeg(raw), naming=True))
     elif raw is not None and not d.get("tags") and not d.get("id"):
@@ -855,7 +875,7 @@ async def api_item_photo(iid: int, photo: UploadFile = File(...)):
     if not it:
         raise HTTPException(404, "Obiectul nu există")
     raw = await photo.read()
-    big, small = save_photo(raw)
+    big, small = save_photo(raw, 2400 if it.get("kind") == "act" else 1600)
     db.add_photo(iid, big, small)
     if not it.get("tags") or not it.get("description") or not it.get("kind"):
         later(enrich(iid, ai_jpeg(raw)))
@@ -958,6 +978,438 @@ async def enrich(iid: int, image: bytes | None = None, naming: bool = False):
             changed()
     except Exception as e:  # a missing search word is no reason to fail anything
         print("enrich error:", iid, ai_mod.one_line(e), flush=True)
+
+
+# ---------------- 1.5.9: papers photographed one after another ----------------
+
+SCAN_CHUNK = 6      # pages the AI reads at once: enough to see where an act ends, few enough for a quick answer
+SCAN_DAYS = 14      # how long a batch is shown on the phone
+PAGE_NAME = "Act nou, de citit"
+_reading: set = set()
+
+
+def clean_scan(x):
+    """{b: the batch, chosen by the phone; i: this page, from 0; n: how many pages; mode: '' or 'sort'}, or None."""
+    if not isinstance(x, dict):
+        return None
+    b = re.sub(r"[^\w-]", "", str(x.get("b") or ""))[:40]
+    try:
+        i, n = int(x.get("i")), int(x.get("n"))
+    except (TypeError, ValueError):
+        return None
+    if not b or not 0 <= i < n <= 2000:
+        return None
+    return {"b": b, "i": i, "n": n, "mode": x.get("mode") if x.get("mode") in ("sort", "pdf") else ""}
+
+
+def scans_seen(locs):
+    """The batches of the last days, for the places this person sees."""
+    ok = {l["id"] for l in locs}
+    out = []
+    for sc in db.scans(time.time() - SCAN_DAYS * 86400):
+        if sc["place"] and sc["place"] not in ok:
+            continue
+        out.append({"b": sc["batch"], "n": sc["n"], "got": sc["got"], "place": sc["place"], "mode": sc["mode"], "status": sc["status"],
+                    "err": sc["err"], "docs": sc["docs"], "pages": [p["item_id"] for p in sc["pages"]], "seen": bool(sc["seen"]), "at": sc["at"]})
+    return out
+
+
+def folder_of(lid, by_id):
+    """The folder something is in: the place itself, or the nearest one around it."""
+    x, n = by_id.get(lid), 0
+    while x and n < 40:
+        if x["kind"] == "folder":
+            return x["id"]
+        x, n = by_id.get(x.get("parent_id")), n + 1
+    return None
+
+
+def folders_info(locs, items, by_id):
+    """Every folder, with what is in it (how many acts, from whom, of what kind), whether it is full, the folder that
+    goes on it („Facturi 2” after „Facturi”) and where it stands."""
+    folders = [l for l in locs if l["kind"] == "folder"]
+    st = {f["id"]: {"n": 0, "from": Counter(), "types": Counter()} for f in folders}
+    for it in items:
+        if it.get("kind") != "act" or not it.get("location_id"):
+            continue
+        f = folder_of(it["location_id"], by_id)
+        if f in st:
+            x = it.get("extra") or {}
+            st[f]["n"] += 1
+            if str(x.get("from") or "").strip():
+                st[f]["from"][str(x["from"]).strip()] += 1
+            if x.get("doctype"):
+                st[f]["types"][x["doctype"]] += 1
+    nxt = {}
+    for f in folders:
+        p = (f.get("extra") or {}).get("prev")
+        if p in st and p != f["id"]:
+            nxt[p] = f["id"]
+    return {f["id"]: {"id": f["id"], "name": f["name"], "path": db.path_of(f["parent_id"], by_id) if f.get("parent_id") else "",
+                      "n": st[f["id"]]["n"], "from": st[f["id"]]["from"].most_common(4),
+                      "types": [t for t, _ in st[f["id"]]["types"].most_common(3)], "full": bool(f.get("full")),
+                      "next": nxt.get(f["id"])} for f in folders}
+
+
+def series_end(fid, info):
+    """The last folder of a series (Facturi → Facturi 2 → Facturi 3): where new papers go."""
+    seen = set()
+    while fid in info and info[fid].get("next") and fid not in seen:
+        seen.add(fid)
+        fid = info[fid]["next"]
+    return fid
+
+
+def series_of(fid, info):
+    """Every folder of the series this one is in."""
+    prev = {v["next"]: k for k, v in info.items() if v.get("next")}
+    first, seen = fid, set()
+    while first in prev and first not in seen:
+        seen.add(first)
+        first = prev[first]
+    out, x = [], first
+    while x in info and x not in out:
+        out.append(x)
+        x = info[x].get("next")
+    return out
+
+
+def folder_lines(info, skip=None):
+    """The folders for the AI: id, name, where it stands and what is in it."""
+    lines = []
+    for f in sorted(info.values(), key=lambda f: f["name"].lower()):
+        if f["id"] == skip:
+            continue
+        what = [f"{f['n']} acte" if f["n"] else "gol încă"]
+        if f["from"]:
+            what.append("de la: " + ", ".join(f"{k} ({v})" for k, v in f["from"]))
+        if f["types"]:
+            what.append("mai ales: " + ", ".join(kinds_mod.option_label("act", "doctype", t) for t in f["types"]))
+        if f["full"]:
+            what.append("PLIN")
+        where = " › ".join(f["path"].split(" › ")[-2:]) if f["path"] else ""
+        lines.append(f"- id={f['id']} „{f['name']}”" + (f" ({where})" if where else "") + ": " + "; ".join(what))
+    return "\n".join(lines[:60])
+
+
+def doc_brief(it):
+    x = it.get("extra") or {}
+    bits = [f"de la {x['from']}" if x.get("from") else "", f"nr. {x['ref']}" if x.get("ref") else "", f"din {x['date']}" if x.get("date") else ""]
+    return f"„{it['name']}”" + (" (" + ", ".join(b for b in bits if b) + ")" if any(bits) else "")
+
+
+async def read_scan(batch: str):
+    """The pages of a batch, read by the AI a few at a time: which page starts an act and which one goes on the act
+    before it (page 2 of an invoice, the terms on the back), what each act is, and the folder it goes in (papers to
+    file), or the folder it should be in when it is not this one. The pages of an act become one act, with every page
+    a photo of it. Pages read before (a second try) stay as they are."""
+    if batch in _reading:
+        return
+    _reading.add(batch)
+    try:
+        sc = db.scan(batch)
+        if not sc or sc["status"] in ("reading", "done"):
+            return
+        if not ai.available:
+            db.scan_set(batch, status="failed", err="AI-ul nu e pus la punct: verifică setările aplicației.")
+            return
+        db.scan_set(batch, status="reading", err="")
+        changed()
+        locs, items, by_id, path, cond, site = ctx()
+        info = folders_info(locs, items, by_id)
+        here = folder_of(sc["place"], by_id) if sc["place"] else None
+        mode = sc["mode"]
+        cars = [l for l in locs if l.get("kind") == "car"]
+        docs = [d for d in sc["docs"] if (db.item(d) or {}).get("deleted") is None and db.item(d)]
+        pages = []
+        for p in sc["pages"]:
+            it = db.item(p["item_id"])
+            if it and it.get("deleted") is None and it["name"] == PAGE_NAME and it.get("photo") and (PHOTOS / Path(it["photo"]).name).exists():
+                pages.append(it)
+        if mode == "pdf":   # each file is an act of its own, with its pages: read one by one, then put in its folder
+            todo = []
+            for p in sc["pages"]:
+                it = db.item(p["item_id"])
+                if not it or it.get("deleted") is not None or it["id"] in docs:
+                    continue
+                if any(it["id"] == x["id"] for x in pages):
+                    todo.append(it)
+                else:   # a PDF without pictures (locked with a password): shown with the others, not read
+                    docs.append(it["id"])
+            await read_files(batch, todo, docs, info, cars, by_id)
+            db.scan_set(batch, status="done", docs=docs, err="")
+            return
+        cur = db.item(docs[-1]) if docs else None
+        if here:
+            where = f"Paginile sunt din dosarul „{by_id[here]['name']}” ({path(by_id[here].get('parent_id'))}), răsfoit de la început."
+        else:
+            place = by_id.get(sc["place"])
+            where = "Sunt hârtii noi" + (f", adunate în „{place['name']}”" if place else "") + ", care trebuie puse în dosarele lor."
+        if mode == "sort":
+            rule = ("Dosarele (bibliorafturile) de acum și ce e în ele:\n" + folder_lines(info) + "\n"
+                    "Pentru fiecare act alege dosarul în care merge, după cine l-a trimis și ce fel de act e, ca actele care "
+                    "sunt deja acolo: \"folder\" = id-ul lui. Un dosar PLIN se poate alege: aplicația face continuarea lui. "
+                    "Dacă niciunul nu se potrivește, \"folder\": null și \"new_folder\" = un nume scurt pentru un dosar nou "
+                    "(„Asigurări”, „Bancă”).\n") if info else "\"folder\": null; \"new_folder\" = un nume scurt pentru dosarul în care ar merge.\n"
+        else:
+            others = folder_lines(info, skip=here)
+            rule = ("Celelalte dosare și ce e în ele:\n" + others + "\n"
+                    "Dacă un act nu are ce căuta în dosarul ăsta și se potrivește clar cu unul din listă (alt expeditor, alt "
+                    "subiect), pune id-ul aceluia în \"folder\"; altfel \"folder\": null.\n") if others else "\"folder\": null.\n"
+        car_txt = car_lines(cars)
+        doctypes = "/".join(o[0] for o in next(f for f in kinds_mod.KINDS["act"]["fields"] if f["k"] == "doctype")["options"])
+        car_ids = {c["id"] for c in cars}
+        for k in range(0, len(pages), SCAN_CHUNK):
+            part = pages[k:k + SCAN_CHUNK]
+            prev = (f"Pagina dinaintea pozei 1 era din actul {doc_brief(cur)}: poza 1 poate fi continuarea lui.\n" if cur else "")
+            imgs = [ai_jpeg((PHOTOS / Path(it["photo"]).name).read_bytes(), 1600) for it in part]
+            res = await ai.ask(ai_mod.SCAN.format(n=len(part), where=where, prev=prev, doctypes=doctypes, car=car_txt, folders=rule), imgs)
+            got = {}
+            for r in (res.get("pages") if isinstance(res, dict) else None) or []:
+                if isinstance(r, dict) and str(r.get("p", "")).isdigit():
+                    got[int(r["p"])] = r
+            for j, it in enumerate(part, 1):
+                r = got.get(j) or {}
+                if r.get("dup") is True and j > 1:   # the same sheet photographed twice: the bin keeps it 30 days
+                    db.delete_item(it["id"], by="AI", title="Pagină fotografiată de două ori", space=space_of(it.get("location_id")))
+                    continue
+                if r.get("blank") is True and not (r.get("doc") or {}).get("name"):
+                    db.delete_item(it["id"], by="AI", title="Pagină goală, din pozele unui dosar", space=space_of(it.get("location_id")))
+                    continue
+                if cur is None or r.get("new") is not False:
+                    doc = r.get("doc") if isinstance(r.get("doc"), dict) else {}
+                    scan_doc(it, doc, info, here, mode, car_ids)
+                    cur = db.item(it["id"])
+                    docs.append(it["id"])
+                else:
+                    db.move_photos(it["id"], cur["id"])
+                    db.delete_item(it["id"], by="AI", trash=False)
+            db.scan_set(batch, docs=docs)
+            changed()
+        db.scan_set(batch, status="done", docs=docs, err="")
+    except ai_mod.AIBusy as e:
+        print("scan: AI busy:", ai_mod.one_line(e), flush=True)
+        db.scan_set(batch, status="failed", err=e.human)
+    except ai_mod.AIError as e:
+        print("scan: AI error:", ai_mod.one_line(e), flush=True)
+        db.scan_set(batch, status="failed", err=e.human)
+    except Exception as e:   # a page that cannot be read is no reason to lose the others: they wait for another try
+        print("scan error:", batch, ai_mod.one_line(e), flush=True)
+        db.scan_set(batch, status="failed", err="AI-ul n-a putut citi paginile acum. Mai încearcă o dată.")
+    finally:
+        _reading.discard(batch)
+        changed()
+
+
+def car_lines(cars):
+    if not cars:
+        return ""
+    return ("- \"car\": id-ul mașinii, dacă actul e despre una dintre ele (după numărul de înmatriculare sau model: "
+            "service, piese, asigurare, impozit, TÜV): " + "; ".join(
+                f'{c["id"]} = {c["name"]}' + (f' ({(c.get("extra") or {}).get("plate")})' if (c.get("extra") or {}).get("plate") else "")
+                for c in cars) + "; altfel null;\n")
+
+
+async def read_files(batch, acts, docs, info, cars, by_id):
+    """1.5.9: acts that came by mail (a PDF, or a picture): the AI reads each one (its first pages). Put in a folder
+    already, it stays there (the AI only says when it belongs in another one); otherwise it goes in the folder the AI
+    chose, when that folder has room, or waits with the proposal (that folder is full, a new folder)."""
+    doctypes = "/".join(o[0] for o in next(f for f in kinds_mod.KINDS["act"]["fields"] if f["k"] == "doctype")["options"])
+    car_ids = {c["id"] for c in cars}
+    for it in acts:
+        files = [it["photo"]] + [p["file"] for p in db.photos().get(it["id"], [])]
+        imgs = [ai_jpeg((PHOTOS / Path(f).name).read_bytes(), 1600) for f in files[:SCAN_CHUNK] if (PHOTOS / Path(f).name).exists()]
+        if not imgs:
+            docs.append(it["id"])
+            continue
+        here = folder_of(it["location_id"], by_id) if it.get("location_id") else None
+        where = "Sunt paginile unui singur act venit pe mail (un PDF); scrie \"doc\" doar la poza 1, celelalte sunt \"new\": false."
+        if here:
+            where += f" E pus în dosarul „{by_id[here]['name']}”."
+            others = folder_lines(info, skip=here)
+            rule = ("Celelalte dosare și ce e în ele:\n" + others + "\n"
+                    "Dacă actul nu are ce căuta în dosarul ăsta și se potrivește clar cu unul din listă, pune id-ul aceluia "
+                    "în \"folder\"; altfel \"folder\": null.\n") if others else "\"folder\": null.\n"
+        elif info:
+            rule = ("Dosarele (bibliorafturile) de acum și ce e în ele:\n" + folder_lines(info) + "\n"
+                    "Alege dosarul în care ar sta actul, după cine l-a trimis și ce fel de act e, ca actele care sunt deja "
+                    "acolo: \"folder\" = id-ul lui. Un dosar PLIN se poate alege. Dacă niciunul nu se potrivește, \"folder\": "
+                    "null și \"new_folder\" = un nume scurt pentru un dosar nou („Asigurări”, „Bancă”).\n")
+        else:
+            rule = "\"folder\": null; \"new_folder\" = un nume scurt pentru dosarul în care ar merge.\n"
+        res = await ai.ask(ai_mod.SCAN.format(n=len(imgs), where=where, prev="", doctypes=doctypes, car=car_lines(cars), folders=rule), imgs)
+        doc = {}
+        for r in (res.get("pages") if isinstance(res, dict) else None) or []:
+            if isinstance(r, dict) and isinstance(r.get("doc"), dict):
+                doc = r["doc"]
+                break
+        scan_doc(it, doc, info, here, "" if here else "sort", car_ids)
+        new = db.item(it["id"])
+        to = (new.get("extra") or {}).get("to")
+        if here is None and isinstance(to, int) and to in info and not info[to]["full"]:   # a folder with room: there now
+            x = dict(new["extra"])
+            x.pop("to", None)
+            db.save_item({"id": it["id"], "location_id": to, "extra": x}, by="AI")
+            info[to]["n"] += 1
+        docs.append(it["id"])
+        db.scan_set(batch, docs=docs)
+        changed()
+
+
+def pdf_pages(raw: bytes, most: int = 30) -> list[bytes]:
+    """1.5.9: the pages of a PDF as pictures (the longer side 2200 px), to see them and to read them with the AI."""
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "a.pdf"
+        src.write_bytes(raw)
+        subprocess.run(["pdftoppm", "-jpeg", "-jpegopt", "quality=85", "-scale-to", "2200", "-l", str(most), str(src), str(Path(d) / "p")],
+                       check=True, timeout=180, capture_output=True)
+        return [p.read_bytes() for p in sorted(Path(d).glob("p-*.jpg"), key=lambda p: int(p.stem.rsplit("-", 1)[-1]))]
+
+
+@app.post("/api/acts/file")
+async def api_act_file(request: Request, data: str = Form(...), file: UploadFile = File(...)):
+    """1.5.9: an act that came by mail, put in the app: a PDF (or a picture). The PDF is kept; its pages become its
+    photos. The AI reads it with the others sent together and puts it in its folder."""
+    d = json.loads(data)
+    cid = re.sub(r"[^\w-]", "", str(d.get("client_id") or ""))[:40]
+    old = db.item_by_client(cid) if cid else None
+    if old:   # sent again after a lost answer: it is already here
+        return {"id": old["id"]}
+    raw = await file.read()
+    if len(raw) > 40_000_000:
+        raise HTTPException(413, "Fișierul e prea mare (cel mult 40 MB).")
+    pdf = raw[:5] == b"%PDF-"
+    if not pdf:
+        try:
+            Image.open(io.BytesIO(raw)).verify()
+        except Exception:
+            raise HTTPException(400, "Pot pune aici doar PDF-uri și poze.")
+    scan = clean_scan(d.get("scan"))
+    place = int(d["location_id"]) if str(d.get("location_id") or "").isdigit() else None
+    title = " ".join(re.sub(r"\.(pdf|jpe?g|png|heic|webp)$", "", str(d.get("filename") or ""), flags=re.I).replace("_", " ").split())[:80]
+    item = clean_item({"client_id": cid or None, "name": PAGE_NAME, "kind": "act", "qty": 1, "location_id": place, "tags": "",
+                       "description": f"Venit pe mail: {title}" if title and pdf else "", "extra": {"digital": True}})
+    pages = [raw]
+    if pdf:
+        item["file"] = uuid.uuid4().hex + ".pdf"
+        (PHOTOS / item["file"]).write_bytes(raw)
+        try:
+            pages = await asyncio.to_thread(pdf_pages, raw)
+        except Exception as e:   # locked with a password, or damaged: the file is kept, without pictures
+            print("pdf pages:", ai_mod.one_line(e), flush=True)
+            pages = []
+    iid = db.save_item(item, by=who(request))
+    for pg in pages:
+        big, small = save_photo(pg, 2400)
+        db.add_photo(iid, big, small)
+    if not pages:
+        db.save_item({"id": iid, "name": ("PDF: " + title) if title else "PDF fără poze"}, by=who(request))
+    if scan:
+        sc = db.scan_page(scan["b"], scan["i"], scan["n"], iid, place, "pdf", by=who(request))
+        if sc and sc["got"] >= sc["n"] and sc["status"] == "":
+            later(read_scan(scan["b"]))
+    changed()
+    return {"id": iid}
+
+
+def scan_doc(it, doc, info, here, mode, car_ids):
+    """The first page of an act, with what the AI read on its pages; the folder it goes in, when it is another one."""
+    x = {k: v for k, v in (it.get("extra") or {}).items() if k != "to"}   # what it has already (came by mail)
+    x.update({k: doc.get(k) for k in ("doctype", "from", "date", "amount", "ref", "keep", "cancel_by") if doc.get(k) not in (None, "")})
+    if str(doc.get("car") or "").isdigit() and int(doc["car"]) in car_ids:
+        x["car"] = int(doc["car"])
+    f = int(doc["folder"]) if str(doc.get("folder") or "").isdigit() and int(doc["folder"]) in info else None
+    if f is not None:
+        f = series_end(f, info)
+        if mode == "sort" or (here is None or f not in series_of(here, info)):
+            x["to"] = f
+    elif mode == "sort" and str(doc.get("new_folder") or "").strip():
+        x["to"] = "new:" + " ".join(str(doc["new_folder"]).split())[:36]
+    kind, extra = kinds_mod.clean("act", x)
+    upd = {"id": it["id"], "kind": kind, "extra": extra}
+    name = " ".join(str(doc.get("name") or "").split())[:120]
+    if not name and extra.get("from"):   # no name, but the AI saw who sent it: „Factură Telekom”
+        name = " ".join(w for w in (kinds_mod.option_label("act", "doctype", extra.get("doctype")).split(",")[0].capitalize()
+                                    if extra.get("doctype") else "Act", extra["from"]) if w)
+    if name:
+        upd["name"] = name
+    if str(doc.get("description") or "").strip():
+        upd["description"] = str(doc["description"]).strip()[:300]
+    if doc.get("tags"):
+        upd["tags"] = tags_str(doc["tags"])[:300]
+    exp = kinds_mod._date(doc.get("expires"))
+    if exp:
+        upd["expires"] = exp
+    db.save_item(upd, by="AI")
+
+
+def scan_docs_edit(iid, fn):
+    """The acts of the batches an act was read in, after it was joined to another one or split in two."""
+    for sc in db.scans(time.time() - SCAN_DAYS * 86400):
+        if iid in sc["docs"]:
+            db.scan_set(sc["batch"], docs=fn(sc["docs"]))
+
+
+@app.get("/api/scans")
+def api_scans(request: Request):
+    return {"scans": scans_seen(scope(viewer(request))[0])}
+
+
+@app.post("/api/scans/{batch}/read")
+async def api_scan_read(batch: str):
+    """Read again what is still unread (the AI was busy, or not reachable)."""
+    sc = db.scan(batch)
+    if not sc:
+        raise HTTPException(404, "Pozele astea nu mai sunt")
+    if sc["status"] == "reading" or batch in _reading:
+        return {"ok": True}
+    db.scan_set(batch, status="", err="")
+    later(read_scan(batch))
+    return {"ok": True}
+
+
+@app.post("/api/scans/{batch}/seen")
+def api_scan_seen(batch: str):
+    db.scan_set(batch, seen=1)
+    changed()
+    return {"ok": True}
+
+
+@app.post("/api/items/{iid}/join")
+async def api_item_join(iid: int, request: Request):
+    """1.5.9: this act's pages go after those of another act (two photos of one paper were read as two acts)."""
+    d = await request.json()
+    into = d.get("into")
+    a, b = db.item(iid), db.item(into) if str(into).isdigit() else None
+    if not a or not b or a.get("deleted") or b.get("deleted") or iid == b["id"]:
+        raise HTTPException(404, "Actul nu mai există")
+    db.move_photos(iid, b["id"])
+    db.delete_item(iid, by=who(request), trash=False)
+    scan_docs_edit(iid, lambda docs: [d for d in docs if d != iid])
+    changed()
+    return {"id": b["id"]}
+
+
+@app.post("/api/items/{iid}/split")
+async def api_item_split(iid: int, request: Request):
+    """1.5.9: the pages from the at-th one on (counted from 0) are another act: the AI reads it in the background."""
+    d = await request.json()
+    it = db.item(iid)
+    try:
+        at = int(d.get("at"))
+    except (TypeError, ValueError):
+        at = 0
+    n = 1 + len(db.photos().get(iid, []))
+    if not it or it.get("deleted") or not 1 <= at < n:
+        raise HTTPException(400, "Nu am ce despărți")
+    new = db.save_item({"name": PAGE_NAME, "kind": "act", "location_id": it["location_id"], "qty": 1, "extra": {}}, by=who(request))
+    db.split_photos(iid, at, new)
+    scan_docs_edit(iid, lambda docs: [y for d in docs for y in ((d, new) if d == iid else (d,))])
+    first = db.item(new)
+    if first and first.get("photo") and (PHOTOS / Path(first["photo"]).name).exists():
+        later(enrich(new, ai_jpeg((PHOTOS / Path(first["photo"]).name).read_bytes(), 1600), naming=True))
+    changed()
+    return {"id": new}
 
 
 @app.patch("/api/items/{iid}")

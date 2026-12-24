@@ -587,6 +587,30 @@ Răspunde DOAR cu JSON valid:
  "lines": [{{"name": "produs", "price": 0.0}}]}}
 Ce nu se vede clar pune null. Nu inventa."""
 
+# 1.5.9: pages of papers photographed one after another: where an act ends, what each one is, which folder it goes in
+SCAN = """Ești arhivarul casei. Pozele sunt PAGINI DIN DOSARE, fotografiate una după alta, în ordinea în care stau ({n} poze, numerotate de la 1).
+{where}
+{prev}Pentru fiecare poză spune dacă e prima pagină a unui act nou ("new": true) sau continuarea actului de dinainte ("new": false).
+Continuare: pagina 2, 3… a aceleiași facturi, scrisori sau a aceluiași contract (același antet, același număr, „Seite 2 von 3”, text care continuă), anexa lui, condițiile generale (AGB) sau versoul lui.
+Act nou: alt expeditor, altă dată sau alt număr, o scrisoare nouă cu adresa și data ei, alt bon.
+Pe o poză pe care nu e nimic de citit (pagină albă, masa goală): "blank": true.
+Aceeași pagină ca pe poza dinainte, fotografiată încă o dată (același text, doar poza mutată puțin): "dup": true.
+O poză poate arăta două pagini alăturate (un biblioraft deschis): citește-le pe amândouă; contează pagina din dreapta.
+Pentru prima pagină a fiecărui act scrie în "doc" ce e actul, citit de pe toate paginile lui:
+- "name": scurt, cum l-ar căuta omul: ce e, de la cine, luna și anul („Factură Telekom noiembrie 2026”, „Contract de chirie 2019”, „Scrisoare Finanzamt martie 2025”);
+- "doctype": {doctypes};
+- "from": firma sau instituția care l-a trimis (Telekom, Finanzamt, Allianz);
+- "date": data actului, YYYY-MM-DD; "amount": suma de plată sau totalul, în €, ca număr, sau null;
+- "ref": numărul facturii, al contractului sau de client, sau "";
+- "keep": cât se păstrează în Germania: 2 (bonuri, garanții, facturi de la meșteri), 3 (extrase, chirie, utilități), 4 (taxe, salariu, medicale), 10 (credite, renovări mari, pensie), "mereu" (certificate, diplome, acte de proprietate, moștenire);
+- "expires": până când e valabil (contract, asigurare, act de identitate), YYYY-MM-DD, sau ""; "cancel_by": până când trebuie reziliat sau prelungit, dacă scrie, sau "";
+- "description": o propoziție despre ce e;
+- "tags": 4-8 cuvinte de căutare, în română și germană;
+{car}{folders}Nu copia date personale (nume de persoane, adrese, IBAN, numere de asigurare) în nume, descriere sau cuvinte.
+Ce nu se vede clar lași gol; nu inventa.
+Răspunde DOAR cu JSON:
+{{"pages": [{{"p": 1, "new": true, "blank": false, "dup": false, "doc": {{"name": "", "doctype": "", "from": "", "date": "", "amount": null, "ref": "", "keep": "", "expires": "", "cancel_by": "", "description": "", "tags": [], "car": null, "folder": null, "new_folder": ""}}}}, {{"p": 2, "new": false}}]}}"""
+
 ENRICH = """Ești asistentul de inventar al casei. Utilizatorul a adăugat în inventar obiectul „{name}”{more}.
 {photo}{naming}Completează ce trebuie ca să fie găsit ușor la căutare (și când îl caută în germană sau engleză) și ca să se știe ce fel de obiect e.
 
