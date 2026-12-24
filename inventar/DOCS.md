@@ -533,6 +533,11 @@ unguent sau un sirop, doar cutiile). Textul se schimbă singur după
 miezul nopții. Medicamentele se găsesc și după „pentru ce e”, deci merge și
 „Jarvis, am ceva pentru dureri de gât?”.
 
+Jarvis știe și câte bucăți ai: când la „Buc.” e mai mult de 1, după loc scrie
+„4 bucăți” (la un medicament ținut fără cutii, „2 cutii”), iar când e 0,
+„nicio bucată”. La „câte pungi de cafea am?” răspunde cu bucățile, și le adună
+când același lucru e în mai multe locuri.
+
 Jarvis înțelege și pluralul: la „câte telecomenzi am?” găsește fiecare
 „Telecomandă…”, iar la „unde sunt roțile?” găsește și „Roată…”. Dacă ai pus
 scriptul mai demult, îl deschizi în Home Assistant, meniul ⋮ › Editează în

@@ -341,14 +341,26 @@ def expiry(it):
     return exp
 
 
+def count_note(it):
+    """1.5.12: how many there are, for Jarvis: „4 bucăți”, „2 cutii” for a medicine (its boxes), „nicio bucată” when
+    none is left; nothing for just one. Without it „câte pungi de cafea am?” counted the lines, not the pieces."""
+    n = _num(it.get("qty"))
+    if n is None or n == 1:
+        return ""
+    one, many = ("cutie", "cutii") if it.get("kind") == "medicament" else ("bucată", "bucăți")
+    return f"nicio {one}" if n <= 0 else plural(n, one, many)
+
+
 def shelf_note(it, today):
-    """For Jarvis, after the place: whether it is still good („expiră pe 31.05.2027”, „a expirat pe 30.11.2026”) and,
-    for a medicine kept by its boxes, how many boxes and pills there are. Empty when there is nothing to say."""
+    """For Jarvis, after the place: how many there are when not just one („4 bucăți”), whether it is still good
+    („expiră pe 31.05.2027”, „a expirat pe 30.11.2026”) and, for a medicine kept by its boxes, how many boxes and pills
+    there are. Empty when there is nothing to say."""
     x = it.get("extra") or {}
     packs = x.get("packs") if it.get("kind") == "medicament" and isinstance(x.get("packs"), list) else None
     if packs is None:
         exp = expiry(it)
-        return "" if not exp else f"a expirat pe {fmt_date(exp)}" if exp < today else f"expiră pe {fmt_date(exp)}"
+        when = "" if not exp else f"a expirat pe {fmt_date(exp)}" if exp < today else f"expiră pe {fmt_date(exp)}"
+        return "; ".join(p for p in (count_note(it), when) if p)
     days = _num(x.get("pao_days"))
 
     def end(p):   # a box's last good day: its own date, or opened + the days it keeps after opening, the earlier one

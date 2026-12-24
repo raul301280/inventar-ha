@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.12
+
+- Jarvis știe câte bucăți ai: în lista lui, după loc, scrie „4 bucăți” când la
+  „Buc.” ai pus mai mult de 1 („2 cutii” la un medicament ținut fără cutii,
+  „nicio bucată” la 0). Așa, la „câte pungi de cafea am?” răspunde cu bucățile,
+  nu cu numărul de rânduri, și le adună când sunt în mai multe locuri.
+
 ## 1.5.11
 
 - Câte etichete să iasă: la tipărire alegi „Bucăți” de la 1 la 5 (la mai multe
