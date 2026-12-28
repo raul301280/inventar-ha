@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.16
+
+- Lucruri care seamănă, de mai multe bucăți, ținute în mai multe locuri: AI-ul
+  numără bucățile din poză (3 baterii → 3) și spune ce ai deja de același fel.
+- „Las un lucru”: locul propus e întâi acolo unde ai deja același lucru (de
+  exemplu „C-05, unde ai deja Baterii AA ×4”, „La fel ai și în: K-02 (×8)”), apoi
+  locurile propuse de AI; câte un buton pentru fiecare loc, plus „Alt loc”, și
+  − / + pentru bucăți. Unde e deja același fel de lucru, o întrebare: „Adun”
+  (un singur rând, se adună bucățile), „Erau de acolo” (numărul rămâne) sau
+  „Rând separat”. Dacă pare chiar lucrul tău (bormașina împrumutată): „E același
+  lucru”, rămâne doar rândul lui, nu mai e „scos”. Cu „Anulează”.
+- Notificarea spune același lucru, iar butonul face ce scrie pe el: „Pus acolo:
+  ×6 în total”, „Da, pus la loc” sau „L-am pus acolo”.
+- Nu se adună niciodată: medicamente, acte, roți, borcane și lucruri cu altă
+  dată de expirare (fiecare rămâne cu data lui).
+- „Adaugă” cu poză: „Buc.” vine din poză; la „Pare că îl ai deja”, „Adun la el”;
+  salvat unde e deja același lucru, aceeași întrebare: „Adun” sau „Rând separat”.
+
 ## 1.5.15
 
 - „Las un lucru”: cine nu vrea să caute locul unui lucru scanează eticheta „Las

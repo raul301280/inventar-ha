@@ -644,3 +644,9 @@ input.bad{border-color:var(--warn)!important;box-shadow:0 0 0 2px color-mix(in s
 .drop-ok b{font-size:24px}
 .drop-home{min-height:60px;font-size:17px}
 .drop-row .thumb{flex:none}
+/* 1.5.16: where a thing left goes: a button for each place; how many pieces */
+.drop-qty{display:inline-flex;align-items:center;gap:4px;margin-left:auto}
+.drop-qty .chip{min-width:36px;justify-content:center;padding:6px 10px}
+.drop-qty .chip:disabled{opacity:.4;cursor:default}
+.drop-btns{display:flex;flex-wrap:wrap;gap:8px}
+.drop-btns .btn{flex:1 1 40%}

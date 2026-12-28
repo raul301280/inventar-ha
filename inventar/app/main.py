@@ -1641,6 +1641,15 @@ def _count(v, most: int = 30) -> int:
     return n if 2 <= n <= most else 0
 
 
+def _pieces(v, most: int = 999) -> int:
+    """1.5.16: how many pieces of the same thing the AI counted in the photo (3 batteries → 3): 1 to 999, else 1."""
+    try:
+        n = int(float(v))
+    except (TypeError, ValueError):
+        return 1
+    return n if 1 <= n <= most else 1
+
+
 def _box(v):
     """1.5.11: where one thing is on the photo, as the AI gives it: [ymin, xmin, ymax, xmax] from 0 to 1000.
     A box that is too small, upside down or the whole photo is dropped (the thing then gets the whole photo)."""
@@ -1702,6 +1711,10 @@ async def identify_core(imgs: list, pid: str = "", site_id=None) -> dict:
     res["ask"] = kinds_mod.clean_ask(res.get("ask"), res["kind"])   # 1.5.7: questions about this very thing
     res["ean"] = re.sub(r"\D", "", str(res.get("ean") or ""))[:14]
     res["same_id"] = _item_id(res.get("same_id"), items)
+    # 1.5.16: things of the same kind kept already (the same batteries, the same screws), and the pieces in the photo
+    like = res.get("like_ids") if isinstance(res.get("like_ids"), list) else []
+    res["like_ids"] = [x for x in dict.fromkeys(_item_id(v, items) for v in like[:6]) if x and x != res["same_id"]][:3]
+    res["qty"] = _pieces(res.get("qty"))
     # 1.5.11: several different things in one photo: the app offers to add each of them on its own
     res["several"] = _count(res.get("several")) if len(imgs) == 1 else 0
     nb = res.get("new_box")
@@ -2174,7 +2187,7 @@ def drop_view(pid: str) -> dict:
     waiting = {}
     for k, d in drops_all().items():
         if str(k).isdigit() and drop_waiting(d, db.item(int(k))):
-            waiting[k] = {x: d.get(x) for x in ("by", "at", "spot", "note", "sugg", "why")}
+            waiting[k] = {x: d.get(x) for x in ("by", "at", "spot", "note", "sugg", "why", "alts")}
     return {"spots": spots, "recv_name": cfg["recv_name"], "recv_me": bool(pid) and pid == cfg["recv"], "items": waiting}
 
 
@@ -2279,23 +2292,107 @@ async def drop_read(iid: int):
                 for k in ("size", "expires"):
                     if res.get(k) and not it.get(k):
                         upd[k] = res[k]
+                if res.get("qty", 1) > 1 and (it.get("qty") or 1) == 1:   # 1.5.16: the pieces in the photo (3 batteries)
+                    upd["qty"] = res["qty"]
                 if len(upd) > 1:
                     db.save_item(upd, by="AI")
-                spots = set(cfg["spots"])
-                sug = next((x for x in res.get("suggestions") or [] if x["location_id"] not in spots), None)
-                same = db.item(res["same_id"]) if res.get("same_id") else None
+                alts = drop_alts(db.item(iid) or it, res, cfg)
                 drops = drops_all()
                 d = drops.get(str(iid))
                 if d is not None:
-                    if sug:
-                        d["sugg"], d["why"] = sug["location_id"], str(sug.get("reason") or "")[:200]
-                    elif same and same.get("location_id") and not same.get("deleted") and same["location_id"] not in spots:
-                        d["sugg"], d["why"] = same["location_id"], f"Acolo e deja „{same['name']}”."
+                    d["alts"] = alts
+                    if alts:
+                        d["sugg"], d["why"] = alts[0]["to"], alts[0]["why"]
                     db.set_setting("drops", drops)
                 changed()
     except Exception as e:   # the message goes anyway, with the name it has
         print("drop read:", iid, ai_mod.one_line(e), flush=True)
     await drop_notify(iid)
+
+
+JOIN_NOT = ("medicament", "act", "roti", "aliment", kinds_mod.TASK)   # each keeps its own row: its boxes, its dates, a set
+
+
+def drop_joins(a: dict, b: dict) -> bool:
+    """1.5.16: two rows of the same kind of thing that may become one: neither is a medicine (its boxes, each with its
+    date), a paper, a set of wheels or a jar, neither has boxes of its own, and no expiry date differs."""
+    if any(x.get("kind") in JOIN_NOT or (x.get("extra") or {}).get("packs") for x in (a, b)):
+        return False
+    return (a.get("expires") or "") == (b.get("expires") or "")
+
+
+def drop_how(it: dict, like: dict | None, same: bool) -> str:
+    """What putting a thing left where `like` is does, unless asked: „back” (the AI saw that very thing, and there is one
+    of it: it came back, only that row stays), „add” (more of the same: one row, the count adds up), else „apart”."""
+    if not like:
+        return "apart"
+    one = lambda x: (x.get("qty") if x.get("qty") is not None else 1) == 1
+    if same and one(like) and one(it):
+        return "back"
+    return "add" if drop_joins(it, like) else "apart"
+
+
+def pcs(x: dict | None) -> str:
+    return f" ×{x['qty']}" if x and (x.get("qty") or 0) > 1 else ""
+
+
+def drop_alts(it: dict, res: dict, cfg: dict) -> list:
+    """1.5.16: where a thing left may go, best first, at most 3. First where it already is (the AI saw that very thing:
+    its place, and its other places when the same thing is kept in several), then where the same kind of thing is kept
+    (the same batteries, the same screws, or the same name), then the places the AI proposes. Each with the thing of the
+    same kind found there (like) and what putting it there does, unless asked (how)."""
+    spots = set(cfg["spots"])
+    locs, items, by_id = scope(cfg["recv"])   # what the one who puts it away sees
+    seen = {l["id"] for l in locs}
+    known = {i["id"]: i for i in items if i["id"] != it["id"] and i.get("location_id") in seen
+             and i["location_id"] not in spots and i.get("kind") != kinds_mod.TASK}
+    out = []
+
+    def add(lid, like=None, same=False, why=""):
+        l = by_id.get(lid)
+        if not l or lid not in seen or lid in spots or l["kind"] == "car" or any(o["to"] == lid for o in out):
+            return
+        out.append({"to": lid, "like": like["id"] if like else None, "same": bool(same), "why": str(why or "")[:200],
+                    "how": drop_how(it, like, same)})
+
+    def places(x, same):   # the thing and its other places (the same thing kept in several)
+        fam = [x] + [i for i in known.values() if x.get("grp") and i.get("grp") == x["grp"] and i["id"] != x["id"]]
+        for y in fam:
+            add(y["location_id"], y, same and y is x, f"Acolo ai „{y['name']}”{pcs(y)}.")
+
+    if res.get("same_id") in known:
+        places(known[res["same_id"]], True)
+    for x in res.get("like_ids") or []:
+        if x in known:
+            places(known[x], False)
+    name = _fold(it.get("name"))
+    if name and not name.startswith("lasat de "):   # the same name, when the AI did not say it
+        for x in known.values():
+            if _fold(x["name"]) == name:
+                places(x, False)
+    for s in res.get("suggestions") or []:
+        add(s.get("location_id"), None, False, s.get("reason"))
+    return out[:3]
+
+
+def drop_put(it: dict, lid: int, how: str = "apart", like_id=None, by: str = "") -> int:
+    """1.5.16: a thing left goes where it belongs. Where the same kind of thing already is, one row stays: „back” (that
+    very thing came back: its count stays, it is no longer out; the row made for it goes into the bin, 30 days) or
+    „add” (more of it: the count adds up, the row made for it is merged in). Otherwise („apart”) it is moved there."""
+    like = db.item(like_id) if like_id else None
+    if how in ("back", "add") and like and not like.get("deleted") and like.get("location_id") == lid:
+        upd = {"id": like["id"]}
+        if how == "add":
+            upd["qty"] = int(like.get("qty") or 0) + int(it.get("qty") or 1)
+        elif like.get("out_note"):
+            upd["out_note"] = ""
+        if len(upd) > 1:
+            db.save_item(upd, by=by)
+        db.delete_item(it["id"], by=by, title=it["name"], space=space_of(it.get("location_id")), trash=how == "back")
+        later(restock_check([like["id"]]))
+        return like["id"]
+    db.save_item({"id": it["id"], "location_id": lid, "out_note": ""}, by=by)
+    return it["id"]
 
 
 def place_short(lid, by_id) -> str:
@@ -2347,15 +2444,32 @@ async def drop_notify(iid: int):
         return
     by_id = {l["id"]: l for l in db.locations()}
     named = it["name"] != DROP_NAME.format(by=d.get("by") or "Cineva")
-    title = f"{d.get('by') or 'Cineva'} a lăsat " + (f"„{it['name']}”" if named else "ceva")
+    title = f"{d.get('by') or 'Cineva'} a lăsat " + (f"„{it['name']}”{pcs(it)}" if named else "ceva")
     lines = [f"Acum: {place_short(d['spot'], by_id)}."]
-    sugg = d.get("sugg") if d.get("sugg") in by_id else None
-    if sugg:
-        lines.append(f"Locul propus: {place_short(sugg, by_id)}.")
+    alts = [a for a in d.get("alts") or [] if a.get("to") in by_id] or \
+        ([{"to": d["sugg"], "like": None, "how": "apart"}] if d.get("sugg") in by_id else [])
+    top = alts[0] if alts else None
+    like = db.item(top["like"]) if top and top.get("like") else None
+    first = "L-am pus acolo"
+    if top:
+        where = place_short(top["to"], by_id)
+        if like and top.get("how") == "back":   # 1.5.16: it looks like that very thing
+            lines.append(f"E chiar „{like['name']}” din {where}?")
+            first = "Da, pus la loc"
+        elif like:   # where more of it is
+            lines.append(f"Locul propus: {where}, unde ai deja „{like['name']}”{pcs(like)}.")
+            if top.get("how") == "add":
+                first = f"Pus acolo: ×{int(like.get('qty') or 0) + int(it.get('qty') or 1)} în total"
+        else:
+            lines.append(f"Locul propus: {where}.")
+    also = [(a, db.item(a["like"])) for a in alts[1:] if a.get("like")]
+    if also:
+        lines.append("La fel ai și în: " + ", ".join(place_short(a["to"], by_id) + (f" (×{x['qty']})" if x and (x.get("qty") or 0) > 1 else "")
+                                                   for a, x in also) + ".")
     if d.get("note"):
         lines.append(f"Notă: {d['note']}")
-    actions = ([{"action": f"INV_PUS_{iid}", "title": "L-am pus acolo"}] if sugg else []) + \
-        [{"action": "URI", "title": "Aleg alt loc" if sugg else "Aleg locul", "uri": await app_url(f"#item/{iid}")}]
+    actions = ([{"action": f"INV_PUS_{iid}", "title": first}] if top else []) + \
+        [{"action": "URI", "title": "Aleg alt loc" if top else "Aleg locul", "uri": await app_url(f"#item/{iid}")}]
     more = {"actions": actions}
     img = drop_image(iid, it)
     if img:
@@ -2367,13 +2481,28 @@ async def drop_notify(iid: int):
         db.set_setting("drops", drops)
 
 
+DROP_KEEP = 3600   # a thing left that was deleted is remembered this long: „Anulează” puts it back on the list
+
+
 async def drops_check():
-    """Things left that were put away (moved, from any screen) or deleted: off the list, their message off the phones."""
-    drops = drops_all()
+    """Things left that were put away (moved, from any screen) or deleted: off the list, their message off the phones.
+    One deleted and brought back meanwhile („Anulează”, the bin) is on the list again."""
+    drops, gone0 = drops_all(), db.setting("drops_gone") or {}
+    now = time.time()
+    back = {k: d for k, d in gone0.items() if str(k).isdigit() and k not in drops and drop_waiting(d, db.item(int(k)))}
+    gone = {k: d for k, d in gone0.items() if k not in back and now - (d.get("gone") or 0) < DROP_KEEP}
     done = {k: d for k, d in drops.items() if not (str(k).isdigit() and drop_waiting(d, db.item(int(k))))}
-    if not done:
+    for k, d in done.items():
+        it = db.item(int(k)) if str(k).isdigit() else None
+        if it and it.get("deleted"):
+            gone[k] = {**d, "gone": now}
+    if gone != gone0:
+        db.set_setting("drops_gone", gone)
+    if not done and not back:
         return
-    db.set_setting("drops", {k: d for k, d in drops.items() if k not in done})
+    keep = {k: d for k, d in drops.items() if k not in done}
+    keep.update({k: {x: v for x, v in d.items() if x != "gone"} for k, d in back.items()})
+    db.set_setting("drops", keep)
     for k, d in done.items():
         try:
             (DROP_DIR / f"{k}.jpg").unlink(missing_ok=True)
@@ -2384,6 +2513,8 @@ async def drops_check():
                 await ha_service("notify", t, {"message": "clear_notification", "data": {"tag": f"inventar-predare-{k}"}}, response=False)
             except Exception as e:
                 print("drop clear:", t, repr(e), flush=True)
+    if back:
+        changed()
 
 
 async def drops_loop():
@@ -2401,7 +2532,8 @@ async def drops_loop():
 
 
 async def on_action(action: str, user_id: str):
-    """„L-am pus acolo”, pressed on the message about a thing left: it moves to the place proposed."""
+    """„L-am pus acolo”, pressed on the message about a thing left: it goes to the place proposed (1.5.16: where that
+    very thing or more of it is, as the message says: only that row stays)."""
     m = re.fullmatch(r"INV_PUS_(\d+)", action or "")
     if not m:
         return
@@ -2410,7 +2542,8 @@ async def on_action(action: str, user_id: str):
     if not d or not drop_waiting(d, it) or not to or to.get("deleted"):
         return
     name = next((p["name"] for p in db.profiles() if p["id"] == user_id), "")
-    db.save_item({"id": it["id"], "location_id": to["id"]}, by=name)
+    top = next((a for a in d.get("alts") or [] if a.get("to") == to["id"]), None) or {}
+    drop_put(it, to["id"], top.get("how") or "apart", top.get("like"), by=name)   # 1.5.16: or with the same thing there
     changed()
 
 

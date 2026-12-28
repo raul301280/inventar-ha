@@ -43,6 +43,12 @@ doar ce lipsește, nu schimbă ce ai scris tu. În „⋯” la obiect, „AI-ul
 iar pozele” face asta oricând. La „Lucruri pe rând”, „+ Poză” mai face o poză
 lucrului de dinainte.
 
+Bucățile la fel din poză (3 baterii) le numără AI-ul: apar la „Buc.”. Dacă pare
+că ai deja lucrul, „Adun la el” îi crește numărul, fără un rând nou. Când îl
+salvezi unde e deja același lucru, aplicația întreabă: „Adun” (un singur rând)
+sau „Rând separat”. Medicamentele, actele, roțile, borcanele și lucrurile cu
+altă dată de expirare nu se adună.
+
 ## Vocea
 
 Pe prima pagină apeși microfonul și spui „adaugă maus în cutia H-03” sau „unde
@@ -535,10 +541,27 @@ acolo, cu poza; AI-ul îi dă numele și caută locul potrivit pentru el.
 Cine a ales locurile primește notificare prin aplicația Home Assistant (nimic pe
 boxe): poza, unde e acum, locul propus și nota. Pe notificare: „L-am pus acolo”
 (îl mută în locul propus) sau „Aleg alt loc” (deschide lucrul în aplicație). Pe
-prima pagină apare „De pus la loc”, cu aceleași butoane. Până e pus la loc,
-căutarea și Jarvis îl găsesc unde a fost lăsat („lăsat de …, de pus la loc”).
-Când pleacă de acolo, din orice ecran, sau e șters, iese de pe listă și
-notificarea dispare de pe telefon.
+prima pagină apare „De pus la loc”, cu un buton pentru fiecare loc propus și
+„Alt loc”. Până e pus la loc, căutarea și Jarvis îl găsesc unde a fost lăsat
+(„lăsat de …, de pus la loc”). Când pleacă de acolo, din orice ecran, sau e
+șters, iese de pe listă și notificarea dispare de pe telefon.
+
+**Lucruri care seamănă sau au mai multe bucăți.** AI-ul numără bucățile din poză
+și caută ce ai deja de același fel. Locurile propuse sunt, în ordine: unde e
+chiar acel lucru, unde ții același fel de lucru (de exemplu bateriile: „C-05,
+unde ai deja Baterii AA ×4” și „La fel ai și în: K-02 (×8)”), apoi locurile
+propuse de AI. Pui lucrul unde e deja același fel de lucru și aplicația întreabă:
+
+- **Adun**: un singur rând, bucățile se adună (4 + 2 = 6);
+- **Erau de acolo**: bucățile fuseseră scoase de acolo, numărul rămâne;
+- **Rând separat**: rămân două rânduri.
+
+Dacă pare chiar lucrul tău (de exemplu bormașina care era împrumutată), întreabă
+„E același lucru?”: dacă da, rămâne doar rândul lui, la locul lui, și nu mai e
+„scos”. Poza lăsată merge în coș (30 de zile). Pe notificare, butonul face ce
+scrie pe el: „Pus acolo: ×6 în total”, „Da, pus la loc” sau „L-am pus acolo”.
+Medicamentele, actele, roțile, borcanele și lucrurile cu altă dată de expirare
+nu se adună niciodată: fiecare rămâne cu data lui.
 
 În Setări › „Lucruri lăsate de alții”:
 

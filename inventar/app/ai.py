@@ -422,7 +422,9 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
    pe un raft sau într-un dulap din listă, propune acel loc la pasul 3, nu o cutie nouă în el.
 5. Dacă pe ambalaj se vede un cod de bare cu cifrele sub el, scrie cifrele în "ean" (doar cifrele); altfel "".
 6. Dacă poza arată CHIAR unul dintre lucrurile deja inventariate (vezi „conține”, cu #id: același obiect, nu doar unul asemănător),
-   dă id-ul lui în "same_id"; altfel null.
+   dă id-ul lui în "same_id"; altfel null. În "like_ids" pune cel mult 3 #id-uri de lucruri inventariate de ACELAȘI fel, pe care
+   omul le-ar ține laolaltă cu el (aceleași baterii, aceleași șuruburi, încă un exemplar din același model); nu pune ce e doar
+   înrudit (alt cablu, altă sculă); altfel [].
 7. Întrebări pentru om ("ask"): până la 3 întrebări scurte despre ACEST obiect, despre ce nu se vede în poză și contează mai
    târziu, fiecare cu 2-4 răspunsuri scurte de apăsat, cel mai probabil primul; "k" = eticheta scurtă (1-2 cuvinte) sub care
    rămâne răspunsul. Starea: k "stare", q "Funcționează?", răspunsuri doar dintre: funcționează, defect, de verificat, de
@@ -437,6 +439,8 @@ IDENTIFY = """Ești asistentul de inventar al casei. Utilizatorul a fotografiat 
    sunt (ex. 4); altfel 0. Nu se numără: părțile și accesoriile aceluiași obiect, un set în cutia sau husa lui, mai multe
    bucăți la fel (acelea sunt cantitatea), ce se vede doar în fundal. Dacă sunt mai multe, la pașii 1-7 vorbește
    despre cel mai mare sau cel din mijloc.
+9. "qty": câte bucăți la fel sunt (3 baterii la fel → 3; pe pachet scrie 4 bucăți → 4). Un singur lucru, un set sau o
+   pereche: 1. La medicamente: câte cutii.
 
 {kinds}
 
@@ -452,7 +456,7 @@ Locuri disponibile:
 
 Răspunde DOAR cu JSON:
 {{"name": "...", "description": "...", "tags": ["..."], "category": "...", "set": "",
-  "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "", "same_id": null, "several": 0,
+  "kind": "", "extra": {{}}, "size": "", "expires": "", "ean": "", "same_id": null, "like_ids": [], "several": 0, "qty": 1,
   "ask": [{{"k": "...", "q": "...", "a": ["...", "..."], "field": ""}}],
   "suggestions": [{{"location_id": 12, "reason": "..."}}],
   "new_box": {{"theme": "...", "size": "M", "parent_id": null, "reason": "..."}}}}"""

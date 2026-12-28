@@ -203,8 +203,8 @@ function applyLocal(op) {
     // into the bin at once, also offline (the server's own entry replaces it after the next sync)
     if (it && op.key && !op.why && !S.trash.some(x => x.key === op.key))
       S.trash.unshift({ key: op.key, what: 'item', title: it.name, at: nowS(), by: S.me || '', items: 1, places: 0, first: { ...it }, _local: true });
-  } else if (op.t === 'undo') {
-    S.trash = S.trash.filter(x => x.key !== op.key);
+  } else if (op.t === 'undo' || op.t === 'unmerge') {   // 1.5.16: unmerge: a row merged into another, back on its own
+    if (op.key) S.trash = S.trash.filter(x => x.key !== op.key);
     const c = op.copy; if (c && !itemOf(c.id) && !(c.client_id && S.items.some(i => i.client_id === c.client_id))) S.items.unshift({ ...c, deleted: null });
   } else if (op.t === 'fav') {
     S.favs = [...S.favs.filter(r => r !== op.ref), ...(op.on ? [op.ref] : [])];
@@ -260,6 +260,8 @@ async function flush() {
       } else if (op.t === 'undo') {
         try { await api(`api/trash/${encodeURIComponent(op.key)}/restore`, { method: 'POST' }); }
         catch (e) { if (e.status !== 404) throw e; }   // never reached the server, or already put back
+      } else if (op.t === 'unmerge') {
+        const id = fix(op.id); if (!String(id).startsWith('tmp-')) await api(`api/items/${id}/restore`, { method: 'POST' });
       } else if (op.t === 'fav') {
         await api('api/favorites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ref: op.ref, on: op.on }) });
       } else if (op.t === 'loc') {
@@ -1119,7 +1121,7 @@ function vNew() {
     ${retryBox(p, 'p-retry')}
     ${splitBox(p)}
     ${p.same_id && itemOf(p.same_id) && !p.sameSeen ? `<div class="sugg" style="border-color:var(--warn)"><b>Pare că îl ai deja</b>${itemCard(itemOf(p.same_id))}
-      <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div></div>` : ''}
+      <div class="grid2"><a class="btn" href="#route/${esc(itemOf(p.same_id).id)}">Unde e</a><button class="btn" data-act="p-notsame">E altul, îl adaug</button></div>${joinBtn(p)}</div>` : ''}
     ${p.kind === 'medicament' && !p.loading ? medNew(p) : `<label class="f">Nume<input id="p-name" value="${esc(p.name)}" data-auto="${esc(autoNameOf(p.kind, p.extra, p.size))}" placeholder="${p.kind === 'roti' ? 'ex. Roți de iarnă pe jante de oțel' : p.kind === 'cablu' ? 'se face singur din capete' : ['material', 'feronerie'].includes(p.kind) ? 'se face singur din ce e și mărime' : p.kind === 'aliment' ? 'ce e înăuntru, ex. Gem de caise' : 'ex. Bormașină Bosch'}"></label>
     ${p.loading ? '' : askBox(p)}
     ${!p.loading && (p.labelFacts || []).length ? `<div class="sugg"><div class="label">Citit din poze</div>${factFields({ extra: { facts: p.labelFacts } })}</div>` : ''}
@@ -2971,18 +2973,36 @@ function atText(ts) {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts * 1000).setHours(0, 0, 0, 0)) / 864e5);
   return days === 0 ? 'azi la ' + t : days === 1 ? 'ieri la ' + t : d.toLocaleDateString('ro-RO', { day: 'numeric', month: 'numeric' }) + ', ' + t;
 }
-// a thing left: where it is now, the place the AI proposes, and the two buttons
+// a thing left: where it is now, where it may go, and a button for each place
+// 1.5.16: best first: where that very thing is, where more of the same is kept (the same batteries, in two places), then
+// the places the AI proposes; each with the thing of the same kind found there
+const dropAlts = (it, d = dropOf(it.id)) => (d?.alts?.length ? d.alts : d?.sugg ? [{ to: d.sugg, like: null, how: 'apart', why: d.why || '' }] : []).filter(a => loc(a.to));
+const likeAt = a => { const x = a?.like && itemOf(a.like); return x && String(x.location_id) === String(a.to) && !dropOf(x.id) ? x : null; };
+const placeShort = l => (l.code ? l.code + ' ' : '') + placeTitle(l);
+function dropInfo(it, alts) {
+  const top = alts[0];
+  if (!top) return PLACEHOLDER.test(it.name) && S.ai ? '<span class="muted small">AI-ul se uită la poză…</span>' : '';
+  const x = likeAt(top), l = loc(top.to), where = `<b>${esc(placeShort(l))}</b>`, also = alts.slice(1).map(a => [a, likeAt(a)]).filter(([, y]) => y);
+  return (x && top.how === 'back' ? `<span class="small">Pare chiar „${esc(x.name)}” din ${where}.</span>`
+    : x ? `<span class="small">Locul propus: ${where}, unde ai deja „${esc(x.name)}”${x.qty > 1 ? ' ×' + esc(x.qty) : ''}.</span>`
+    : `<span class="small">Locul propus: ${where}${pathOf(l.parent_id) ? ` <span class="muted">· ${esc(pathOf(l.parent_id))}</span>` : ''}</span>`)
+    + (also.length ? `<span class="small">La fel ai și în: ${also.map(([a, y]) => esc(placeShort(loc(a.to))) + (y.qty > 1 ? ' (×' + esc(y.qty) + ')' : '')).join(', ')}.</span>` : '');
+}
+const altBtns = (it, alts, cls) => alts.map((a, i) => { const l = loc(a.to);
+  return `<button class="${cls} ${i ? '' : 'pri'}" data-act="dr-to" data-id="${esc(it.id)}" data-i="${i}">${i ? '' : I.check + ' '}${i ? '' : 'Pus în '}${esc(l.code || placeTitle(l))}</button>`; }).join('')
+  + `<button class="${cls}" data-act="dr-other" data-id="${esc(it.id)}">${I.move} ${alts.length ? 'Alt loc' : 'Aleg locul'}</button>`;
 function dropRow(it) {
-  const d = dropOf(it.id), to = d.sugg && loc(d.sugg), iid = esc(it.id);
+  const d = dropOf(it.id), iid = esc(it.id), alts = dropAlts(it, d), n = +it.qty || 1;
+  const many = n > 1 || alts.some(a => (+likeAt(a)?.qty || 0) > 1);   // pieces: only for what is counted (not a drill)
   return `<div class="card drop-row" style="cursor:default;align-items:flex-start">
     <a href="#item/${iid}" aria-label="${esc(it.name)}">${itemThumb(it)}</a>
     <div class="col grow" style="gap:4px;min-width:0">
-      <a href="#item/${iid}" style="color:inherit;text-decoration:none"><b>${esc(it.name)}</b></a>
+      <a href="#item/${iid}" style="color:inherit;text-decoration:none"><b>${esc(it.name)}</b>${n > 1 ? ` <span class="muted">×${n}</span>` : ''}</a>
       <span class="muted small">${esc(d.by || 'Cineva')} l-a lăsat ${esc(atText(d.at))} · ${esc(dropSpotName(d.spot))}</span>
       ${d.note ? `<span class="small">„${esc(d.note)}”</span>` : ''}
-      ${to ? `<span class="small">Locul propus: <b>${to.code ? esc(to.code) + ' ' : ''}${esc(placeTitle(to))}</b>${pathOf(to.parent_id) ? ` <span class="muted">· ${esc(pathOf(to.parent_id))}</span>` : ''}</span>`
-        : PLACEHOLDER.test(it.name) && S.ai ? '<span class="muted small">AI-ul se uită la poză…</span>' : ''}
-      <div class="row" style="gap:6px;flex-wrap:wrap">${to ? `<button class="chip pri" data-act="dr-put" data-id="${iid}">${I.check} Pus acolo</button>` : ''}<button class="chip" data-act="i-move" data-id="${iid}">${I.move} ${to ? 'Alt loc' : 'Aleg locul'}</button></div>
+      ${dropInfo(it, alts)}
+      <div class="row" style="gap:6px;flex-wrap:wrap">${altBtns(it, alts, 'chip')}
+        ${many ? `<span class="drop-qty" aria-label="Câte bucăți"><button class="chip" data-act="dr-qty" data-id="${iid}" data-i="-1" ${n > 1 ? '' : 'disabled'} aria-label="Una mai puțin">−</button><span class="small">${n} buc.</span><button class="chip" data-act="dr-qty" data-id="${iid}" data-i="1" aria-label="Una în plus">+</button></span>` : ''}</div>
     </div></div>`;
 }
 // on the first page: for the one who puts things away, what waits; for the others, the button that opens the screen to leave one
@@ -2995,11 +3015,50 @@ function dropBlock() {
 // on the page of a thing left
 function dropBanner(it) {
   const d = dropOf(it.id); if (!d) return '';
-  const to = d.sugg && loc(d.sugg);
+  const alts = dropAlts(it, d), top = alts[0];
   return `<div class="sugg"><div class="label" style="color:var(--acc)">De pus la loc</div>
     <div class="small">${esc(d.by || 'Cineva')} l-a lăsat ${esc(atText(d.at))}${d.note ? `: „${esc(d.note)}”` : ''}.</div>
-    ${to ? `<div class="small">Locul propus: <b>${to.code ? esc(to.code) + ' ' : ''}${esc(placeTitle(to))}</b>${pathOf(to.parent_id) ? ` <span class="muted">· ${esc(pathOf(to.parent_id))}</span>` : ''}${d.why ? `<br><span class="muted">${esc(d.why)}</span>` : ''}</div>` : ''}
-    <div class="grid2">${to ? `<button class="btn pri" data-act="dr-put" data-id="${esc(it.id)}">${I.check} Pus acolo</button>` : ''}<button class="btn" data-act="i-move" data-id="${esc(it.id)}">${I.move} ${to ? 'Alt loc' : 'Aleg locul'}</button></div></div>`;
+    <div class="col" style="gap:2px">${dropInfo(it, alts)}${top?.why && !likeAt(top) ? `<span class="muted small">${esc(top.why)}</span>` : ''}</div>
+    <div class="drop-btns">${altBtns(it, alts, 'btn')}</div></div>`;
+}
+/* 1.5.16: put where it goes. Where the same kind of thing already is, one question: more of it (the count adds up), it
+   came from there (the count stays), or its own row. A medicine, a jar, a set of wheels, a paper or another expiry date
+   keep their own row. */
+const JOIN_NOT = ['medicament', 'act', 'roti', 'aliment', 'lucrare'];
+const joinable = (a, b) => ![a, b].some(x => JOIN_NOT.includes(x.kind) || (x.extra?.packs || []).length) && (a.expires || '') === (b.expires || '');
+async function dropPlace(it, lid, a) {
+  const l = loc(lid); if (!l || !itemOf(it.id)) return;
+  const n = +it.qty || 1;
+  const x = likeAt(a && String(a.to) === String(lid) ? a : null)
+    || (!PLACEHOLDER.test(it.name) && S.items.find(y => y !== it && String(y.location_id) === String(lid) && !dropOf(y.id) && norm(y.name) === norm(it.name)));
+  let how = 'apart';
+  if (x) {
+    const had = +x.qty || 0, join = joinable(it, x), one = a?.same && had === 1 && n === 1;
+    how = await choose(`În ${placeShort(l)} ai deja „${x.name}”${had > 1 ? ' ×' + had : ''}.`,
+      one ? [['back', 'E același lucru: rămâne un rând'], ['apart', 'E alt lucru: rând separat']]
+        : [...(join ? [['add', `Adun: ×${had + n} în total`]] : []), ['back', `Erau de acolo: rămân ×${had}`], ['apart', 'Rând separat']],
+      one || join ? '' : 'Nu le adun: au alte date de expirare, sau fiecare își ține cutiile ori data.');
+    if (how == null) return;
+  }
+  await dropApply(it, l, how, x);
+}
+async function dropApply(it, l, how, x) {
+  const where = placeTitle(l), onPage = location.hash === '#item/' + it.id;
+  if (how === 'apart' || !x) { await enqueue({ t: 'patch', id: it.id, data: { location_id: l.id, out_note: '' } }); toast(`Pus în ${where}`); return; }
+  const had = +x.qty || 0, n = +it.qty || 1, copy = JSON.parse(JSON.stringify(it)), out = x.out_note || '', key = binKey();
+  if (how === 'add') {
+    await enqueue({ t: 'patch', id: x.id, data: { qty: had + n } }, () => {});
+    await enqueue({ t: 'del', id: it.id, why: 'merge' }, () => {});
+  } else {   // that very thing, back: only its row stays; the one made for it goes into the bin
+    if (out) await enqueue({ t: 'patch', id: x.id, data: { out_note: '' } }, () => {});
+    await enqueue({ t: 'del', id: it.id, key }, () => {});
+  }
+  if (onPage) location.hash = '#item/' + x.id; else render();
+  toastAction(how === 'add' ? `Adunat: ×${had + n} în ${where}` : `Rămâne doar „${x.name}”, în ${where}`, 'Anulează', async () => {
+    if (how === 'add') { await enqueue({ t: 'patch', id: x.id, data: { qty: had } }, () => {}); await enqueue({ t: 'unmerge', id: it.id, copy }); }
+    else { if (out) await enqueue({ t: 'patch', id: x.id, data: { out_note: out } }, () => {}); await enqueue({ t: 'undo', key, copy }); }
+    toast('E din nou la „De pus la loc”');
+  });
 }
 // the screen of the one who leaves it: the photo, then one big button for each spot
 function vDrop() {
@@ -3899,7 +3958,9 @@ async function startAdd(target, preset) {
       if (preset?.extra && (!r.kind || r.kind === preset.kind)) r.extra = { ...(r.extra || {}), ...preset.extra };
       if (preset?.kind && !r.kind) r.kind = preset.kind;
       for (const k of ['expires', 'ean']) if (preset?.[k]) r[k] = preset[k];   // read from a code: exact
+      if (!(r.qty > 1) || ['medicament', 'roti', 'act'].includes(r.kind)) delete r.qty;   // 1.5.16: the pieces in the photo (3 batteries)
       Object.assign(S.pending, r); S.pending.labelFacts = lf; S.pending.byAi = Object.fromEntries(AI_TEXT.filter(k => r[k]).map(k => [k, r[k]]));
+      if (r.qty) S.pending.byAi.qty = r.qty;
       S.pending.factsByAi = Object.fromEntries(lf.map(f => [norm(f.k), f.v]));
       S.pending.ai_top = r.suggestions?.[0]?.location_id || null; directPlace(S.pending);
     }
@@ -3954,6 +4015,9 @@ function fillEmpty(p, r) {
   if (!p.ean && r.ean) p.ean = r.ean;
   if (r.kind && (!p.kind || p.kind === r.kind)) { p.kind = r.kind; p.extra = { ...(r.extra || {}), ...(p.extra || {}) }; }
   if (r.same_id && !p.same_id) p.same_id = r.same_id;
+  if (r.like_ids?.length && !p.like_ids?.length) p.like_ids = r.like_ids;   // 1.5.16: the same kind of thing kept already
+  // 1.5.16: the pieces in the photo (3 batteries → 3), unless typed; a medicine counts its boxes on its own form
+  if (r.qty > 1 && !['medicament', 'roti', 'act'].includes(p.kind || r.kind) && (!(+p.qty > 1) || +p.qty === p.byAi?.qty)) { p.qty = r.qty; (p.byAi ||= {}).qty = r.qty; }
   if (r.several && !p.several && !(p.more || []).length) p.several = r.several;
   if (r.new_box && !p.new_box) p.new_box = r.new_box;
   if (!p.target && r.suggestions?.length) { p.suggestions = r.suggestions; p.ai_top = r.suggestions[0].location_id; }
@@ -3964,6 +4028,22 @@ function fillEmpty(p, r) {
   p.labelFacts = mergeFacts((p.labelFacts || []).map(f => now(f.k) && seen[norm(f.k)] === f.v ? { k: f.k, v: now(f.k).v } : f), lf);
   for (const f of p.labelFacts) if (now(f.k)?.v === f.v) seen[norm(f.k)] = f.v;
 }
+// 1.5.16: more of what is kept already (the same batteries): its count adds up, no second row
+function joinBtn(p) {
+  const x = itemOf(p.same_id), l = x && loc(x.location_id); if (!l || p.loading || !joinable({ ...p, extra: p.extra || {} }, x)) return '';
+  return `<button class="btn" data-act="p-join">${I.plus} Adun la el: ×${(+x.qty || 0) + (+p.qty || 1)} în ${esc(placeShort(l))}</button>`;
+}
+async function joinPending(x, n, lid) {
+  const had = +x.qty || 0;
+  await enqueue({ t: 'patch', id: x.id, data: { qty: had + n } }, () => {});
+  S.pending = null; touchRecent(lid); location.hash = '#item/' + x.id;
+  toastAction(`Adunat: ×${had + n} în ${placeTitle(loc(lid))}`, 'Anulează', async () => { await enqueue({ t: 'patch', id: x.id, data: { qty: had } }); toast('Am pus la loc numărul'); });
+}
+// the same kind of thing already in the place chosen for a new one: the AI's, or one with the same name
+const joinHere = (data, lid, p) => S.items.find(x => String(x.location_id) === String(lid) && !String(x.id).startsWith('tmp-') && !dropOf(x.id)
+  && !(p.sameSeen && String(x.id) === String(p.same_id))
+  && (String(x.id) === String(p.same_id) || (p.like_ids || []).map(String).includes(String(x.id)) || (norm(x.name) === norm(data.name) && data.name !== 'Obiect fără nume'))
+  && joinable(data, x));
 // what was typed on the form stays when it is drawn again
 function keepPending(p) {
   if (!$('#p-name')) return;
@@ -4063,6 +4143,12 @@ async function savePending() {
   if (p.ai_top) data.suggested_location_id = p.ai_top;
   const done = async lid => {
     data.location_id = lid;
+    const x = joinHere(data, lid, p);   // 1.5.16: the same thing is already there: one row with all of them, if he wants
+    if (x) {
+      const had = +x.qty || 0, c = await choose(`În ${placeShort(loc(lid))} ai deja „${x.name}”${had > 1 ? ' ×' + had : ''}.`,
+        [['add', `Adun: ×${had + data.qty} în total`], ['apart', 'Rând separat']]); if (c == null) return;
+      if (c === 'add') return joinPending(x, data.qty, lid);
+    }
     await enqueue({ t: 'item', data, blob: p.blob, more: (p.more || []).map(m => m.blob), moreThumbs: (p.more || []).map(m => m.thumbUrl), thumbUrl: p.thumbUrl });
     const L = loc(lid); touchRecent(lid); S.pending = null; toast(`Salvat în ${L?.kind === 'zone' ? pathOf(lid) : L?.kind === 'site' ? L.name : L?.code || L?.name}`);
     location.hash = '#loc/' + lid;
@@ -5480,6 +5566,7 @@ document.addEventListener('click', async e => {
     case 'p-more': addMorePhoto(); break;
     case 'p-more-del': { const p = S.pending; if (!p) break; keepPending(p); p.more.splice(+el.dataset.i, 1); render(); break; }
     case 'p-notsame': if (S.pending) { S.pending.sameSeen = true; render(); } break;
+    case 'p-join': { const p = S.pending, x = p && itemOf(p.same_id); if (!x) break; keepPending(p); await joinPending(x, +p.qty || 1, x.location_id); break; }
     case 'p-ans': {   // 1.5.7: an answer to one of the AI's questions
       const p = S.pending, q = p?.ask?.[+el.dataset.i]; if (!q) break;
       Object.assign(p, readCommon('p')); Object.assign(p.extra ||= {}, readKind('p'));
@@ -5633,10 +5720,17 @@ document.addEventListener('click', async e => {
       break;
     }
     case 'dr-print': InvPrint.open([{ code: 'LAS', title: 'Las un lucru', sub: 'Scanează-mă' }], { sheet: () => pageUrl('labels', { codes: 'LAS' }) }); break;
-    case 'dr-put': {
-      const it = itemOf(id), d = dropOf(id), to = d && loc(d.sugg); if (!it || !to) break;
-      await enqueue({ t: 'patch', id: it.id, data: { location_id: to.id, out_note: '' } }); toast(`Pus în ${placeTitle(to)}`); break;
+    case 'dr-to': { const it = itemOf(id), a = it && dropAlts(it)[+i]; if (a) await dropPlace(it, a.to, a); break; }
+    case 'dr-other': {   // 1.5.16: another place; where the same kind of thing is, the same question
+      const it = itemOf(id); if (!it) break;
+      const back = location.hash || '#';
+      openPicker({ back, title: `Unde pui „${it.name}”?`, allowSite: true, exclude: [], onOk: async lid => {
+        lid = await askSpot(lid); location.hash = back;
+        await dropPlace(it, lid, dropAlts(it).find(a => String(a.to) === String(lid)));
+      } });
+      break;
     }
+    case 'dr-qty': { const it = itemOf(id); if (!it) break; const n = Math.max(1, (+it.qty || 1) + (+i || 0)); if (n !== +it.qty) await enqueue({ t: 'patch', id: it.id, data: { qty: n } }); break; }
     case 'nt-save': try { await api('api/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets: S.notify.targets }) }); toast(S.notify.targets.length ? 'Salvat' : 'Salvat: nu mai trimit pe niciun telefon'); } catch (err) { toast(err.message); } break;
     case 'nt-test': try { await api('api/notify/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets: S.notify.targets }) }); toast('Trimis. Uită-te pe telefon.'); } catch (err) { toast(err.message); } break;
   }
