@@ -8,8 +8,9 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="holo.css">
 <script>/* the chosen look before anything is drawn, so a dark phone does not flash white */
-(function(){var h=document.documentElement,t=localStorage.getItem('theme')||'auto';h.dataset.theme=t;if((localStorage.getItem('look')||'3d')==='3d')h.classList.add('look-3d');})();</script>
+(function(){var h=document.documentElement,t=localStorage.getItem('theme')||'auto',l=localStorage.getItem('look')||'3d';h.dataset.theme=t;if(l!=='flat')h.classList.add('look-3d');if(['neon','matrix','jarvis'].indexOf(l)>=0){h.classList.add('look-'+l);h.dataset.theme='dark';}})();</script>
 </head>
 <body>
 <main id="view"><div class="spin"></div></main>
@@ -21,5 +22,6 @@
 </div></nav>
 <script src="app.js"></script>
 <script src="print.js"></script>
+<script src="holo.js"></script>
 </body>
 </html>

@@ -48,7 +48,7 @@ def _asset_version() -> str:
     """A short hash of the app's own files. index.html asks for app.js?v=<hash>, so after an update the browser
     cannot keep running the old code from its cache; an open page compares it with the server's and reloads."""
     h = hashlib.sha1()
-    for n in ("app.js", "style.css", "print.js", "vendor/qrcode.js", "vendor/niimbot.js", "index.html"):
+    for n in ("app.js", "style.css", "print.js", "holo.js", "holo.css", "vendor/qrcode.js", "vendor/niimbot.js", "index.html"):
         f = STATIC / n
         if f.exists():
             h.update(f.read_bytes())
@@ -771,7 +771,7 @@ def clean_place_extra(new, old) -> dict:
     """What a place keeps besides its columns: a bag or a case instead of a box ("form"), how a cupboard or a rack counts
     its shelves and drawers ("order": from the top or from the bottom), where exactly it stands, in words ("spot"),
     where it is on the front of its cupboard ("col", "row"), the letter of a rack ("rack"), the number of a bay of
-    a long rack ("bay") and the side its bay 1 is on ("dir"),
+    a long rack ("bay") and the side its bay 1 is on ("dir"), its size in cm ("dims": w, h, d),
     and where each of its shelves, drawers or boxes is on its photo ("marks": child id → [x %, y %]).
     Only the keys sent change."""
     out = dict(old) if isinstance(old, dict) else {}
@@ -806,6 +806,16 @@ def clean_place_extra(new, old) -> dict:
                 out[k] = int(new[k]) if 0 < int(new[k]) <= 20 else ""
             except (TypeError, ValueError):
                 out[k] = ""
+    if "dims" in new:   # 1.6.0: its size in cm (width, height, depth), for the 3D views at scale
+        dims, src = {}, new["dims"] if isinstance(new["dims"], dict) else {}
+        for k in ("w", "h", "d"):
+            try:
+                v = round(float(str(src.get(k, "")).replace(",", ".")))
+            except (TypeError, ValueError):
+                continue
+            if 0 < v <= 3000:
+                dims[k] = v
+        out["dims"] = dims
     if "marks" in new:
         marks = {}
         for k, v in (new["marks"].items() if isinstance(new["marks"], dict) else []):
@@ -3527,7 +3537,7 @@ def sw():
 
 def _index_html() -> str:
     page = (STATIC / "index.html").read_text(encoding="utf-8")
-    for n in ("style.css", "app.js", "print.js"):
+    for n in ("style.css", "holo.css", "app.js", "print.js", "holo.js"):
         page = page.replace(f'"{n}"', f'"{n}?v={ASSET_V}"')
     return page.replace("<head>", f'<head>\n<meta name="app-v" content="{ASSET_V}">', 1)
 

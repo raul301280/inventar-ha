@@ -1276,8 +1276,8 @@ function vLoc(id) {
       : `<button class="btn pri" data-act="l-add" data-id="${lid}">${I.cam}<span>Cu poză</span></button><button class="btn pri" data-act="l-voice" data-id="${lid}">${I.mic}<span>Vocal</span></button>`}
       <button class="btn" data-act="l-child" data-id="${lid}">${I.plus}<span>${docs ? 'Dosar, loc' : 'Cutie, loc'}</span></button></div>`}
     ${placePhoto(l) ? markedPhoto(l) : ''}
-    ${front.length ? `<div class="row"><h2 class="grow">Din față</h2><a class="chip" href="#front/${lid}">${I.edit} Schimbă forma</a></div>
-      ${frontHtml(front)}<div class="muted small">Atinge o ușă, un sertar sau vitrina: vezi ce e înăuntru.</div>` : ''}
+    ${front.length ? `<div class="row"><h2 class="grow">Din față</h2>${holoOn() ? '' : `<button class="chip ${S.cb3d ? 'on' : ''}" data-act="cb-3d" aria-pressed="${!!S.cb3d}">3D</button>`}<a class="chip" href="#front/${lid}">${I.edit} Schimbă forma</a></div>
+      ${holoOn() || S.cb3d ? Holo.cupboard(l, front) : `${frontHtml(front)}<div class="muted small">Atinge o ușă, un sertar sau vitrina: vezi ce e înăuntru.</div>`}` : ''}
     ${bays.length ? `<div class="row"><h2 class="grow">Din față</h2><button class="chip" data-act="r-bay" data-id="${lid}">${I.plus} Deschidere</button><button class="chip" data-act="r-copy" data-id="${lid}">Copiază</button></div>
       ${rackHtml(l)}<div class="muted small">${esc(rackLegend(l))}</div>` : ''}
     ${stack.length || (unit && !front.length && !bays.length) ? `<div class="row"><h2 class="grow">${levelWordPl}</h2>${levelChips}</div>
@@ -3279,6 +3279,7 @@ function vPlaces() {
   };
   const anyKids = S.locations.some(l => l.kind !== 'site' && l.kind !== 'car' && kidsOf(l.id).length);
   return `<div class="row">${backBtn()}<h2 class="grow">Locuri și cutii</h2>${anyKids ? `<button class="chip" data-act="tree-all">${treeOpen.size ? 'Închide tot' : 'Deschide tot'}</button>` : ''}</div>
+    ${holoOn() ? Holo.ring() : ''}
     <button class="btn pri" data-act="add-menu">${I.plus}<span>Adaugă: cutie, dosar, dulap, raft, obiect…</span></button>
     ${sites().map(st => { const top = kidsOf(st.id).filter(k => k.kind !== 'car'); return `<div class="row site-h"><div class="col grow" style="gap:0"><h2><a href="#loc/${esc(st.id)}">${esc(st.name)}</a></h2>${st.conditions ? `<span class="muted small">${esc(st.conditions)}</span>` : ''}</div><a class="chip" href="#view3d/${esc(st.id)}" style="text-decoration:none" aria-label="Vedere 3D: ${esc(st.name)}">${I.cube} 3D</a><button class="chip" data-act="l-child" data-id="${st.id}">${I.plus} Adaugă</button></div>
       <div class="tree">${top.map(k => row(k, 0)).join('') || (kidsOf(st.id).length ? `<div class="muted small">Doar ${kidsOf(st.id).length > 1 ? 'mașinile' : 'mașina'}, mai jos.</div>` : '<div class="muted small">Gol.</div>')}</div>`; }).join('')}
@@ -3345,7 +3346,9 @@ const PLACE_KINDS = [['box', 'Cutie'], ['bag', 'Plasă / sac'], ['case', 'Husă 
 // where a place can stand: anywhere but in a car (a small box in a big one too)
 const containers = () => S.locations.filter(l => l.kind !== 'car');
 const draftOf = l => ({ id: l.id, kind: l.kind, form: l.extra?.form || '', name: l.kind === 'box' ? (l.theme || l.name) : l.name, code: l.code || '', size: l.size || 'M', parent_id: l.parent_id,
-  profile: l.profile || '', seasonal: l.seasonal || '', conditions: l.conditions || '', level: l.level || '', pos: l.pos || '', spot: l.extra?.spot || '', order: l.extra?.order || '', nshelves: '', ndrawers: '', nbays: '', rack: l.extra?.rack || '', dir: l.extra?.dir || '' });
+  profile: l.profile || '', seasonal: l.seasonal || '', conditions: l.conditions || '', level: l.level || '', pos: l.pos || '', spot: l.extra?.spot || '', order: l.extra?.order || '', nshelves: '', ndrawers: '', nbays: '', rack: l.extra?.rack || '', dir: l.extra?.dir || '',
+  dims: { ...(l.extra?.dims || {}) } });
+const DIMS_KINDS = ['cupboard', 'shelf', 'box'];   // 1.6.0: a size in cm, for the 3D views at scale
 // „Raftul 3”, „Sertarul 2”, „Nivelul 1”: the name a new shelf, drawer or level gets
 const autoName = (unit, kind, n) => `${kind === 'drawer' ? 'Sertarul' : shelfy(unit) ? 'Raftul' : 'Nivelul'} ${n}`;
 const AUTO_NAME = /^(Raftul|Sertarul|Nivelul) \d+$/;   // a name the app gave: it follows the number when that changes
@@ -3416,6 +3419,7 @@ function vPlace(id) {
       ${rackForm ? `<div class="kf"><label class="f">Litera raftului<input id="pf-rack" maxlength="2" value="${esc(d.rack ?? nextRackLetter(d.parent_id))}" placeholder="fără literă" style="text-transform:uppercase" autocomplete="off"></label>
         <div class="f"><span class="label">Deschiderea 1 e în</span><div class="seg">${[['', 'stânga'], ['right', 'dreapta']].map(([v, t]) => `<button class="${(d.dir || '') === v ? 'on' : ''}" data-act="pf-dir" data-id="${v}">${t}</button>`).join('')}</div></div></div>
         <div class="muted small">Cu literă, fiecare nivel are o adresă scurtă, ca în depozite: A-2-3 = raftul A, deschiderea 2, nivelul 3. Deschiderea 1: de obicei cea de lângă intrare, cum stai cu fața la raft.</div>` : ''}
+      ${DIMS_KINDS.includes(k) && !levelKid && !bayEdit ? `<div class="f"><span class="label">Mărime în cm (opțional, pentru 3D la scară)</span><div class="kf dims">${[['w', 'Lățime'], ['h', 'Înălțime'], ['d', 'Adâncime']].map(([x, t]) => `<label class="f">${t}<input id="pf-${x}" type="number" min="1" max="3000" inputmode="numeric" value="${esc(d.dims?.[x] || '')}" placeholder="cm"></label>`).join('')}</div></div>` : ''}
       ${k === 'box' ? `<label class="f">De sezon<select id="pf-season">${SEASONS.map(([v, t]) => `<option value="${v}" ${d.seasonal === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`
       : `<label class="f">Condiții (opțional)<input id="pf-cond" value="${esc(d.conditions)}" placeholder="ex. rece, umed"></label>`}
       ${S.profiles.length ? `<div class="f"><span class="label">Al cui</span><div class="chips">${[['', 'Comun'], ...S.profiles.map(p => [p.id, p.name])].map(([v, t]) => `<button class="chip ${d.profile === v ? 'on' : ''}" data-act="pf-owner" data-id="${esc(v)}">${v ? I.lock + ' ' : ''}${esc(t)}</button>`).join('')}</div>
@@ -3435,6 +3439,7 @@ function readPlaceForm() {
   if (v('pf-nbays')) d.nbays = v('pf-nbays').value; if (v('pf-rack')) d.rack = v('pf-rack').value.trim().toUpperCase();
   if (v('pf-season')) d.seasonal = v('pf-season').value; if (v('pf-cond')) d.conditions = v('pf-cond').value;
   if (v('pf-spot')) d.spot = v('pf-spot').value;
+  if (v('pf-w')) d.dims = Object.fromEntries(['w', 'h', 'd'].map(x => [x, Math.round(+v('pf-' + x).value) || '']));
 }
 async function savePlace() {
   readPlaceForm(); const d = S.placeDraft, k = d.kind, par = loc(d.parent_id);
@@ -3458,6 +3463,7 @@ async function savePlace() {
     if (['box', 'shelf', 'drawer'].includes(k)) { data.level = level; data.pos = d.pos ? +d.pos : null; }
     if (unit && !isBay(loc(d.id))) data.extra.order = d.order || (SHELFY.includes(k) ? 'top' : 'bottom');
     if (rackForm) { data.extra.rack = L; data.extra.dir = d.dir || ''; }
+    if (document.getElementById('pf-w')) data.extra.dims = Object.fromEntries(Object.entries(d.dims || {}).filter(([, n]) => n > 0 && n <= 3000));
     const was = d.id && loc(d.id);
     if (was && was.trip_to && String(was.parent_id) !== String(d.parent_id)) data.trip_to = null;   // it got there: off the trip list
     if (was && d.moving && was.parent_id && String(was.parent_id) !== String(d.parent_id)) { data.extra.was_in = was.parent_id; data.extra.moved_on = todayIso(); }   // 1.5.9: the old place says where it went
@@ -3905,20 +3911,27 @@ document.addEventListener('pointerdown', spin3d);
 document.addEventListener('click', e => { if (spinEnd && performance.now() < spinEnd) { e.preventDefault(); e.stopPropagation(); } spinEnd = 0; }, true);
 
 // ---------------- settings ----------------
+// 1.6.0: Neon, Matrix and Jarvis are dark, 3D and on every screen; their 3D views are in holo.js
+const LOOKS = [['3d', 'Modern 3D'], ['flat', 'Clasic'], ['neon', 'Neon'], ['matrix', 'Matrix'], ['jarvis', 'Jarvis']], DARK_LOOKS = ['neon', 'matrix', 'jarvis'];
+const curLook = () => { const l = localStorage.getItem('look') || '3d'; return LOOKS.some(([v]) => v === l) ? l : '3d'; };
+const holoOn = () => typeof Holo !== 'undefined' && Holo.on();
 function applyLook() {
-  const h = document.documentElement, look = localStorage.getItem('look') || '3d', theme = localStorage.getItem('theme') || 'auto';
-  h.classList.toggle('look-3d', look === '3d'); h.dataset.theme = theme;
-  const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0E1215' : '#0F6E61');
+  const h = document.documentElement, look = curLook(), theme = localStorage.getItem('theme') || 'auto', fixed = DARK_LOOKS.includes(look);
+  h.classList.toggle('look-3d', look !== 'flat'); DARK_LOOKS.forEach(x => h.classList.toggle('look-' + x, look === x));
+  h.dataset.theme = fixed ? 'dark' : theme;
+  const dark = fixed || theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', { neon: '#07060F', matrix: '#000000', jarvis: '#020A12' }[look] || (dark ? '#0E1215' : '#0F6E61'));
+  if (typeof Holo !== 'undefined') Holo.look(look);
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);
 function vSettings() {
-  const look = localStorage.getItem('look') || '3d', theme = localStorage.getItem('theme') || 'auto', pc = InvPrint.cfg();
+  const look = curLook(), theme = localStorage.getItem('theme') || 'auto', pc = InvPrint.cfg();
   const mine = S.ingress ? S.meProfile : S.profile, me = S.profiles.find(p => p.id === mine);
   const seg = (act, cur, opts) => `<div class="seg" role="radiogroup">${opts.map(([v, t]) => `<button class="${cur === v ? 'on' : ''}" data-act="${act}" data-id="${v}" role="radio" aria-checked="${cur === v}">${t}</button>`).join('')}</div>`;
   return `<div class="row">${backBtn()}<h2 class="grow">Setări</h2>${statusPill()}</div>
-    <div class="label">Aspect</div>${seg('look', look, [['3d', 'Modern 3D'], ['flat', 'Clasic']])}
-    <div class="label">Culori</div>${seg('theme', theme, [['auto', 'Ca telefonul'], ['light', 'Luminos'], ['dark', 'Întunecat']])}
+    <div class="label">Aspect</div><div class="chips" role="radiogroup" aria-label="Aspect">${LOOKS.map(([v, t]) => `<button class="chip ${look === v ? 'on' : ''}" data-act="look" data-id="${v}" role="radio" aria-checked="${look === v}">${t}</button>`).join('')}</div>
+    ${DARK_LOOKS.includes(look) ? `<div class="muted small">${look === 'jarvis' ? 'Jarvis: albastru, ca un ecran holografic.' : look === 'neon' ? 'Neon: lumini cyan și roz pe întuneric.' : 'Matrix: verde pe negru, cu codul care cade.'} Mereu întunecat; la „Locuri și cutii” locurile sunt dosare 3D, iar dulapurile se văd în 3D.</div>`
+      : `<div class="label">Culori</div>${seg('theme', theme, [['auto', 'Ca telefonul'], ['light', 'Luminos'], ['dark', 'Întunecat']])}`}
     <div class="label">Cine ești</div>
     ${S.ingress ? `<div class="small">Ești ${me ? '<b>' + esc(me.name) + '</b>' : 'conectat'} în Home Assistant: vezi ce e comun și locurile tale.</div>`
       : `<div class="chips">${S.profiles.map(p => `<button class="chip ${S.profile === p.id ? 'on' : ''}" data-act="who" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<button class="chip ${!S.profile ? 'on' : ''}" data-act="who" data-id="">Doar ce e comun</button></div>
@@ -5601,6 +5614,7 @@ document.addEventListener('click', async e => {
     }
     case 'who': S.profile = id || ''; localStorage.setItem('profile', S.profile); localStorage.setItem('who-asked', '1'); await loadSnapshot(); render(); break;
     case 'look': localStorage.setItem('look', id); applyLook(); render(); break;
+    case 'cb-3d': S.cb3d = !S.cb3d; render(); break;   // 1.6.0: the cupboard in 3D, in the other looks too
     case 'theme': localStorage.setItem('theme', id); applyLook(); render(); break;
     case 'r3d': { S.rot3d = +id ? Math.max(-60, Math.min(60, (S.rot3d ?? -18) + +id)) : 0; document.querySelector('.rig')?.style.setProperty('--ry', S.rot3d + 'deg'); break; }
     case 'gal': (S.galIdx ||= {})[id] = +i; paintGallery(id); break;

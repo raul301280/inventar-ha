@@ -139,11 +139,28 @@ lasă să scrii codul de mână. În Chrome, camera merge doar pe o adresă http
 
 ## Aspect
 
-În Setări alegi „Modern 3D” sau „Clasic” și culorile: ca telefonul, luminos sau
-întunecat. „Vedere 3D” arată rafturile și cutiile pe nivelurile lor (nivelul și
-poziția le scrii în formularul cutiei): tragi cu degetul sau cu mouse-ul ca să
-rotești, căutarea aprinde cutia, o atingere o deschide. Pe PC listele stau pe
-două coloane.
+În Setări › Aspect alegi „Modern 3D”, „Clasic”, „Neon”, „Matrix” sau „Jarvis”.
+La Modern 3D și Clasic alegi și culorile: ca telefonul, luminos sau întunecat;
+Neon, Matrix și Jarvis sunt mereu întunecate. „Vedere 3D” arată rafturile și
+cutiile pe nivelurile lor (nivelul și poziția le scrii în formularul cutiei):
+tragi cu degetul sau cu mouse-ul ca să rotești, căutarea aprinde cutia, o
+atingere o deschide. Pe PC listele stau pe două coloane.
+
+**Neon, Matrix și Jarvis.** La „Locuri și cutii”, sus, locurile sunt dosare 3D
+pe un inel, plus „Mașini” și „Acte”. Tragi cu degetul ca să le rotești;
+„Stânga-dreapta” și „Sus-jos” schimbă felul în care se rotesc, iar ‹ › le mută
+pe rând. Atingi un dosar (sau numele lui de dedesubt) și se deschide: locurile
+din el ies ca niște carduri cu pozele lor. Atingi un card: vine aproape, îl
+învârți cu degetul și îl întorci cu încă o atingere (pe spate: ce e în el).
+„Deschide” te duce la pagina lui.
+
+**Dulapul în 3D.** Pe pagina unui dulap cu forma din față, la „Din față”,
+dulapul se vede în 3D, cu poza lui pe față (în Modern 3D și Clasic: butonul
+„3D”). Tragi ca să-l rotești. Atingi un sertar și iese spre tine; atingi o ușă
+și se deschide, cu sertarele și rafturile din spatele ei (atingi unul ca să mergi
+la el). Dedesubt apare ce e înăuntru. Cu mărimea în cm (Editează › „Mărime în
+cm”: lățime, înălțime, adâncime) dulapul iese la scară; o poți scrie și la
+rafturi și cutii.
 
 **Unde sunt butoanele.** Pe pagina unui loc, sus: Editează, Mută, Etichetă, 3D
 și „⋯ Mai mult” (lucruri pe rând, poză la loc, poze la rafturi, verifică cu o

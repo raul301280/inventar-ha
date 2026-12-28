@@ -1,6 +1,7 @@
 // Offline: app shell is cached; photos/thumbnails are cached as they are seen; API is network-first.
-const V = 'inv-v26';
-const SHELL = ['./', 'index.html', 'app.js', 'print.js', 'style.css', 'manifest.json', 'icon.svg', 'vendor/qrcode.js', 'vendor/niimbot.js'];
+const V = 'inv-v27';
+const SHELL = ['./', 'index.html', 'app.js', 'print.js', 'holo.js', 'style.css', 'holo.css', 'manifest.json', 'icon.svg', 'vendor/qrcode.js', 'vendor/niimbot.js',
+  ...['latin', 'latin-ext'].flatMap(r => [400, 600, 700].map(w => `vendor/fonts/chakra-petch-${r}-${w}-normal.woff2`))];   // 1.6.0: Jarvis' letters, offline too
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

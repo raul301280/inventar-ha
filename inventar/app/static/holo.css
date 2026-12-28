@@ -1,0 +1,202 @@
+/* 1.6.0: the looks Neon, Matrix and Jarvis (Setări › Aspect), always dark, on every screen; and their 3D views:
+   the places as folders on a ring, their cards, the cupboard. Only CSS 3D: no WebGL, so the Home Assistant app shows it too. */
+@font-face{font-family:"Chakra Petch";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/chakra-petch-latin-ext-400-normal.woff2) format("woff2");
+  unicode-range:U+100-130,U+132-151,U+154-17E,U+18F,U+192,U+1A0-1A1,U+1AF-1B0,U+1CD-1DC,U+1E6-1E7,U+1FA-1FF,U+218-21B,U+237,U+251,U+259,U+2BC,U+2BE-2BF,U+2C7-2CC,U+2DD,U+1E0C-1E0F,U+1E9E,U+20A1-20BA,U+2113}
+@font-face{font-family:"Chakra Petch";font-style:normal;font-weight:600;font-display:swap;src:url(vendor/fonts/chakra-petch-latin-ext-600-normal.woff2) format("woff2");
+  unicode-range:U+100-130,U+132-151,U+154-17E,U+18F,U+192,U+1A0-1A1,U+1AF-1B0,U+1CD-1DC,U+1E6-1E7,U+1FA-1FF,U+218-21B,U+237,U+251,U+259,U+2BC,U+2BE-2BF,U+2C7-2CC,U+2DD,U+1E0C-1E0F,U+1E9E,U+20A1-20BA,U+2113}
+@font-face{font-family:"Chakra Petch";font-style:normal;font-weight:700;font-display:swap;src:url(vendor/fonts/chakra-petch-latin-ext-700-normal.woff2) format("woff2");
+  unicode-range:U+100-130,U+132-151,U+154-17E,U+18F,U+192,U+1A0-1A1,U+1AF-1B0,U+1CD-1DC,U+1E6-1E7,U+1FA-1FF,U+218-21B,U+237,U+251,U+259,U+2BC,U+2BE-2BF,U+2C7-2CC,U+2DD,U+1E0C-1E0F,U+1E9E,U+20A1-20BA,U+2113}
+@font-face{font-family:"Chakra Petch";font-style:normal;font-weight:400;font-display:swap;src:url(vendor/fonts/chakra-petch-latin-400-normal.woff2) format("woff2");
+  unicode-range:U+0,U+D,U+20-7E,U+A0-B4,U+B6-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+300-304,U+308-30A,U+323,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:"Chakra Petch";font-style:normal;font-weight:600;font-display:swap;src:url(vendor/fonts/chakra-petch-latin-600-normal.woff2) format("woff2");
+  unicode-range:U+0,U+D,U+20-7E,U+A0-B4,U+B6-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+300-304,U+308-30A,U+323,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+@font-face{font-family:"Chakra Petch";font-style:normal;font-weight:700;font-display:swap;src:url(vendor/fonts/chakra-petch-latin-700-normal.woff2) format("woff2");
+  unicode-range:U+0,U+D,U+20-7E,U+A0-B4,U+B6-FF,U+131,U+152-153,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+300-304,U+308-30A,U+323,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215}
+
+/* ---------- Neon: dark, cyan and magenta light on the edges, a grid on the floor ---------- */
+:root.look-neon{--bg:#07060F;--card:#100F25;--field:#15142D;--ink:#EEF6FF;--muted:#A6B0D4;--line:#2D2A5C;--line2:#1F1D42;--row:#18163C;--soft:#1C1848;
+  --acc:#00E5FF;--on-acc:#03040C;--acc2:#FF2BD6;--warn:#FFC857;--warnbg:#2B2006;--pill:#19173F;--pillink:#7CF7FF;--condbg:#2C0F26;--condink:#FF9BDD;
+  --danger:#FF4D6D;--overdue:#2A0E1A;--soon:#241B06;--shadow:rgba(0,229,255,.22);--toast-act:#00E5FF;--kC:#D08BFF;--kK:#00F5D4;--kH:#4CC9F0;
+  --plank1:#3A3870;--plank2:#24234A;--plank3:#4B4A8A;--glow:rgba(0,229,255,.55);--glow2:rgba(255,43,214,.5);color-scheme:dark}
+:root.look-neon body{background:
+  radial-gradient(620px 380px at 0% -4%,rgba(255,43,214,.24),transparent 66%),
+  radial-gradient(760px 520px at 100% 2%,rgba(0,229,255,.18),transparent 62%),
+  repeating-linear-gradient(0deg,rgba(0,229,255,.05) 0 1px,transparent 1px 34px),
+  repeating-linear-gradient(90deg,rgba(0,229,255,.035) 0 1px,transparent 1px 34px),#07060F;background-attachment:fixed}
+:root.look-neon h1,:root.look-neon h2{color:#fff;text-shadow:0 0 4px rgba(0,229,255,.95),0 0 14px rgba(0,229,255,.6),0 0 30px rgba(255,43,214,.5)}
+:root.look-neon .card{background:linear-gradient(160deg,rgba(30,27,72,.94),rgba(12,11,30,.95));border:1px solid rgba(0,229,255,.42);
+  box-shadow:inset 0 0 0 1px rgba(255,43,214,.10),0 0 12px rgba(0,229,255,.22),0 14px 30px -14px rgba(255,43,214,.55)}
+:root.look-neon .btn{background:rgba(16,15,37,.88);border:1px solid rgba(0,229,255,.6);color:#E2FCFF;box-shadow:0 0 10px rgba(0,229,255,.25),inset 0 0 8px rgba(0,229,255,.12)}
+:root.look-neon .btn.pri{background:linear-gradient(90deg,#00E5FF,#FF2BD6);color:#05030D;border:0;box-shadow:0 0 16px rgba(0,229,255,.6),0 0 28px rgba(255,43,214,.4)}
+:root.look-neon .chip{border-color:rgba(255,43,214,.55);box-shadow:0 0 8px rgba(255,43,214,.22)}
+:root.look-neon .search{border-color:rgba(0,229,255,.6);box-shadow:0 0 16px rgba(0,229,255,.28),inset 0 0 10px rgba(0,229,255,.1)}
+:root.look-neon .code{box-shadow:0 0 12px var(--acc2),0 0 3px rgba(255,255,255,.7) inset}
+:root.look-neon .bar{background:rgba(7,6,15,.9);border-top:1px solid rgba(0,229,255,.5);box-shadow:0 -8px 26px rgba(0,229,255,.2)}
+:root.look-neon .bar svg,:root.look-neon .card svg{filter:drop-shadow(0 0 3px rgba(0,229,255,.7))}
+
+/* ---------- Matrix: green on black, the code falling slowly behind (holo.js draws it) ---------- */
+:root.look-matrix{--bg:#000;--card:#020C05;--field:#03170A;--ink:#C2FFD2;--muted:#55D985;--line:#0C5C24;--line2:#08401A;--row:#04220E;--soft:#052C12;
+  --acc:#00FF66;--on-acc:#001A08;--acc2:#7CFF9E;--warn:#E8FF5A;--warnbg:#1A2205;--pill:#03260F;--pillink:#5CFF8F;--condbg:#2A0A0A;--condink:#FF7A7A;
+  --danger:#FF5A5A;--overdue:#1C0606;--soon:#141A04;--shadow:rgba(0,255,102,.2);--toast-act:#00FF66;--kC:#00FF66;--kK:#00FF66;--kH:#00FF66;
+  --plank1:#0C5C24;--plank2:#063A16;--plank3:#118A33;--glow:rgba(0,255,102,.55);--glow2:rgba(124,255,158,.45);color-scheme:dark}
+:root.look-matrix body{background:#000;font-family:ui-monospace,"Cascadia Mono","Roboto Mono","DejaVu Sans Mono","Courier New",monospace}
+#rain{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.26}
+:root.look-matrix main{position:relative;z-index:1}
+:root.look-matrix h1,:root.look-matrix h2{color:#D8FFE2;text-shadow:0 0 6px #00FF66,0 0 20px rgba(0,255,102,.6)}
+:root.look-matrix .card{background:rgba(1,10,4,.86);border:1px solid rgba(0,255,102,.5);box-shadow:0 0 12px rgba(0,255,102,.2),inset 0 0 18px rgba(0,255,102,.07)}
+:root.look-matrix .btn{background:rgba(0,14,5,.92);border:1px solid rgba(0,255,102,.65);color:#C2FFD2;box-shadow:0 0 8px rgba(0,255,102,.28)}
+:root.look-matrix .btn.pri{background:#00FF66;color:#001A08;box-shadow:0 0 18px rgba(0,255,102,.65)}
+:root.look-matrix .search{background:rgba(0,10,3,.92);border-color:#00FF66;box-shadow:0 0 14px rgba(0,255,102,.38)}
+:root.look-matrix .code{background:#00FF66!important;color:#001A08!important;box-shadow:0 0 12px rgba(0,255,102,.75)}
+:root.look-matrix .bar{background:rgba(0,0,0,.92);border-top:1px solid rgba(0,255,102,.55)}
+
+/* ---------- Jarvis: holographic blue, rings of a HUD and a scan line, the Chakra Petch letters ---------- */
+:root.look-jarvis{--bg:#020A12;--card:#061826;--field:#07202F;--ink:#DDF7FF;--muted:#8CC8DC;--line:#164B63;--line2:#0F3446;--row:#0A2433;--soft:#0B2B3C;
+  --acc:#62DBFF;--on-acc:#01121C;--acc2:#FFC46B;--warn:#FFC46B;--warnbg:#2A1D06;--pill:#0A2B3B;--pillink:#9BE7FF;--condbg:#2E1414;--condink:#FFA3A3;
+  --danger:#FF6B6B;--overdue:#2A0F12;--soon:#241A06;--shadow:rgba(98,219,255,.22);--toast-act:#62DBFF;--kC:#B9A4FF;--kK:#62DBFF;--kH:#7FB2E8;
+  --plank1:#1B5873;--plank2:#0F3446;--plank3:#2A7393;--glow:rgba(98,219,255,.6);--glow2:rgba(255,196,107,.45);color-scheme:dark}
+:root.look-jarvis body{font-family:"Chakra Petch",Inter,system-ui,sans-serif;letter-spacing:.01em;background:
+  radial-gradient(900px 520px at 50% -200px,rgba(40,160,255,.22),transparent 70%),
+  repeating-linear-gradient(0deg,rgba(98,219,255,.035) 0 1px,transparent 1px 4px),#020A12;background-attachment:fixed}
+:root.look-jarvis body::before{content:"";position:fixed;z-index:0;pointer-events:none;width:min(150vw,900px);aspect-ratio:1;left:50%;top:38%;
+  transform:translate(-50%,-50%);border-radius:50%;opacity:.16;
+  background:repeating-conic-gradient(from 0deg,rgba(98,219,255,.9) 0 2deg,transparent 2deg 9deg) content-box,
+    radial-gradient(circle,transparent 0 46%,rgba(98,219,255,.7) 46.3% 46.7%,transparent 47% 61%,rgba(98,219,255,.5) 61.2% 61.5%,transparent 62%);
+  padding:21%;-webkit-mask:radial-gradient(circle,#000 0 70%,transparent 71%);mask:radial-gradient(circle,#000 0 70%,transparent 71%);
+  animation:hSpin 120s linear infinite}
+:root.look-jarvis body::after{content:"";position:fixed;z-index:0;left:0;right:0;top:0;height:90px;pointer-events:none;
+  background:linear-gradient(180deg,transparent,rgba(98,219,255,.10) 70%,rgba(98,219,255,.35) 98%,transparent);animation:hScan 7s linear infinite}
+:root.look-jarvis main{position:relative;z-index:1}
+:root.look-jarvis h1,:root.look-jarvis h2{color:#E9FBFF;letter-spacing:.04em;text-shadow:0 0 10px rgba(98,219,255,.75)}
+:root.look-jarvis .card{background:linear-gradient(150deg,rgba(9,40,60,.92),rgba(3,18,30,.94));border:1px solid rgba(98,219,255,.42);border-radius:10px;
+  box-shadow:0 0 12px rgba(98,219,255,.18),inset 0 0 22px rgba(98,219,255,.06)}
+:root.look-jarvis .btn{background:rgba(4,24,38,.9);border:1px solid rgba(98,219,255,.6);color:#DDF7FF;box-shadow:0 0 10px rgba(98,219,255,.22),inset 0 0 10px rgba(98,219,255,.10)}
+:root.look-jarvis .btn.pri{background:linear-gradient(180deg,#8BE6FF,#3DB8E6);color:#01121C;border:0;box-shadow:0 0 18px rgba(98,219,255,.6)}
+:root.look-jarvis .chip{border-color:rgba(98,219,255,.5)}
+:root.look-jarvis .search{border-color:rgba(98,219,255,.65);box-shadow:0 0 16px rgba(98,219,255,.25),inset 0 0 10px rgba(98,219,255,.08)}
+:root.look-jarvis .bar{background:rgba(2,10,18,.92);border-top:1px solid rgba(98,219,255,.5);box-shadow:0 -8px 26px rgba(98,219,255,.16)}
+:root.look-jarvis .bar svg,:root.look-jarvis .card svg{filter:drop-shadow(0 0 3px rgba(98,219,255,.7))}
+@keyframes hSpin{to{transform:translate(-50%,-50%) rotate(360deg)}}
+@keyframes hScan{from{transform:translateY(-100px)}to{transform:translateY(105vh)}}
+
+/* ---------- the ring of folders ---------- */
+.holo{display:flex;flex-direction:column;gap:10px}
+.h-stage{position:relative;height:300px;perspective:900px;perspective-origin:50% 42%;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;overflow:hidden;
+  border-radius:16px;background:radial-gradient(70% 60% at 50% 60%,color-mix(in srgb,var(--acc) 14%,transparent),transparent 72%)}
+.h-stage.v{height:330px}
+.h-stage.h,.h-cstage{touch-action:pan-y}
+.h-stage:active{cursor:grabbing}
+.h-ring{position:absolute;left:50%;top:46%;width:0;height:0;transform-style:preserve-3d}
+.h-ring.snap{transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.h-fold{position:absolute;left:-74px;top:-58px;width:148px;height:112px;padding:0;border:0;background:none;color:var(--ink);transform-style:preserve-3d;cursor:pointer;font:inherit}
+.h-stage.v .h-fold{left:-84px;top:-50px;width:168px;height:100px}
+.h-fold>span{position:absolute;inset:0;border-radius:6px 10px 10px 10px;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.h-back{backface-visibility:visible!important;-webkit-backface-visibility:visible!important;background:color-mix(in srgb,var(--acc) 22%,#05101a);border:1px solid var(--glow,var(--acc));transform:translateZ(-6px)}
+.h-paper{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:8px;text-align:center;transform:translateZ(-3px) scale(.94);border-radius:4px;
+  border:1px solid color-mix(in srgb,var(--acc) 55%,transparent);box-shadow:inset 0 0 16px color-mix(in srgb,var(--acc) 25%,transparent);
+  background:repeating-linear-gradient(180deg,transparent 0 13px,color-mix(in srgb,var(--acc) 20%,transparent) 13px 14px),linear-gradient(180deg,color-mix(in srgb,var(--acc) 18%,#06121b),color-mix(in srgb,var(--acc) 7%,#03090f))}
+.h-paper b{font-size:15px;letter-spacing:.03em;text-shadow:0 0 8px var(--glow,transparent)}
+.h-paper small{font-size:11px;color:var(--muted)}
+.h-cover{display:flex;flex-direction:column;justify-content:flex-end;gap:2px;padding:10px 12px;overflow:visible;text-align:left;transform-origin:0 50%;
+  background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 30%,var(--card)),color-mix(in srgb,var(--acc) 8%,var(--card)));
+  border:1px solid var(--glow,var(--acc));box-shadow:0 0 14px var(--glow,transparent),inset 0 0 18px color-mix(in srgb,var(--acc) 18%,transparent);transition:transform .9s cubic-bezier(.3,1.2,.4,1)}
+.h-cover img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;opacity:.5}
+.h-cover b,.h-cover small{position:relative;text-shadow:0 1px 3px #000c}
+.h-cover b{font-size:17px;letter-spacing:.03em;line-height:1.15}
+.h-cover small{font-size:11.5px;color:var(--muted)}
+.h-tab{position:absolute;left:10px;top:-13px;min-width:44px;height:16px;padding:0 8px;border-radius:6px 6px 0 0;font-size:11px;font-weight:700;line-height:16px;text-align:center;
+  background:color-mix(in srgb,var(--acc) 40%,var(--card));border:1px solid var(--glow,var(--acc));border-bottom:0;color:var(--ink)}
+.h-fold.open .h-cover{transform:rotateY(-155deg)}
+.h-fold.open .h-back{box-shadow:0 0 26px var(--glow,var(--acc))}
+.h-floor{position:absolute;left:-20%;right:-20%;bottom:-40px;height:140px;transform:rotateX(78deg);pointer-events:none;opacity:.55;
+  background:repeating-linear-gradient(90deg,var(--glow,var(--acc)) 0 1px,transparent 1px 32px),repeating-linear-gradient(0deg,var(--glow,var(--acc)) 0 1px,transparent 1px 32px);
+  -webkit-mask:linear-gradient(180deg,transparent,#000 60%);mask:linear-gradient(180deg,transparent,#000 60%)}
+.h-ctl{display:flex;gap:8px;align-items:center;justify-content:center}
+.h-ctl .chip{min-width:44px;min-height:40px;font-size:20px;justify-content:center}
+.h-names{justify-content:center}
+.h-hint{text-align:center}
+
+/* ---------- the cards of an open folder ---------- */
+.h-open{display:flex;flex-direction:column;gap:10px;animation:hUp .5s ease-out both}
+@keyframes hUp{from{opacity:0;transform:translateY(24px)}}
+.h-cards{display:flex;gap:14px;overflow-x:auto;padding:14px 6px 18px;scroll-snap-type:x mandatory;perspective:700px;-webkit-overflow-scrolling:touch}
+.h-card{flex:0 0 132px;height:176px;padding:0;border:1px solid var(--glow,var(--acc));border-radius:12px;background:var(--card);color:var(--ink);font:inherit;cursor:pointer;
+  scroll-snap-align:center;transform:rotateY(-16deg);box-shadow:0 0 14px var(--glow,transparent),0 16px 24px -16px #000;overflow:hidden;
+  animation:hDeal .6s cubic-bezier(.2,.9,.3,1) both;animation-delay:calc(var(--i) * 60ms);transition:transform .25s}
+.h-card:active{transform:rotateY(0) scale(.97)}
+@keyframes hDeal{from{opacity:0;transform:translateY(40px) rotateX(50deg) rotateY(-16deg)}}
+.h-cf{position:relative;display:flex;flex-direction:column;justify-content:flex-end;width:100%;height:100%;text-align:left}
+.h-cf>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.h-cf .h-ic{position:absolute;inset:0;display:grid;place-items:center;color:var(--acc)}
+.h-cf .h-ic svg{width:54px;height:54px;filter:drop-shadow(0 0 8px var(--glow,transparent))}
+.h-ct{position:relative;display:flex;flex-direction:column;gap:2px;padding:10px;background:linear-gradient(180deg,transparent,rgba(0,0,0,.82) 45%)}
+.h-ct b{font-size:14px;line-height:1.2;color:#fff;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.h-ct small{font-size:11px;color:#cfe9f2}
+.h-code{align-self:flex-start;font-size:11px;font-weight:700;padding:1px 6px;border-radius:5px;background:var(--acc);color:var(--on-acc)}
+
+/* one card close: turned by a finger, flipped by a tap */
+.h-focus{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px;
+  background:radial-gradient(60% 50% at 50% 45%,color-mix(in srgb,var(--acc) 18%,rgba(0,0,0,.85)),rgba(0,0,0,.9));animation:hFade .25s ease-out both}
+@keyframes hFade{from{opacity:0}}
+/* it comes close on the stage, not on the card: an opacity animation on a 3D card flattens it, and its back would never show */
+.h-fstage{perspective:1000px;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;animation:hCome .5s cubic-bezier(.2,.9,.3,1.1) both}
+.h-big{position:relative;width:min(78vw,300px);height:min(104vw,400px);transform-style:preserve-3d}
+.h-big.snap{transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+@keyframes hCome{from{opacity:0;scale:.5}}
+.h-face{position:absolute;inset:0;border-radius:16px;overflow:hidden;border:1px solid var(--glow,var(--acc));background:var(--card);color:var(--ink);
+  backface-visibility:hidden;-webkit-backface-visibility:hidden;box-shadow:0 0 24px var(--glow,transparent),0 30px 50px -20px #000}
+.h-face .h-ct b{font-size:20px}
+.h-face .h-ct small{font-size:13px}
+.h-backf{transform:rotateY(180deg);padding:16px;display:flex;flex-direction:column;gap:8px;overflow:auto;text-align:left}
+.h-backf>b{font-size:19px;color:var(--acc)}
+.h-kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:baseline}
+.h-backf ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:2px;font-size:14px}
+.h-fbtns{display:flex;gap:10px;width:min(92vw,340px)}
+.h-fbtns>*{flex:1}
+
+/* ---------- the cupboard in 3D ---------- */
+.h-cb{display:flex;flex-direction:column;gap:10px}
+.h-cstage{position:relative;height:400px;perspective:1100px;perspective-origin:50% 38%;cursor:grab;user-select:none;-webkit-user-select:none;overflow:hidden;
+  border-radius:16px;background:radial-gradient(70% 60% at 50% 62%,color-mix(in srgb,var(--acc) 14%,transparent),transparent 72%)}
+.h-box{position:absolute;left:50%;top:48%;width:0;height:0;transform-style:preserve-3d}
+.h-box.snap{transition:transform .45s cubic-bezier(.2,.8,.2,1)}
+.h-side{position:absolute;transform-style:preserve-3d;border:1px solid var(--glow,var(--acc));
+  background:linear-gradient(160deg,color-mix(in srgb,var(--acc) 16%,#081520),color-mix(in srgb,var(--acc) 5%,#050b12));box-shadow:inset 0 0 22px color-mix(in srgb,var(--acc) 22%,transparent)}
+.h-front{display:flex;gap:4px;padding:5px;background:color-mix(in srgb,var(--acc) 9%,#040a10)}
+.h-front>.h-photo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.42;pointer-events:none}
+.h-col{position:relative;flex:1;display:flex;flex-direction:column;gap:4px;transform-style:preserve-3d;pointer-events:none}
+.h-slot{position:relative;display:flex;min-height:22px;transform-style:preserve-3d;pointer-events:none}
+.h-slot>.h-part{flex:1}
+.h-inside{position:absolute;inset:3px;display:flex;flex-direction:column;gap:3px;padding:3px;border-radius:3px;transform:translateZ(.5px);background:rgba(2,8,14,.85);
+  opacity:0;transition:opacity .3s .2s;pointer-events:none}
+.h-part.on+.h-inside{opacity:1;pointer-events:auto}
+.h-inside i{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:0 3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-style:normal;font-size:10.5px;
+  color:var(--ink);border:1px solid color-mix(in srgb,var(--acc) 60%,transparent);border-radius:3px;background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.h-inside i[data-id]{cursor:pointer}
+.h-part>b,.h-part>small,.h-part>.h-n{backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.h-part{pointer-events:auto;transform:translateZ(1px);position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:4px;min-height:22px;border:1px solid var(--glow,var(--acc));
+  border-radius:4px;background:color-mix(in srgb,var(--acc) 14%,rgba(3,12,20,.55));color:var(--ink);font:inherit;font-size:12px;line-height:1.15;cursor:pointer;
+  transform-style:preserve-3d;transform-origin:0 50%;transition:transform .7s cubic-bezier(.3,1.1,.4,1),box-shadow .3s;box-shadow:inset 0 0 10px color-mix(in srgb,var(--acc) 20%,transparent)}
+.h-part b{font-weight:600;text-shadow:0 1px 3px #000}
+.h-part small{font-size:10.5px;color:var(--muted)}
+.h-part .h-n{position:absolute;right:4px;top:3px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--acc);color:var(--on-acc);font-size:11px;font-weight:700;line-height:18px}
+.h-part.drawer::after{content:"";position:absolute;left:38%;right:38%;top:calc(50% - 2px);height:4px;border-radius:2px;background:var(--glow,var(--acc));opacity:.8}
+.h-part.vitrine{background:linear-gradient(135deg,rgba(255,255,255,.14),transparent 40%,rgba(255,255,255,.06) 60%,transparent),color-mix(in srgb,var(--acc) 7%,rgba(3,12,20,.3))}
+.h-part.on{box-shadow:0 0 18px var(--glow,var(--acc)),inset 0 0 14px color-mix(in srgb,var(--acc) 35%,transparent);z-index:2}
+.h-part.door.on,.h-part.vitrine.on{transform:rotateY(-108deg)}
+.h-part.drawer.on{transform:translateZ(var(--pull,60px))}
+.h-tray{position:absolute;left:0;right:0;bottom:-1px;height:var(--pull,60px);transform-origin:50% 100%;transform:rotateX(90deg);pointer-events:none;
+  border:1px solid var(--glow,var(--acc));background:color-mix(in srgb,var(--acc) 12%,rgba(0,0,0,.6))}
+.h-part:not(.on) .h-tray{visibility:hidden}
+.h-info{border:1px solid var(--glow,var(--acc));border-radius:12px;padding:12px;background:color-mix(in srgb,var(--card) 92%,transparent);display:flex;flex-direction:column;gap:6px;
+  box-shadow:0 0 14px color-mix(in srgb,var(--acc) 25%,transparent);animation:hUp .35s ease-out both}
+.h-info ul{margin:0;padding-left:18px}
+.kf.dims{grid-template-columns:repeat(3,minmax(0,1fr))}
+
+/* on a computer the folders and the cupboard are drawn bigger */
+@media (min-width:900px){.h-stage,.h-stage.v{height:420px}.h-stage .h-ring{scale:1.4}.h-cstage{height:480px}.h-cstage .h-box{scale:1.25}}
+@media (prefers-reduced-motion:reduce){
+  :root.look-jarvis body::before,:root.look-jarvis body::after{animation:none}
+  .h-open,.h-card,.h-fstage,.h-info,.h-focus{animation:none}
+  .h-cover,.h-part,.h-ring.snap,.h-box.snap,.h-big.snap{transition:none}
+}

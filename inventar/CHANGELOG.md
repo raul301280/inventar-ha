@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.6.0
+
+- **Cinci aspecte:** în Setări › Aspect alegi Modern 3D, Clasic, Neon, Matrix sau
+  Jarvis. Neon (lumini cyan și roz), Matrix (verde pe negru, cu codul care cade
+  încet în spate) și Jarvis (albastru, ca un ecran holografic) sunt mereu
+  întunecate și se văd pe toate ecranele. Literele lui Jarvis (Chakra Petch,
+  licență SIL OFL 1.1) sunt în aplicație, deci merg și fără internet.
+- **Locurile ca dosare 3D:** în Neon, Matrix și Jarvis, „Locuri și cutii” începe
+  cu locurile ca dosare pe un inel, plus Mașini și Acte. Le rotești cu degetul,
+  stânga-dreapta sau sus-jos. Atingi un dosar: se deschide, iar locurile din el
+  ies ca niște carduri cu pozele lor. Un card atins vine aproape; cu degetul îl
+  învârți, cu încă o atingere îl întorci, iar pe spate scrie ce e în el.
+- **Dulapul în 3D:** dulapul cu forma din față se vede în 3D, cu poza lui pe
+  față. Atingi un sertar și iese spre tine; atingi o ușă și se deschide, cu
+  sertarele și rafturile din spatele ei. Dedesubt vezi ce e înăuntru. În Modern
+  3D și Clasic îl vezi cu butonul „3D” de la „Din față”.
+- **Mărime în cm:** la dulapuri, rafturi și cutii poți scrie lățimea, înălțimea
+  și adâncimea, dacă vrei. Dulapul 3D iese atunci la scară.
+
 ## 1.5.18
 
 - **Întâi întreabă imprimanta:** înainte de tipărire, aplicația verifică dacă
