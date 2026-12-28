@@ -23,3 +23,6 @@ configuration:
   calendare:
     name: Calendare
     description: "Calendarele care aduc în față cutiile de sezon (Paște, zile de naștere, concedii), separate prin virgulă. Gol = toate, fără calendarele unui cont personal (cu nume de e-mail)."
+  imprimanta:
+    name: Imprimantă
+    description: "Adresa imprimantei din rețea, pentru butonul „Tipărește la imprimantă” la acte. Ex. ipp://192.168.178.40/ipp/print sau doar IP-ul. Gol = fără buton."

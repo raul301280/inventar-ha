@@ -1,5 +1,5 @@
 name: Inventar
-version: "1.5.16"
+version: "1.5.17"
 slug: inventar
 description: "Ce e în fiecare cutie: casă, Keller, hală. Poze, AI și Jarvis."
 arch:
@@ -27,6 +27,7 @@ options:
   acces_telefon: true
   liste_cumparaturi: ""
   calendare: ""
+  imprimanta: ""
 schema:
   ai_backend: list(ha|gemini)
   ai_task_entity: str?
@@ -36,3 +37,4 @@ schema:
   acces_telefon: bool
   liste_cumparaturi: str?
   calendare: str?
+  imprimanta: str?

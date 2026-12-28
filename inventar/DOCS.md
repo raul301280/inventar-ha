@@ -352,6 +352,10 @@ exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne ai
   AI-ul îl pune singur în dosarul lui. Actul e marcat „doar în aplicație”, fără
   hârtie, și așa îl spune și Jarvis. Un PDF cu parolă se păstrează, dar nu se
   poate citi.
+- **Tipărit:** cu imprimanta pusă în Configurare („Imprimantă”, de exemplu
+  ipp://192.168.178.40/ipp/print), pe pagina actului apare „Tipărește la
+  imprimantă”. Mai multe deodată: „⋯ Mai mult” al dosarului › „Alege mai multe
+  acte”, bifezi și apeși „Tipărește” sau „Șterge”.
 - **Acte pe rând:** în „⋯ Mai mult”: câte o poză de act (mai multe pagini cu
   „+ Pagină”), ca înainte.
 

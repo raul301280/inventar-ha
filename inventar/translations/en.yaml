@@ -23,3 +23,6 @@ configuration:
   calendare:
     name: Calendars
     description: "Calendars that bring seasonal boxes forward (Easter, birthdays, holidays), comma separated. Empty = all, except calendars of a personal account (named like an e-mail address)."
+  imprimanta:
+    name: Printer
+    description: "The network printer, for the „Print” button on acts. E.g. ipp://192.168.178.40/ipp/print or just its IP. Empty = no button."

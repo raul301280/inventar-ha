@@ -32,6 +32,7 @@ from . import ai as ai_mod
 from . import already as already_mod
 from . import kinds as kinds_mod
 from . import phone
+from . import printer as printer_mod
 from . import reminders as rem_mod
 from . import seasons as seasons_mod
 from . import tags as tags_mod
@@ -75,6 +76,7 @@ ai = ai_mod.AI(
 JARVIS_TODO = OPT.get("jarvis_todo", "todo.unde_sunt_lucrurile")
 SHOP_LISTS = OPT.get("liste_cumparaturi", "")  # comma separated todo entities; empty = find them by name
 CALENDARS = OPT.get("calendare", "")          # comma separated; empty = all except personal account calendars
+PRINTER = (OPT.get("imprimanta") or "").strip()  # 1.5.17: ipp://IP/ipp/print of the home printer; empty = no button
 SUPERVISOR_URL = os.environ.get("SUPERVISOR_URL", "http://supervisor")
 NOTIFY_HOUR = 9                                # daily reminders on the phone, local time
 TRASH_DAYS = 30                                # 1.5: deleted things and places stay this long in the bin
@@ -574,7 +576,7 @@ def api_scan(request: Request):
 
 @app.get("/api/me")
 def api_me(request: Request):
-    return {"name": who(request), "profile": viewer(request), "ingress": bool(ha_user_id(request))}
+    return {"name": who(request), "profile": viewer(request), "ingress": bool(ha_user_id(request)), "printer": bool(PRINTER)}
 
 
 @app.post("/api/profiles/share")
@@ -771,6 +773,8 @@ def clean_place_extra(new, old) -> dict:
             out["bay"] = ""
     if "dir" in new:    # 1.5.8: bay 1 on the right, looking at the rack (on the left when empty)
         out["dir"] = "right" if new["dir"] == "right" else ""
+    if "virtual" in new:   # 1.5.17: a place that is only in the app (the acts that came by mail): no shelf, no binder
+        out["virtual"] = bool(new["virtual"])
     for k in ("prev", "was_in"):   # 1.5.9: a folder that goes on another one („Facturi 2”); where a folder stood before it went away
         if k in new:
             out[k] = int(new[k]) if str(new[k] or "").isdigit() else ""
@@ -1127,6 +1131,24 @@ def series_of(fid, info):
     return out
 
 
+def virtual_root(lid, by_id):
+    """1.5.17: the place only in the app (extra.virtual) that something is in, or None for the real ones."""
+    x, n = by_id.get(lid), 0
+    while x and n < 40:
+        if (x.get("extra") or {}).get("virtual"):
+            return x["id"]
+        x, n = by_id.get(x.get("parent_id")), n + 1
+    return None
+
+
+def info_near(info, lid, by_id):
+    """1.5.17: the folders the AI may choose for an act in lid: those of the same place only in the app (a person's
+    mail, not the binders on the shelf), or only the real binders for a paper photographed. So a PDF from mail never
+    lands in a binder, nor in somebody else's mail."""
+    root = virtual_root(lid, by_id) if lid else None
+    return {k: v for k, v in info.items() if virtual_root(k, by_id) == root}
+
+
 def folder_lines(info, skip=None):
     """The folders for the AI: id, name, where it stands and what is in it."""
     lines = []
@@ -1172,6 +1194,8 @@ async def read_scan(batch: str):
         info = folders_info(locs, items, by_id)
         here = folder_of(sc["place"], by_id) if sc["place"] else None
         mode = sc["mode"]
+        if mode != "pdf":   # 1.5.17: paper photographed: only real binders
+            info = info_near(info, sc["place"], by_id)
         cars = [l for l in locs if l.get("kind") == "car"]
         docs = [d for d in sc["docs"] if (db.item(d) or {}).get("deleted") is None and db.item(d)]
         pages = []
@@ -1269,6 +1293,7 @@ async def read_files(batch, acts, docs, info, cars, by_id):
     chose, when that folder has room, or waits with the proposal (that folder is full, a new folder)."""
     doctypes = "/".join(o[0] for o in next(f for f in kinds_mod.KINDS["act"]["fields"] if f["k"] == "doctype")["options"])
     car_ids = {c["id"] for c in cars}
+    all_info = info
     for it in acts:
         files = [it["photo"]] + [p["file"] for p in db.photos().get(it["id"], [])]
         imgs = [ai_jpeg((PHOTOS / Path(f).name).read_bytes(), 1600) for f in files[:SCAN_CHUNK] if (PHOTOS / Path(f).name).exists()]
@@ -1276,6 +1301,7 @@ async def read_files(batch, acts, docs, info, cars, by_id):
             docs.append(it["id"])
             continue
         here = folder_of(it["location_id"], by_id) if it.get("location_id") else None
+        info = info_near(all_info, it.get("location_id"), by_id)   # 1.5.17
         where = "Sunt paginile unui singur act venit pe mail (un PDF); scrie \"doc\" doar la poza 1, celelalte sunt \"new\": false."
         if here:
             where += f" E pus în dosarul „{by_id[here]['name']}”."
@@ -1363,6 +1389,74 @@ async def api_act_file(request: Request, data: str = Form(...), file: UploadFile
             later(read_scan(scan["b"]))
     changed()
     return {"id": iid}
+
+
+_printer_formats: list = []
+
+
+def act_pages_pdf(it) -> bytes | None:
+    """1.5.17: what to print for an act: its PDF, or its photos (the pages) made into one PDF."""
+    if it.get("file") and (PHOTOS / Path(it["file"]).name).exists():
+        return (PHOTOS / Path(it["file"]).name).read_bytes()
+    names = [it.get("photo")] + [p["file"] for p in db.photos().get(it["id"], [])]
+    imgs = []
+    for n in names:
+        if n and (PHOTOS / Path(n).name).exists():
+            imgs.append(Image.open(PHOTOS / Path(n).name).convert("RGB"))
+    if not imgs:
+        return None
+    out = io.BytesIO()
+    imgs[0].save(out, "PDF", save_all=True, append_images=imgs[1:], resolution=200)
+    return out.getvalue()
+
+
+@app.get("/api/printer")
+async def api_printer():
+    """1.5.17: the home printer: whether it answers, its name and the formats it takes."""
+    if not PRINTER:
+        return {"set": False}
+    try:
+        i = await printer_mod.info(PRINTER)
+        _printer_formats[:] = i["formats"]
+        return {"set": True, "ok": True, **i}
+    except Exception as e:
+        return {"set": True, "ok": False, "error": ai_mod.one_line(e)}
+
+
+@app.post("/api/print/acts")
+async def api_print_acts(request: Request):
+    """1.5.17: one act or several, sent to the home printer. {ids: [..], copies: 1}"""
+    if not PRINTER:
+        raise HTTPException(400, "Nu e pusă nicio imprimantă: Home Assistant › Aplicații › Inventar › Configurare › Imprimantă.")
+    d = await request.json()
+    copies = max(1, min(int(d.get("copies") or 1), 9))
+    if not _printer_formats:
+        try:
+            _printer_formats[:] = (await printer_mod.info(PRINTER))["formats"]
+        except Exception as e:
+            raise HTTPException(502, "Imprimanta nu răspunde: " + ai_mod.one_line(e))
+    pdf_ok = not _printer_formats or "application/pdf" in _printer_formats
+    jpg_ok = "image/jpeg" in _printer_formats
+    done, failed = [], []
+    for iid in d.get("ids") or []:
+        it = db.item(int(iid)) if str(iid).isdigit() else None
+        if not it or it.get("deleted") is not None:
+            continue
+        try:
+            pdf = await asyncio.to_thread(act_pages_pdf, it)
+            if not pdf:
+                raise RuntimeError("actul n-are PDF sau poze")
+            if pdf_ok:
+                await printer_mod.print_doc(PRINTER, pdf, "application/pdf", it["name"], who(request), copies)
+            elif jpg_ok:
+                for n, pg in enumerate(await asyncio.to_thread(pdf_pages, pdf, 60), 1):
+                    await printer_mod.print_doc(PRINTER, pg, "image/jpeg", f"{it['name']} ({n})", who(request), copies)
+            else:
+                raise RuntimeError("imprimanta nu primește nici PDF, nici JPEG")
+            done.append(it["id"])
+        except Exception as e:
+            failed.append({"id": it["id"], "name": it["name"], "error": ai_mod.one_line(e)})
+    return {"printed": done, "failed": failed}
 
 
 def scan_doc(it, doc, info, here, mode, car_ids):

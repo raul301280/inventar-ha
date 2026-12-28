@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.17
+
+- **Tipărește la imprimantă:** pe pagina unui act, „Tipărește la imprimantă” îl
+  trimite direct la imprimanta din rețea (HP și altele, prin IPP), fără driver și
+  fără să deschizi PDF-ul. Un act fără PDF se tipărește din pozele lui. Imprimanta
+  se pune în Configurare, la „Imprimantă” (ipp://IP/ipp/print sau doar IP-ul).
+- **Mai multe acte deodată:** în „⋯ Mai mult” al unui dosar, „Alege mai multe
+  acte”: le bifezi (sau „Toate”), din dosar și din dosarele din el, apoi
+  „Tipărește” sau „Șterge” (la coș, cu „Anulează”).
+- **Partea digitală:** un loc poate fi „doar în aplicație” (actele venite pe mail),
+  cu dosarele lui, făcute de AI sau de tine. Un PDF din mail merge doar în
+  dosarele din partea digitală a aceluiași om, niciodată
+  într-un biblioraft de pe raft sau în mailul altcuiva. Când AI-ul crede că un act
+  e în alt dosar, întreabă („Mută-l” / „Rămâne aici”).
+
 ## 1.5.16
 
 - Lucruri care seamănă, de mai multe bucăți, ținute în mai multe locuri: AI-ul

@@ -137,7 +137,9 @@ function siteOf(id) { const seen = new Set(); let l = loc(id); while (l && !seen
 function codeBadge(l, big) { if (!l || !l.code || l.kind === 'site') return ''; const s = siteOf(l.id); return `<span class="code ${big ? 'big' : ''} k-${esc(s?.code || '')}">${esc(l.code)}</span>`; }
 // whose place it is, when it is not Comun (shown with a lock: only that person, or the family if shared)
 const profName = id => S.profiles.find(p => p.id === id)?.name || '';
-function ownerBadge(l) { const o = l?.space || l?.profile; if (!o) return ''; return `<span class="own" title="Locul lui ${esc(profName(o))}">${I.lock}${esc(profName(o) || 'personal')}</span>`; }
+// 1.5.17: a place only in the app (mail), or one inside it
+const virtualOf = l => { let x = l, n = 0; while (x && n++ < 40) { if (x.extra?.virtual) return x; x = loc(x.parent_id); } return null; };
+function ownerBadge(l) { const o = l?.space || l?.profile, v = virtualOf(l) ? `<span class="own" title="Doar în aplicație: actele venite pe mail">${I.doc}digital</span>` : ''; if (!o) return v; return v + `<span class="own" title="Locul lui ${esc(profName(o))}">${I.lock}${esc(profName(o) || 'personal')}</span>`; }
 // a box drawn as a small 3D box in the site's colour (the classic look keeps the line icon)
 const boxThumb = l => `<div class="thumb box3d k-${esc(siteOf(l?.id)?.code || '')}">${I.box}<span class="cube" aria-hidden="true"><i class="f"></i><i class="t"></i><i class="s"></i></span></div>`;
 const thumbSrc = it => it._thumb || (it.thumb ? 'photos/' + it.thumb : '');
@@ -1300,7 +1302,8 @@ function placeMenu(l) {
   const lid = esc(l.id), docs = isDocPlace(l), kids = kidsOf(l.id), stack = stackOf(l);
   const loose = S.items.filter(i => String(i.location_id) === String(l.id)).length + kids.filter(k => !stack.includes(k)).length;
   const nxt = l.kind === 'folder' && nextFolder(l);
-  return [...(docs ? [mRow(I.layers, 'Acte pe rând: câte o poză de act', `data-act="l-burst" data-id="${lid}"`), mRow(I.doc, 'PDF din mail', `data-act="l-pdf" data-id="${lid}"`),
+  return [...(docs ? [mRow(I.check, S.printer ? 'Alege mai multe acte: tipărește sau șterge' : 'Alege mai multe acte și le ștergi', `data-act="l-select" data-id="${lid}"`),
+    mRow(I.layers, 'Acte pe rând: câte o poză de act', `data-act="l-burst" data-id="${lid}"`), mRow(I.doc, 'PDF din mail', `data-act="l-pdf" data-id="${lid}"`),
     mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`)] : [mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`),
       mRow(I.grid, 'Mai multe lucruri dintr-o poză', `data-act="l-pile" data-id="${lid}"`)]),
     l.kind === 'folder' && !nxt ? mRow(I.plus, `Dosar nou în continuare: „${esc(contName(l.name))}”`, `data-act="l-cont" data-id="${lid}"`) : '',
@@ -1536,6 +1539,58 @@ async function pdfAdd(lid = null) {
       blob: img ? await shrink(f, 2400, 0.85) : f, thumbUrl: img ? await blobToDataUrl(await shrink(f, 320, 0.6)) : '' }, () => { });
   }
   location.hash = '#pagini/' + b;
+}
+// 1.5.17: acts sent to the home printer (HP and the like), straight from the app
+async function printActs(ids) {
+  ids = ids.filter(x => !String(x).startsWith('tmp-'));
+  if (!ids.length) return;
+  toast(ids.length === 1 ? 'Trimit la imprimantă…' : `Trimit ${ids.length} acte la imprimantă…`);
+  try {
+    const r = await api('api/print/acts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    if (r.failed?.length) await info(r.printed.length ? `Tipărite: ${r.printed.length}. Nu au mers: ${r.failed.length}` : 'Nu s-a tipărit', r.failed.map(f => `${f.name}: ${f.error}`).join('\n'));
+    else toast(r.printed.length === 1 ? 'Trimis la imprimantă' : `Trimise la imprimantă: ${r.printed.length}`);
+  } catch (e) { await info('Nu s-a tipărit', e.status ? e.message : 'Fără legătură cu Home Assistant: încearcă din nou când e semnal.'); }
+}
+// 1.5.17: several acts of a folder (and of the folders in it) at once: tick them, then print or delete
+function selectActs(lid) {
+  const places = new Set([String(lid), ...descOf(lid).map(x => String(x.id))]);
+  const acts = S.items.filter(i => i.kind === 'act' && places.has(String(i.location_id)))
+    .sort((a, b) => String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || (b.created || 0) - (a.created || 0));
+  if (!acts.length) return info('Niciun act aici', 'În dosarul acesta nu e încă niciun act.');
+  return new Promise(res => {
+    const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const where = l => String(l) === String(lid) ? '' : (loc(l)?.name || '');
+    ov.innerHTML = `<div class="v-box"><b class="ask-q">Alege actele (${acts.length})</b>
+      <label class="row" style="gap:8px;align-items:center"><input type="checkbox" data-all> <span>Toate</span></label>
+      <div class="list" style="max-height:52vh;overflow:auto">${acts.map(a => `<label class="row" style="gap:10px;align-items:center;padding:6px 2px"><input type="checkbox" value="${esc(a.id)}">
+        <span class="col grow" style="gap:2px;min-width:0"><b class="ln">${esc(a.name)}</b><span class="muted small ln">${esc([a.extra?.date ? fmtDate(a.extra.date) : '', a.extra?.from || '', where(a.location_id), a.extra?.digital ? 'doar în aplicație' : ''].filter(Boolean).join(' · '))}</span></span></label>`).join('')}</div>
+      <div class="${S.printer ? 'grid2' : 'grid1'}">${S.printer ? `<button type="button" class="btn pri" data-c="print">${I.print}<span>Tipărește</span></button>` : ''}<button type="button" class="btn danger" data-c="del">${I.trash}<span>Șterge</span></button></div>
+      <button type="button" class="btn" data-c="no">Renunță</button></div>`;
+    const picked = () => [...ov.querySelectorAll('input[type=checkbox][value]:checked')].map(x => x.value);
+    const count = () => { const n = picked().length; ov.querySelectorAll('[data-c=print] span,[data-c=del] span').forEach(sp => { sp.textContent = (sp.closest('[data-c=print]') ? 'Tipărește' : 'Șterge') + (n ? ` (${n})` : ''); }); };
+    const end = v => { ov.remove(); off(); res(v); };
+    const off = onLeave(() => end(null));
+    ov.addEventListener('change', e => { if (e.target.matches('[data-all]')) ov.querySelectorAll('input[value]').forEach(x => { x.checked = e.target.checked; }); count(); });
+    ov.addEventListener('click', async e => {
+      const c = e.target.closest('[data-c]')?.dataset.c;
+      if (e.target === ov || c === 'no') return end(null);
+      const ids = picked();
+      if (!c || !ids.length) { if (c) toast('Bifează întâi actele'); return; }
+      if (c === 'print') { end(null); await printActs(ids); }
+      if (c === 'del') {
+        if (!await sure(ids.length === 1 ? 'Ștergi actul ales?' : `Ștergi ${ids.length} acte?`, 'Șterge', { danger: true, text: BIN_TEXT })) return;
+        end(null);
+        const keys = [];
+        for (const x of ids) { const it = itemOf(x); if (!it) continue; const key = binKey(); keys.push({ key, copy: JSON.parse(JSON.stringify(it)) }); await enqueue({ t: 'del', id: it.id, key }, () => { }); }
+        render();
+        toastAction(keys.length === 1 ? 'Șters. Stă 30 de zile în coșul de gunoi.' : `Șterse: ${keys.length}. Stau 30 de zile în coșul de gunoi.`, 'Anulează', async () => {
+          for (const k of keys) await enqueue({ t: 'undo', key: k.key, copy: k.copy });
+          toast('Puse la loc');
+        });
+      }
+    });
+    document.body.append(ov); count();
+  });
 }
 // a place chosen in the list of places, as a promise: null when he goes back without choosing
 function pickPlace(opts) {
@@ -2242,6 +2297,7 @@ function actBlock(it) {
   const filed = isDocPlace(loc(it.location_id)), d = hasTo(it) ? toLine(it, filed ? '' : 'sort') : null;
   const go = d && !filed ? `<button class="chip" data-act="pg-go" data-id="${esc(it.id)}">${it.extra?.digital ? 'Pune-l acolo' : 'L-am pus acolo'}</button>` : '';
   return `${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}
+    ${S.printer && (it.file || it.photo) && !String(it.id).startsWith('tmp-') ? `<button class="btn" data-act="pr-act" data-id="${esc(it.id)}">${I.print}<span>Tipărește la imprimantă</span></button>` : ''}
     ${d ? `<div class="pg-mis"><div class="small">${d.html}</div><div class="row pg-acts">${go}${d.btns}</div></div>` : ''}`;
 }
 // „⋯ Mai mult” on the page of a thing
@@ -5585,6 +5641,8 @@ document.addEventListener('click', async e => {
     case 'l-scan': scanPages(id, ''); break;   // 1.5.9: a binder, sheet after sheet
     case 'l-sort': scanPages(id, 'sort'); break;   // the new papers gathered here, each to its folder
     case 'l-pdf': pdfAdd(id); break;
+    case 'l-select': await selectActs(id); break;   // 1.5.17
+    case 'pr-act': await printActs([id]); break;
     case 'l-cont': {
       const l = loc(id); if (!l) break; const t = await contFolder(l); if (!t) break;
       if (!l.full) await enqueue({ t: 'loc', data: { id: l.id, full: 1 } }, () => { });
@@ -5743,7 +5801,7 @@ document.addEventListener('click', async e => {
   if (['#new', '#pick', '#scanres', '#triage', '#plan'].includes(location.hash) || location.hash === '#place/new') location.hash = '';
   const cached = await idb.get('snapshot').catch(() => null);
   if (cached) { useSnapshot(cached); await reapplyQueue(); render(); }
-  try { const me = await api('api/me'); S.me = me.name; S.ingress = !!me.ingress; } catch { }
+  try { const me = await api('api/me'); S.me = me.name; S.ingress = !!me.ingress; S.printer = !!me.printer; } catch { }
   await loadSnapshot();
   render(); readyOk(); cameraScan();
   flush();
