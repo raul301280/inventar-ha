@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.5.15
+
+- „Las un lucru”: cine nu vrea să caute locul unui lucru scanează eticheta „Las
+  un lucru” cu camera telefonului, face o poză și apasă unde l-a lăsat (butoane
+  mari: de exemplu Bucătărie, Birou, Hol), cu o notă dacă vrea. Lucrul e salvat chiar acolo, iar AI-ul îi dă numele din poză
+  și caută locul potrivit pentru el.
+- Cine a ales locurile primește pe telefon (doar prin aplicația Home Assistant,
+  nimic pe boxe) poza, unde e acum și locul propus, cu butoanele „L-am pus
+  acolo” și „Aleg alt loc”. Pe prima pagină: „De pus la loc”, cu „Pus acolo” și
+  „Alt loc”; pe pagina lucrului, același lucru. Când lucrul pleacă de acolo (din
+  orice ecran) sau e șters, iese de pe listă și notificarea dispare.
+- Până e pus la loc, căutarea și Jarvis îl găsesc unde a fost lăsat („lăsat de
+  …, de pus la loc”).
+- Setări › „Lucruri lăsate de alții”: trei locuri făcute cu un buton (Bucătărie,
+  Birou, Hol, în Casă; le poți redenumi) sau alese de tine, cel mult 4, cine primește, eticheta de tipărit (și pe foaie A4).
+- În Setări, jos, versiunea adevărată a aplicației.
+
 ## 1.5.14
 
 - „Dosar nou” la „Acte și dosare” (și „+ Dosar nou” lângă „Dosare” sau pe pagina

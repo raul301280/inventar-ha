@@ -20,7 +20,8 @@ from . import ai as ai_mod
 TAG_URL = "https://www.home-assistant.io/tag/"   # the only address the Home Assistant app claims for tags (with www)
 PREFIX = "inv-"
 CODE = r"[A-Za-z]{1,3}-\d{1,4}"
-TAG_RE = re.compile(rf"^{PREFIX}({CODE})$", re.I)
+DROP = "LAS"   # 1.5.15: the label „Las un lucru”: whoever reads it leaves a thing in one of a few spots (no place has it)
+TAG_RE = re.compile(rf"^{PREFIX}({CODE}|{DROP})$", re.I)
 
 
 def tag_of(code: str) -> str:
@@ -35,8 +36,8 @@ def code_of_tag(tag_id) -> str | None:
 def code_of(text) -> str | None:
     """The code on any label: INV:C-01, a tag link (…/tag/inv-C-01), an address of the app (…/cod/C-01) or C-01."""
     s = str(text or "").strip()
-    m = re.search(rf"/tag/{PREFIX}({CODE})/?$", s, re.I) or re.search(rf"[/#]cod/({CODE})/?$", s, re.I) \
-        or re.match(rf"^(?:INV:)?({CODE})$", s, re.I)
+    m = re.search(rf"/tag/{PREFIX}({CODE}|{DROP})/?$", s, re.I) or re.search(rf"[/#]cod/({CODE}|{DROP})/?$", s, re.I) \
+        or re.match(rf"^(?:INV:)?({CODE}|{DROP})$", s, re.I)
     return m.group(1).upper() if m else None
 
 
@@ -70,9 +71,12 @@ async def call(payload: dict, timeout=15):
         return None
 
 
-async def loop(on_scan):
-    """Listens to tag_scanned for as long as the app runs; after a lost connection (Home Assistant restarting)
-    it connects again: after 5 s, then 10, 20… up to a minute."""
+ACTION = "mobile_app_notification_action"   # 1.5.15: a button pressed on one of the app's notifications
+
+
+async def loop(on_scan, on_action=None):
+    """Listens to tag_scanned (and, 1.5.15, to the buttons of the app's notifications) for as long as the app runs;
+    after a lost connection (Home Assistant restarting) it connects again: after 5 s, then 10, 20… up to a minute."""
     if not ai_mod.HA_TOKEN:
         return
     wait = 5
@@ -81,6 +85,8 @@ async def loop(on_scan):
             async with websockets.connect(ws_url(), open_timeout=20, ping_interval=30, max_size=2 ** 22) as ws:
                 await _auth(ws)
                 await ws.send(json.dumps({"id": 1, "type": "subscribe_events", "event_type": "tag_scanned"}))
+                if on_action:
+                    await ws.send(json.dumps({"id": 2, "type": "subscribe_events", "event_type": ACTION}))
                 wait = 5
                 async for raw in ws:
                     msg = json.loads(raw)
@@ -88,9 +94,13 @@ async def loop(on_scan):
                         continue
                     ev = msg.get("event") or {}
                     d = ev.get("data") or {}
+                    user = (ev.get("context") or {}).get("user_id") or ""
+                    if ev.get("event_type") == ACTION or msg.get("id") == 2:
+                        if on_action and str(d.get("action") or "").startswith("INV_"):
+                            asyncio.create_task(on_action(str(d["action"]), user))
+                        continue
                     code = code_of_tag(d.get("tag_id"))
                     if code:
-                        user = (ev.get("context") or {}).get("user_id") or ""
                         asyncio.create_task(on_scan(code, str(d.get("device_id") or ""), user))
         except asyncio.CancelledError:
             raise

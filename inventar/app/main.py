@@ -14,6 +14,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -97,7 +98,8 @@ def med_forms_once():
 async def lifespan(_app):
     tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
              asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop()), asyncio.create_task(trash_loop()),
-             asyncio.create_task(tags_mod.loop(on_tag)), asyncio.create_task(app_path())]
+             asyncio.create_task(tags_mod.loop(on_tag, on_action)), asyncio.create_task(app_path()),
+             asyncio.create_task(drops_loop())]
     med_forms_once()
     changed()
     yield
@@ -250,7 +252,8 @@ def snapshot(pid: str = ""):
             "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
             "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people,
             "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid, "v": ASSET_V,
-            "next_codes": db.next_codes(), "scans": scans_seen(locs)}
+            "next_codes": db.next_codes(), "scans": scans_seen(locs), "drop": drop_view(pid),
+            "ver": _slug.get("ver") or ""}
 
 
 def tags_str(t):
@@ -391,6 +394,7 @@ async def jarvis_sync_loop():
             snap = snapshot("")
             want = {}
             today = dt.date.today()
+            pend = drops_all()
             for it in snap["items"]:
                 if it.get("kind") == kinds_mod.TASK or it["name"] == PAGE_NAME:   # a job for a car; a page not read yet
                     continue
@@ -404,6 +408,9 @@ async def jarvis_sync_loop():
                     where += f" (scos: {it['out_note']})"
                 if it.get("note"):
                     where += f" (notă: {short_text(it['note'], 80)})"
+                left = pend.get(str(it["id"]))
+                if left and str(left.get("spot")) == str(it["location_id"]):   # 1.5.15
+                    where += f" (lăsat de {left.get('by') or 'cineva'}, de pus la loc)"
                 # description = key + search words, so Jarvis also finds "Bohrmaschine"
                 words = " ".join(w for w in (it["tags"] or "", kinds_mod.words(it)) if w)
                 want[f"inventar:{it['id']}"] = (f"{it['name']} → {where}", f"inventar:{it['id']} | {words}")
@@ -457,6 +464,7 @@ def short_text(t, n):
 
 def changed():
     _sync_pending.set()
+    _drops_wake.set()   # 1.5.15: something left in a spot may have been put away
     _already["t"] = 0.0  # the inventory changed: match the shopping list again
 
 
@@ -939,7 +947,7 @@ NO_FACTS = ("medicament", "act", "roti")   # these have their own fields: nothin
 
 def stand_in(it: dict) -> bool:
     """Photographed in a row while the AI was not reachable: it still has the name the phone gave it, so the AI names it."""
-    return it.get("name") in (PAGE_NAME, "Lucru nou, de recunoscut")
+    return it.get("name") in (PAGE_NAME, "Lucru nou, de recunoscut") or bool(re.fullmatch(r"Lăsat de .{1,60}", it.get("name") or ""))   # 1.5.15
 
 
 def item_images(iid: int) -> list:
@@ -1665,7 +1673,12 @@ async def api_identify(request: Request, photo: UploadFile | None = File(None), 
     if not files:
         raise HTTPException(400, "Lipsește poza")
     imgs = [ai_jpeg(await f.read()) for f in files[:AI_PHOTOS]]
-    locs, items, by_id, path, cond, site = ctx(viewer(request))
+    return await identify_core(imgs, viewer(request), site_id)
+
+
+async def identify_core(imgs: list, pid: str = "", site_id=None) -> dict:
+    """The question behind „Adaugă” with a photo: what it is, its fields, and the places it fits best (seen by pid)."""
+    locs, items, by_id, path, cond, site = ctx(pid)
     prompt = ai_mod.IDENTIFY.format(
         photos=ai_mod.photos_line(len(imgs)) if len(imgs) > 1 else ai_mod.LABEL_FACTS,
         boxes=ai_mod.boxes_context(locs, items, path, cond, with_ids=True),
@@ -2008,6 +2021,7 @@ async def app_path(link: str = "") -> str:
                 r = await c.get(f"{SUPERVISOR_URL}/addons/self/info")
                 r.raise_for_status()
                 _slug["v"] = r.json()["data"]["slug"]
+                _slug["ver"] = str(r.json()["data"].get("version") or "")   # 1.5.15: shown at the bottom of the settings
         except Exception:
             host = os.environ.get("HOSTNAME", "")
             _slug["v"] = host.replace("-", "_", 1) if "-" in host else ""
@@ -2036,10 +2050,10 @@ async def phones() -> list[dict]:
     return out
 
 
-async def send(targets, title, message, link="", tag="inventar"):
+async def send(targets, title, message, link="", tag="inventar", more: dict | None = None):
     url = await app_url(link)
     data = {"title": title, "message": message,
-            "data": {"clickAction": url, "url": url, "group": "inventar", "channel": "Inventar", "tag": tag[:60]}}
+            "data": {"clickAction": url, "url": url, "group": "inventar", "channel": "Inventar", "tag": tag[:60], **(more or {})}}
     ok = 0
     for t in targets:
         try:
@@ -2118,6 +2132,286 @@ def scan_for(pid: str):
 # what the QR on a printed label holds: a Home Assistant tag link (the camera opens it in the Home Assistant app),
 # the address of this Home Assistant (opens in a browser, with or without the app) or only the code (INV:C-01).
 QR_MODES = ("tag", "ha", "code")
+
+
+# ---------------- 1.5.15: a thing left in one of a few spots; the one who puts things away is told ----------------
+# Whoever does not want to look for a thing's place reads the label „Las un lucru” with the phone's camera, photographs
+# the thing and taps where they left it (the kitchen, the desk, the hall). It is saved right there, so the search and
+# Jarvis find it; the AI names it and proposes its place; the one who chose the spots gets a message with the photo and
+# puts it away when there is time.
+
+DROP_SPOTS = 4                                          # the big buttons on the screen
+DROP_DIR = ai_mod.MEDIA_DIR / "inventar" / "predare"    # the photo in the message: Home Assistant serves /media to its app
+DROP_NAME = "Lăsat de {by}"                             # until the AI names it from the photo
+DROP_TITLE, DROP_SUB = "Las un lucru", "Scanează-mă"   # the label (short: it fits on a 50 × 30 mm one)
+_drops_wake = asyncio.Event()
+
+
+def drop_cfg() -> dict:
+    """Where things may be left (the buttons on the screen) and who is told: whoever chose the spots."""
+    c = db.setting("drop") or {}
+    return {"spots": [int(x) for x in (c.get("spots") or []) if str(x).isdigit()][:DROP_SPOTS],
+            "recv": str(c.get("recv") or ""), "recv_name": str(c.get("recv_name") or "")}
+
+
+def drops_all() -> dict:
+    """Things left, by item id: who, when, the spot, a note, the place the AI proposes (sugg, why), the phones told."""
+    return db.setting("drops") or {}
+
+
+def drop_waiting(d: dict, it: dict | None) -> bool:
+    """Still where it was left: not put away (moved, from any screen) and not deleted."""
+    return bool(it) and not it.get("deleted") and str(it.get("location_id")) == str(d.get("spot"))
+
+
+def drop_view(pid: str) -> dict:
+    """For the phone: the spots (with their names: the one who leaves a thing may not see the places around them),
+    who is told, and what waits to be put away."""
+    cfg = drop_cfg()
+    by_id = {l["id"]: l for l in db.locations()}
+    spots = [{"id": x, "name": by_id[x]["name"] or by_id[x]["code"] or "?", "where": place_short(by_id[x].get("parent_id"), by_id)}
+             for x in cfg["spots"] if x in by_id]
+    waiting = {}
+    for k, d in drops_all().items():
+        if str(k).isdigit() and drop_waiting(d, db.item(int(k))):
+            waiting[k] = {x: d.get(x) for x in ("by", "at", "spot", "note", "sugg", "why")}
+    return {"spots": spots, "recv_name": cfg["recv_name"], "recv_me": bool(pid) and pid == cfg["recv"], "items": waiting}
+
+
+def person_name(request: Request) -> str:
+    """The name of whoever sent this: their profile (through Home Assistant, or the one chosen on the phone address)."""
+    pid = viewer(request)
+    return next((p["name"] for p in db.profiles() if pid and p["id"] == pid), "") or who(request)
+
+
+def _fold(t) -> str:
+    return unicodedata.normalize("NFKD", " ".join(str(t or "").split()).lower()).encode("ascii", "ignore").decode()
+
+
+@app.post("/api/drop")
+async def api_drop_set(request: Request):
+    """The spots where things may be left. Whoever saves them is the one told when something is left there.
+    make = names of spots without a label to make in the place `parent` (a location everybody sees): „Bucătărie”."""
+    d = await request.json()
+    seen = {l["id"]: l for l in scope("")[0]}   # places everybody sees: the one who leaves a thing must see them too
+    spots = []
+    for x in d.get("spots") or []:
+        if str(x).isdigit() and int(x) not in spots:
+            if int(x) not in seen or seen[int(x)]["kind"] == "car":
+                raise HTTPException(400, "Alege un loc pe care îl vede toată familia (nu unul doar al tău, nici o mașină).")
+            spots.append(int(x))
+    make = [" ".join(str(n or "").split())[:60] for n in d.get("make") or []][:DROP_SPOTS]
+    if any(make):
+        par = int(d["parent"]) if str(d.get("parent") or "").isdigit() else None
+        if par not in seen or seen[par]["kind"] == "car":
+            raise HTTPException(400, "Alege locația în care sunt locurile (ex. Casă).")
+        for name in filter(None, make):
+            z = next((l for l in seen.values() if l["parent_id"] == par and l["kind"] == "zone" and _fold(l["name"]) == _fold(name)), None)
+            lid = z["id"] if z else db.save_location({"kind": "zone", "name": name[:1].upper() + name[1:], "parent_id": par})
+            if lid not in spots:
+                spots.append(lid)
+    if len(spots) > DROP_SPOTS:
+        raise HTTPException(400, f"Cel mult {DROP_SPOTS} locuri: ca butoanele să rămână mari.")
+    db.set_setting("drop", {"spots": spots, "recv": viewer(request), "recv_name": person_name(request)})
+    changed()
+    return {"drop": drop_view(viewer(request)), "snapshot": snapshot(viewer(request))}
+
+
+@app.post("/api/drop/item")
+async def api_drop_item(request: Request, data: str = Form("{}"), photo: UploadFile = File(...)):
+    """Something left in one of the spots: its photo, where, a note. The AI names it and finds its place in the
+    background; then the one who puts things away is told."""
+    try:
+        d = json.loads(data or "{}")
+    except ValueError:
+        d = {}
+    cfg = drop_cfg()
+    spot = int(d["spot"]) if str(d.get("spot") or "").isdigit() else None
+    sl = db.location(spot) if spot in cfg["spots"] else None
+    if not sl or sl.get("deleted"):
+        raise HTTPException(400, "Locul ăsta nu mai e printre cele alese. Deschide din nou ecranul.")
+    cid = re.sub(r"[^\w-]", "", str(d.get("client_id") or ""))[:64]
+    old = db.item_by_client(cid) if cid else None
+    if old:   # sent again: the answer did not reach the phone
+        return {"id": old["id"], "recv_name": cfg["recv_name"]}
+    try:
+        p, t = save_photo(await photo.read())
+    except Exception:
+        raise HTTPException(400, "Poza nu se poate citi. Mai fă una.")
+    by = person_name(request) or "Cineva"
+    note = " ".join(str(d.get("note") or "").split())[:200]
+    item = {"location_id": spot, "name": DROP_NAME.format(by=by), "photo": p, "thumb": t, "qty": 1}
+    if cid:
+        item["client_id"] = cid
+    if note:
+        item["note"] = note
+    iid = db.save_item(item, by=by)
+    drops = drops_all()
+    drops[str(iid)] = {"by": by, "by_id": viewer(request), "at": time.time(), "spot": spot, "note": note}
+    db.set_setting("drops", drops)
+    changed()
+    later(drop_read(iid))
+    return {"id": iid, "recv_name": cfg["recv_name"]}
+
+
+async def drop_read(iid: int):
+    """Names the thing from its photo and finds where it goes (the question asked for any new thing photographed),
+    then tells the one who puts things away. Without the AI, or when it fails, the message goes anyway."""
+    cfg = drop_cfg()
+    try:
+        it = db.item(iid)
+        imgs = item_images(iid) if it and ai.available else []
+        if imgs:
+            first = it["name"]
+            res = await identify_core(imgs, cfg["recv"])
+            it = db.item(iid)
+            if it:
+                upd = {"id": iid}
+                name = str(res.get("name") or "").strip()[:120]
+                if name and it["name"] == first:   # not renamed meanwhile
+                    upd["name"] = name
+                if res.get("tags") and not it.get("tags"):
+                    upd["tags"] = res["tags"][:300]
+                if res.get("description") and not it.get("description"):
+                    upd["description"] = str(res["description"])[:300]
+                if res.get("kind") and not it.get("kind"):
+                    upd["kind"], upd["extra"] = res["kind"], res.get("extra") or {}
+                for k in ("size", "expires"):
+                    if res.get(k) and not it.get(k):
+                        upd[k] = res[k]
+                if len(upd) > 1:
+                    db.save_item(upd, by="AI")
+                spots = set(cfg["spots"])
+                sug = next((x for x in res.get("suggestions") or [] if x["location_id"] not in spots), None)
+                same = db.item(res["same_id"]) if res.get("same_id") else None
+                drops = drops_all()
+                d = drops.get(str(iid))
+                if d is not None:
+                    if sug:
+                        d["sugg"], d["why"] = sug["location_id"], str(sug.get("reason") or "")[:200]
+                    elif same and same.get("location_id") and not same.get("deleted") and same["location_id"] not in spots:
+                        d["sugg"], d["why"] = same["location_id"], f"Acolo e deja „{same['name']}”."
+                    db.set_setting("drops", drops)
+                changed()
+    except Exception as e:   # the message goes anyway, with the name it has
+        print("drop read:", iid, ai_mod.one_line(e), flush=True)
+    await drop_notify(iid)
+
+
+def place_short(lid, by_id) -> str:
+    """„C-03 Sertarul 2 · Dulapul mare”: the place and what it is in (not the location)."""
+    l = by_id.get(lid)
+    if not l:
+        return ""
+    t = " ".join(x for x in ((l.get("code") or "") if l["kind"] != "site" else "", (l.get("theme") if l["kind"] == "box" else "") or l.get("name") or "") if x)
+    par = by_id.get(l.get("parent_id"))
+    return t + (f" · {par['name']}" if par and par.get("kind") != "site" and par.get("name") else "")
+
+
+def drop_image(iid: int, it: dict) -> str:
+    """A copy of the photo where Home Assistant shows it in the message (/media: sent only to its app, with its login)."""
+    try:
+        src = PHOTOS / Path(it.get("photo") or "").name
+        if not it.get("photo") or not src.exists():
+            return ""
+        DROP_DIR.mkdir(parents=True, exist_ok=True)
+        img = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+        img.thumbnail((1024, 1024))
+        img.save(DROP_DIR / f"{iid}.jpg", "JPEG", quality=80)
+        return "/media/local/" + (DROP_DIR / f"{iid}.jpg").relative_to(ai_mod.MEDIA_DIR).as_posix()
+    except Exception as e:
+        print("drop image:", repr(e), flush=True)
+        return ""
+
+
+async def drop_targets(cfg) -> list:
+    """The phones of the one who puts things away: those chosen at „Mementouri pe telefon”, else the first of their own
+    (as the reminders choose it the first time)."""
+    targets = db.setting(targets_key(cfg["recv"])) or []
+    if not targets and cfg["recv"]:
+        try:
+            targets = [p["service"] for p in await phones() if p["user_id"] == cfg["recv"]][:1]
+        except Exception as e:
+            print("drop phones:", repr(e), flush=True)
+    return targets
+
+
+async def drop_notify(iid: int):
+    d, it = drops_all().get(str(iid)), db.item(iid)
+    if not d or not drop_waiting(d, it):
+        return
+    cfg = drop_cfg()
+    targets = await drop_targets(cfg)
+    if not targets:
+        print("drop: no phone to tell (choose one at „Mementouri pe telefon”)", flush=True)
+        return
+    by_id = {l["id"]: l for l in db.locations()}
+    named = it["name"] != DROP_NAME.format(by=d.get("by") or "Cineva")
+    title = f"{d.get('by') or 'Cineva'} a lăsat " + (f"„{it['name']}”" if named else "ceva")
+    lines = [f"Acum: {place_short(d['spot'], by_id)}."]
+    sugg = d.get("sugg") if d.get("sugg") in by_id else None
+    if sugg:
+        lines.append(f"Locul propus: {place_short(sugg, by_id)}.")
+    if d.get("note"):
+        lines.append(f"Notă: {d['note']}")
+    actions = ([{"action": f"INV_PUS_{iid}", "title": "L-am pus acolo"}] if sugg else []) + \
+        [{"action": "URI", "title": "Aleg alt loc" if sugg else "Aleg locul", "uri": await app_url(f"#item/{iid}")}]
+    more = {"actions": actions}
+    img = drop_image(iid, it)
+    if img:
+        more["image"] = img
+    ok = await send(targets, title, "\n".join(lines), f"#item/{iid}", tag=f"inventar-predare-{iid}", more=more)
+    drops = drops_all()
+    if ok and str(iid) in drops:
+        drops[str(iid)]["sent"] = targets
+        db.set_setting("drops", drops)
+
+
+async def drops_check():
+    """Things left that were put away (moved, from any screen) or deleted: off the list, their message off the phones."""
+    drops = drops_all()
+    done = {k: d for k, d in drops.items() if not (str(k).isdigit() and drop_waiting(d, db.item(int(k))))}
+    if not done:
+        return
+    db.set_setting("drops", {k: d for k, d in drops.items() if k not in done})
+    for k, d in done.items():
+        try:
+            (DROP_DIR / f"{k}.jpg").unlink(missing_ok=True)
+        except OSError:
+            pass
+        for t in d.get("sent") or []:
+            try:
+                await ha_service("notify", t, {"message": "clear_notification", "data": {"tag": f"inventar-predare-{k}"}}, response=False)
+            except Exception as e:
+                print("drop clear:", t, repr(e), flush=True)
+
+
+async def drops_loop():
+    while True:
+        try:
+            await asyncio.wait_for(_drops_wake.wait(), 300)
+        except asyncio.TimeoutError:
+            pass
+        _drops_wake.clear()
+        await asyncio.sleep(1)
+        try:
+            await drops_check()
+        except Exception as e:   # never kill the loop
+            print("drops check:", repr(e), flush=True)
+
+
+async def on_action(action: str, user_id: str):
+    """„L-am pus acolo”, pressed on the message about a thing left: it moves to the place proposed."""
+    m = re.fullmatch(r"INV_PUS_(\d+)", action or "")
+    if not m:
+        return
+    d, it = drops_all().get(m.group(1)), db.item(int(m.group(1)))
+    to = db.location(d.get("sugg")) if d and d.get("sugg") else None
+    if not d or not drop_waiting(d, it) or not to or to.get("deleted"):
+        return
+    name = next((p["name"] for p in db.profiles() if p["id"] == user_id), "")
+    db.save_item({"id": it["id"], "location_id": to["id"]}, by=name)
+    changed()
 
 
 def qr_data(code: str) -> str:
@@ -2405,6 +2699,9 @@ def labels(request: Request, ids: str = "", new: int = 0, prefix: str = "", fmt:
     if codes:
         sites_by_code = {(l["code"] or "").upper(): l["name"] for l in db.locations() if l["kind"] == "site"}
         for c in codes.split(",")[:200]:
+            if c.strip().upper() == tags_mod.DROP:   # 1.5.15
+                cells.append((tags_mod.DROP, DROP_TITLE, DROP_SUB, "#14181C"))
+                continue
             m = CODE_RE.match(c.strip())
             if m:
                 p = m.group(1).upper()

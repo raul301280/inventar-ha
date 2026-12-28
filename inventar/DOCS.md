@@ -525,6 +525,36 @@ fiecare zi la 9:00 și doar când e ceva nou: cu o lună înainte de termen și 
 telefonul tău; în „Mementouri pe telefon” alegi alte telefoane și trimiți un test.
 Notificările nu merg niciodată pe boxe.
 
+## Lucruri lăsate de alții („Las un lucru”)
+
+Pentru cine nu vrea să caute locul unui lucru: scanează eticheta „Las un lucru”
+cu camera telefonului, face o poză și apasă unul dintre butoanele mari (de
+exemplu Bucătărie, Birou, Hol), cu o notă dacă vrea. Atât. Lucrul e salvat chiar
+acolo, cu poza; AI-ul îi dă numele și caută locul potrivit pentru el.
+
+Cine a ales locurile primește notificare prin aplicația Home Assistant (nimic pe
+boxe): poza, unde e acum, locul propus și nota. Pe notificare: „L-am pus acolo”
+(îl mută în locul propus) sau „Aleg alt loc” (deschide lucrul în aplicație). Pe
+prima pagină apare „De pus la loc”, cu aceleași butoane. Până e pus la loc,
+căutarea și Jarvis îl găsesc unde a fost lăsat („lăsat de …, de pus la loc”).
+Când pleacă de acolo, din orice ecran, sau e șters, iese de pe listă și
+notificarea dispare de pe telefon.
+
+În Setări › „Lucruri lăsate de alții”:
+
+- **Locurile**: un buton face trei locuri fără etichetă în Casă (Bucătărie,
+  Birou, Hol; le poți redenumi), sau alegi tu, cel mult 4. Trebuie să fie locuri
+  pe care le vede toată familia.
+- **Cine primește**: cine a ales locurile; altcineva apasă „Le primesc eu”.
+  Notificarea vine pe telefonul ales la „Mementouri pe telefon”.
+- **Eticheta**: „Tipărește eticheta «Las un lucru»” (imprimanta de etichete sau
+  foaie A4). O lipești unde se lasă lucrurile.
+
+Cine scanează are nevoie de contul lui în Home Assistant (fără drept de
+administrator) și de aplicația Home Assistant pe telefon, conectată cu acel cont.
+Prima dată, telefonul cere „Afișare peste alte aplicații”: „Permite”. Codul QR
+de pe etichete trebuie să fie pe „Camera telefonului” (Setări).
+
 ## Jarvis
 
 Jarvis e asistentul din Home Assistant (Assist) cu un model AI. Aplicația ține

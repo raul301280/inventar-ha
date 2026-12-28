@@ -175,7 +175,7 @@ function useSnapshot(s) {
   if (s.qr_pre != null) self.invQrPre = s.qr_pre;   // what the QR on a label holds before the code (print.js)
   Object.assign(S, { locations: s.locations, items: s.items, ai: s.ai, seasons: s.seasons, reminders: s.reminders || [],
     kinds: s.kinds || {}, conditions: s.conditions || S.conditions, people: s.people || [], profiles: s.profiles || [], meProfile: s.me || '',
-    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '', nextCodes: s.next_codes || {}, scans: s.scans || [] });
+    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '', nextCodes: s.next_codes || {}, scans: s.scans || [], drop: s.drop || null, ver: s.ver || S.ver || '' });
 }
 // pages that open in a new tab (labels, insurance list, table) can't send the header: they get ?p=
 function pageUrl(path, q = {}) {
@@ -1002,7 +1002,7 @@ function vHome() {
     const latest = S.items.filter(it => !S.site || String(siteOf(it.location_id)?.id) === String(S.site)).slice(0, 6);
     const nTrip = tripEntries().length;
     const tile = (icon, label, attrs) => /^href=/.test(attrs) ? `<a class="tile" ${attrs}>${icon}<span>${label}</span></a>` : `<button class="tile" ${attrs}>${icon}<span>${label}</span></button>`;
-    body = `${favChips()}${remBlock()}${seasonBlock()}
+    body = `${favChips()}${dropBlock()}${remBlock()}${seasonBlock()}
       ${loansCard()}
       ${nTrip ? `<a class="card" href="#trip" style="text-decoration:none"><div class="thumb">${I.truck}</div><div class="col grow" style="gap:2px"><b>Listă de drum: ${nTrip}</b><span class="muted small ln">De dus sau de adus între casă, Keller și hală</span></div></a>` : ''}
       ${alreadyBlock()}
@@ -1287,6 +1287,7 @@ function homeMenu() {
   return [mRow(I.table, 'Toate obiectele, într-un tabel', 'href="#toate"'), mRow(I.swap, 'Împrumuturi' + (loans().length ? ` (${loans().length})` : ''), 'href="#imprumut"'),
     mRow(I.trash, 'Coș de gunoi' + (S.trash.length ? ` (${S.trash.length})` : ''), 'href="#cos"'),
     mRow(I.grid, 'Plan de cutii', 'data-act="plan"'), mRow(I.bell, 'Mementouri pe telefon', 'href="#notify"'),
+    mRow(I.cam, 'Las un lucru (cu poză)', 'data-act="dr-try"'), mRow(I.pin, 'Lucruri lăsate de alții', 'href="#predare"'),
     ...sites().map(st => mRow(I.cube, 'Vedere 3D: ' + esc(st.name), `href="#view3d/${esc(st.id)}"`)),
     mRow(I.print, 'Etichete noi, goale', 'data-act="print-blank"'),
     standalone() || onTailnet() ? '' : mRow(I.phone, 'Pe telefon, și fără semnal', 'href="#phone"'),
@@ -1346,7 +1347,7 @@ const condRow = it => `<div class="cond-row"><a href="#item/${esc(it.id)}" class
   <select data-act="cond-set" data-id="${esc(it.id)}" aria-label="Starea: ${esc(it.name)}">${S.conditions.map(([v, t]) => `<option value="${esc(v)}" ${(it.cond || '') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
   <input data-act="cond-note" data-id="${esc(it.id)}" value="${esc(it.cond_note || '')}" placeholder="ce are, ce lipsește" aria-label="Ce are sau ce lipsește: ${esc(it.name)}" autocomplete="off"></div>`;
 // photos in a row: each photo a new thing (or paper) in this place; the AI names and fills them in the background
-const PLACEHOLDER = /^(Act nou, de citit|Lucru nou, de recunoscut)$/;
+const PLACEHOLDER = /^(Act nou, de citit|Lucru nou, de recunoscut|Lăsat de .+)$/;   // 1.5.15: left by someone, not named yet
 async function burstAdd(lid) {
   const l = loc(lid); if (!l) return;
   const docs = isDocPlace(l);
@@ -2204,7 +2205,7 @@ function vItem(id) {
       actBtn(I.move, 'Mută', `data-act="i-move" data-id="${iid}"`),
       task ? '' : actBtn(it.out_note ? I.back_in : I.out, it.out_note ? 'L-am pus înapoi' : 'Am scos-o', `data-act="i-out" data-id="${iid}"`, it.out_note ? 'on' : ''),
       moreBtn('item', it.id)])}
-    ${loanOf(it) ? loanBanner(it) : it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
+    ${dropBanner(it)}${loanOf(it) ? loanBanner(it) : it.out_note ? `<div class="out">Scos · ${esc(it.out_note)}</div>` : ''}
     ${twinsBlock(it)}${stockRow(it)}${it.kind === 'medicament' ? packsCard(it) : openedRow(it)}
     ${it.trip_to ? `<div class="row"><div class="grow small">Pe lista de drum: du în <b>${esc(pathOf(it.trip_to))}</b></div><button class="chip" data-act="trip-rm" data-k="item" data-id="${iid}">Scoate</button></div>` : ''}
     ${PLACEHOLDER.test(it.name) && it.photo && !pagesHidden().has(String(it.id)) ? `<button class="btn" data-act="i-reread" data-id="${iid}">${I.ai} Citește din nou cu AI</button>` : ''}
@@ -2957,6 +2958,125 @@ function vNotify() {
     <div class="label">Acum în listă</div>${(S.reminders || []).map(remCard).join('') || '<div class="muted small">Nimic de făcut.</div>'}`;
 }
 
+// ---------------- 1.5.15: „Las un lucru”: someone leaves a thing in one of a few spots, the one who puts things away is told ----------------
+// Whoever does not want to look for a thing's place reads the label with the phone's camera: this screen opens, they
+// photograph the thing and tap where they left it.
+const DROP_DEFAULT = ['Bucătărie', 'Birou', 'Hol'];
+const dropOf = id => { const d = S.drop?.items?.[String(id)], it = itemOf(id); return d && it && String(it.location_id) === String(d.spot) ? d : null; };
+const dropWaiting = () => Object.keys(S.drop?.items || {}).map(itemOf).filter(it => it && dropOf(it.id)).sort((a, b) => dropOf(b.id).at - dropOf(a.id).at);
+const dropSpotName = id => placeTitle(loc(id)) || S.drop?.spots.find(s => String(s.id) === String(id))?.name || '';
+function atText(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000), t = d.toLocaleTimeString('ro-RO', { hour: '2-digit', minute: '2-digit' });
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts * 1000).setHours(0, 0, 0, 0)) / 864e5);
+  return days === 0 ? 'azi la ' + t : days === 1 ? 'ieri la ' + t : d.toLocaleDateString('ro-RO', { day: 'numeric', month: 'numeric' }) + ', ' + t;
+}
+// a thing left: where it is now, the place the AI proposes, and the two buttons
+function dropRow(it) {
+  const d = dropOf(it.id), to = d.sugg && loc(d.sugg), iid = esc(it.id);
+  return `<div class="card drop-row" style="cursor:default;align-items:flex-start">
+    <a href="#item/${iid}" aria-label="${esc(it.name)}">${itemThumb(it)}</a>
+    <div class="col grow" style="gap:4px;min-width:0">
+      <a href="#item/${iid}" style="color:inherit;text-decoration:none"><b>${esc(it.name)}</b></a>
+      <span class="muted small">${esc(d.by || 'Cineva')} l-a lăsat ${esc(atText(d.at))} · ${esc(dropSpotName(d.spot))}</span>
+      ${d.note ? `<span class="small">„${esc(d.note)}”</span>` : ''}
+      ${to ? `<span class="small">Locul propus: <b>${to.code ? esc(to.code) + ' ' : ''}${esc(placeTitle(to))}</b>${pathOf(to.parent_id) ? ` <span class="muted">· ${esc(pathOf(to.parent_id))}</span>` : ''}</span>`
+        : PLACEHOLDER.test(it.name) && S.ai ? '<span class="muted small">AI-ul se uită la poză…</span>' : ''}
+      <div class="row" style="gap:6px;flex-wrap:wrap">${to ? `<button class="chip pri" data-act="dr-put" data-id="${iid}">${I.check} Pus acolo</button>` : ''}<button class="chip" data-act="i-move" data-id="${iid}">${I.move} ${to ? 'Alt loc' : 'Aleg locul'}</button></div>
+    </div></div>`;
+}
+// on the first page: for the one who puts things away, what waits; for the others, the button that opens the screen to leave one
+function dropBlock() {
+  const dr = S.drop; if (!dr?.spots?.length) return '';
+  if (!dr.recv_me) return `<button class="btn pri drop-home" data-act="dr-try">${I.cam}<span>Las un lucru${dr.recv_name ? `, îi spun lui ${esc(dr.recv_name)}` : ''}</span></button>`;
+  const list = dropWaiting(); if (!list.length) return '';
+  return `<h2>De pus la loc (${list.length})</h2>${list.map(dropRow).join('')}`;
+}
+// on the page of a thing left
+function dropBanner(it) {
+  const d = dropOf(it.id); if (!d) return '';
+  const to = d.sugg && loc(d.sugg);
+  return `<div class="sugg"><div class="label" style="color:var(--acc)">De pus la loc</div>
+    <div class="small">${esc(d.by || 'Cineva')} l-a lăsat ${esc(atText(d.at))}${d.note ? `: „${esc(d.note)}”` : ''}.</div>
+    ${to ? `<div class="small">Locul propus: <b>${to.code ? esc(to.code) + ' ' : ''}${esc(placeTitle(to))}</b>${pathOf(to.parent_id) ? ` <span class="muted">· ${esc(pathOf(to.parent_id))}</span>` : ''}${d.why ? `<br><span class="muted">${esc(d.why)}</span>` : ''}</div>` : ''}
+    <div class="grid2">${to ? `<button class="btn pri" data-act="dr-put" data-id="${esc(it.id)}">${I.check} Pus acolo</button>` : ''}<button class="btn" data-act="i-move" data-id="${esc(it.id)}">${I.move} ${to ? 'Alt loc' : 'Aleg locul'}</button></div></div>`;
+}
+// the screen of the one who leaves it: the photo, then one big button for each spot
+function vDrop() {
+  const dr = S.drop, t = (S.dropTake ||= {});
+  const head = `<div class="row">${backBtn('#')}<h2 class="grow">Las un lucru</h2></div>`;
+  if (!dr) return head + (S.online ? spinner('Încarc…') : '<div class="muted">Fără semnal acum. Încearcă din nou când ai net.</div>');
+  if (!dr.spots.length) return head + `<div class="sugg"><b>Încă nu sunt alese locurile.</b><div class="small">${dr.recv_name ? esc(dr.recv_name) + ' le alege' : 'Le alegi'} la Setări › „Lucruri lăsate de alții”.</div></div>
+    <a class="btn" href="#predare">Aleg locurile</a>`;
+  if (t.done) return head + `<div class="drop-ok" role="status">${I.check}<b>Gata!</b><span>${dr.recv_name && !dr.recv_me ? `I-am spus lui ${esc(dr.recv_name)}.` : 'E notat: îl găsești la „De pus la loc”.'}</span>${t.done.spot ? `<span class="muted">L-ai lăsat: ${esc(t.done.spot)}</span>` : ''}</div>
+    <div class="grid2"><button class="btn pri" data-act="dr-again">${I.cam} Încă un lucru</button><a class="btn" href="#">Închide</a></div>`;
+  if (!t.url) {
+    if (!t.asked) { t.asked = true; setTimeout(dropShoot, 60); }
+    return head + `<div class="muted">Fă o poză lucrului, apoi apeși unde l-ai lăsat. Atât.</div>
+      <button class="btn pri drop-big" data-act="dr-shoot">${I.cam} Fă poza</button>`;
+  }
+  return head + `<img class="drop-photo" src="${esc(t.url)}" alt="Poza lucrului">
+    <div class="row"><h2 class="grow" style="margin:0">Unde îl lași?</h2><button class="chip" data-act="dr-shoot">${I.cam} Altă poză</button></div>
+    ${t.sending ? spinner('Trimit…') : `<div class="drop-spots">${dr.spots.map(s => `<button class="btn drop-spot" data-act="dr-spot" data-id="${esc(s.id)}">${I.pin}<span class="col" style="gap:0;align-items:flex-start;text-align:left"><b>${esc(s.name)}</b>${s.where ? `<span class="muted small">${esc(s.where)}</span>` : ''}</span></button>`).join('')}</div>`}
+    <label class="f">Notă, dacă vrei<input id="dr-note" value="${esc(t.note || '')}" placeholder="ex. e de dus la reparat" autocomplete="off" maxlength="200"></label>
+    ${t.err ? `<div class="sugg warn small" role="alert">${esc(t.err)}</div>` : ''}`;
+}
+async function dropShoot() {
+  if (location.hash !== '#las') return;
+  const f = await camera('photo', 'Fotografiază lucrul pe care îl lași');
+  if (!f || f === 'skip' || location.hash !== '#las') { render(); return; }
+  const t = (S.dropTake ||= {});
+  if (t.url) URL.revokeObjectURL(t.url);
+  t.blob = await shrink(f, 1600); t.url = URL.createObjectURL(t.blob); t.cid = uid(); t.err = ''; t.asked = true; render();
+}
+async function dropSend(spot) {
+  const t = S.dropTake, dr = S.drop; if (!t?.blob || t.sending || !dr) return;
+  t.note = ($('#dr-note')?.value || '').trim(); t.sending = true; t.err = ''; render();
+  try {
+    const fd = new FormData(); fd.append('data', JSON.stringify({ spot: +spot, note: t.note, client_id: t.cid })); fd.append('photo', t.blob, 'p.jpg');
+    await api('api/drop/item', { method: 'POST', body: fd });
+    URL.revokeObjectURL(t.url);
+    S.dropTake = { asked: true, done: { spot: dr.spots.find(s => String(s.id) === String(spot))?.name || '' } };
+    render(); loadSnapshot().then(bgRender);
+  } catch (e) {
+    t.sending = false; t.err = e.status ? e.message : 'Nu am semnal acum. Apasă din nou pe loc când ai net: poza rămâne aici.'; render();
+  }
+}
+function openDrop() { if (S.dropTake?.url) URL.revokeObjectURL(S.dropTake.url); S.dropTake = {}; if (location.hash === '#las') render(); else location.hash = '#las'; }
+// the settings of the one who puts things away: the spots, who is told, the label to print
+function vDropSet() {
+  const dr = S.drop, head = `<div class="row">${backBtn('#settings')}<h2 class="grow">Lucruri lăsate de alții</h2>${statusPill()}</div>`;
+  if (!dr) return head + spinner('Încarc…');
+  if (!S.qrAsked && S.online) { S.qrAsked = true; api('api/qr').then(r => { S.qr = r; if (location.hash === '#predare') render(); }).catch(() => { S.qrAsked = false; }); }
+  const n = S.notify; if (!n && S.online && dr.recv_me) loadNotify();
+  const casa = siteBy('casa') || sites()[0], list = dropWaiting();
+  const mine = n?.available ? n.phones.filter(p => n.targets.length ? n.targets.includes(p.service) : p.user_id && p.user_id === S.meProfile) : [];
+  const phone = !dr.recv_me || !n ? '' : !n.available ? '<div class="muted small">Home Assistant nu-mi spune ce telefoane sunt: notificarea nu poate pleca acum.</div>'
+    : mine.length ? `<a href="#notify" class="muted small" style="text-decoration:none">Vine pe: ${esc(mine.map(p => p.label).join(', '))} · schimbă</a>`
+      : '<a href="#notify" class="small" style="color:var(--acc);font-weight:600">Alege telefonul pe care vine (Mementouri pe telefon)</a>';
+  return head + `<div class="muted small">Cine nu vrea să caute locul unui lucru scanează eticheta „Las un lucru” cu camera telefonului, face o poză și apasă unde l-a lăsat.
+      ${dr.recv_me || !dr.recv_name ? 'Tu primești' : esc(dr.recv_name) + ' primește'} pe telefon poza și locul propus de AI, și îl pune la loc când are timp. Până atunci, căutarea și Jarvis îl găsesc unde a fost lăsat.</div>
+    <div class="label">Unde se lasă (cel mult 4)</div>
+    ${dr.spots.map(s => `<div class="card" style="cursor:default">${I.pin}<div class="col grow" style="gap:0"><b>${esc(s.name)}</b>${s.where ? `<span class="muted small">${esc(s.where)}</span>` : ''}</div><button class="chip" data-act="dr-rm" data-id="${esc(s.id)}" aria-label="Scoate ${esc(s.name)}">Scoate</button></div>`).join('')}
+    ${!dr.spots.length && casa ? `<button class="btn pri" data-act="dr-make" data-id="${esc(casa.id)}">${I.plus} Fă-le în ${esc(casa.name)}: ${DROP_DEFAULT.join(', ')}</button>` : ''}
+    ${dr.spots.length < 4 ? `<button class="btn" data-act="dr-add">${I.plus} ${dr.spots.length ? 'Adaugă un loc' : 'Aleg eu locurile'}</button>` : ''}
+    <div class="label">Cine primește</div>
+    <div class="row"><div class="grow small">${dr.recv_name ? (dr.recv_me ? '<b>Tu</b>' : '<b>' + esc(dr.recv_name) + '</b>') : 'Nimeni încă: cine alege locurile primește.'}</div>${dr.recv_me || !dr.spots.length ? '' : '<button class="chip" data-act="dr-me">Le primesc eu</button>'}</div>
+    ${phone}
+    <div class="label">Eticheta</div>
+    <button class="btn" data-act="dr-print">${I.print} Tipărește eticheta „Las un lucru”</button>
+    ${S.qr?.mode === 'code' ? '<div class="sugg warn small">Codul QR e pus pe „Doar codul”: camera telefonului nu-l deschide. La Setări › „Codul QR de pe etichete” alege „Camera telefonului”, apoi tipărește eticheta.</div>' : ''}
+    <div class="muted small">O lipești unde se lasă lucrurile (pe frigider, lângă ușa de la intrare). Cine o scanează are nevoie de contul lui în Home Assistant și de aplicația Home Assistant pe telefon. Prima dată, telefonul cere „Afișare peste alte aplicații”: apasă „Permite”.</div>
+    <button class="btn" data-act="dr-try">${I.cam} Încearcă tu</button>
+    ${list.length ? `<h2>De pus la loc (${list.length})</h2>${list.map(dropRow).join('')}` : ''}`;
+}
+async function dropSave(spots, more = {}) {
+  try {
+    const r = await api('api/drop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ spots: spots.map(Number), ...more }) });
+    useSnapshot(r.snapshot); await idb.set('snapshot', r.snapshot); await reapplyQueue(); render(); return true;
+  } catch (e) { toast(e.status ? e.message : 'Fără semnal acum. Locurile se aleg cu net.'); return false; }
+}
+
 // the places of each location as a tree: the first level shown, the rest opened with the arrow (remembered)
 const treeOpen = new Set(JSON.parse(localStorage.getItem('treeOpen') || '[]'));
 function vPlaces() {
@@ -3618,9 +3738,10 @@ function vSettings() {
     <div class="label">Liste</div>
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
+    <a class="btn" href="#predare">${I.pin} Lucruri lăsate de alții${dropWaiting().length ? ` (${dropWaiting().length} de pus la loc)` : ''}</a>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
-    <div class="muted small" style="text-align:center">Inventar 1.5.8</div>`;
+    <div class="muted small" style="text-align:center">Inventar${S.ver ? ' ' + esc(S.ver) : ''}</div>`;
 }
 // 1.5: what the QR on new labels holds. Labels printed before keep working with „Scanează”.
 const QR_HELP = {
@@ -3673,6 +3794,8 @@ function render() {
   else if (h === '#cars') html = vCars();
   else if (h.startsWith('#car-edit/')) html = vCarEdit(decodeURIComponent(h.slice(10)));
   else if (h === '#notify') html = vNotify();
+  else if (h === '#las') html = vDrop();
+  else if (h === '#predare') html = vDropSet();
   else if (h === '#settings') html = vSettings();
   else if (h.startsWith('#place/')) html = vPlace(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#product/')) html = vProduct(decodeURIComponent(h.slice(9)));
@@ -3701,7 +3824,7 @@ function render() {
   if (folds) document.querySelectorAll('#view details').forEach(d => { if (folds.has(fkey(d))) d.open = folds.get(fkey(d)); });
   shownHash = h;
   document.body.classList.toggle('wide', /^(#?$|#places$|#cars$|#trip$|#pick$|#loc\/|#view3d\/|#acte|#stari$|#doclink$|#ordine$|#mutari$|#cos$|#imprumut$|#toate$)/.test(h));   // lists: two columns on a PC
-  $('#bar').style.display = ['#new', '#pick', '#scanres', '#triage', '#plan'].includes(h) || h.startsWith('#car-edit/') || h.startsWith('#place/') || h.startsWith('#task/') ? 'none' : '';
+  $('#bar').style.display = ['#new', '#pick', '#scanres', '#triage', '#plan', '#las'].includes(h) || h.startsWith('#car-edit/') || h.startsWith('#place/') || h.startsWith('#task/') ? 'none' : '';
   // keep the cursor where it was while typing
   let el = null;
   if (fid) el = document.getElementById(fid);
@@ -3987,12 +4110,13 @@ function nextCode(parentId) {
 // 1.5: the code on any label: INV:C-01, a Home Assistant tag link (…/tag/inv-C-01), an address of the app (…/cod/C-01) or C-01
 function codeOf(raw) {
   const s = String(raw || '').trim();
-  const m = s.match(/\/tag\/inv-([A-Za-z]{1,3}-\d{1,4})\/?$/i) || s.match(/[/#]cod\/([A-Za-z]{1,3}-\d{1,4})\/?$/i) || s.match(/^(?:INV:)?([A-Za-z]{1,3}-\d{1,4})$/i);
+  const m = s.match(/\/tag\/inv-([A-Za-z]{1,3}-\d{1,4}|LAS)\/?$/i) || s.match(/[/#]cod\/([A-Za-z]{1,3}-\d{1,4}|LAS)\/?$/i) || s.match(/^(?:INV:)?([A-Za-z]{1,3}-\d{1,4}|LAS)$/i);   // 1.5.15: LAS = „Las un lucru”
   return m ? m[1].toUpperCase() : null;
 }
 async function scanCode(after, raw) {
   const code = raw ?? await camera('qr', 'Îndreaptă camera spre eticheta QR'); if (!code) return null;
   const c = codeOf(code) || code.replace(/^INV:/i, '').trim().toUpperCase();
+  if (c === 'LAS') { openDrop(); return null; }   // 1.5.15: the label „Las un lucru”
   const l = S.locations.find(x => (x.code || '').toUpperCase() === c || x.nfc === code);
   if (l) return l;
   const m = c.match(/^([A-Z]{1,3})-(\d{1,4})$/);
@@ -5492,6 +5616,27 @@ document.addEventListener('click', async e => {
     case 'tire-ok': { const t = itemOf(id); if (t && await sure(`„${t.name}” sunt permise la mașină?`, 'Da, sunt permise', { text: 'Nu te mai întreb de mărimea lor. Poți schimba la „Tip, stare, mărime” pe pagina setului.' })) await enqueue({ t: 'patch', id: t.id, data: { kind: 'roti', extra: { ...(t.extra || {}), size_ok: true } } }); break; }
     case 'qr-mode': if (id === 'ha' && S.qr?.mode !== 'ha') { S.qr = { ...S.qr, mode: 'ha' }; render(); } else await saveQr(id); break;
     case 'qr-save': await saveQr('ha'); break;
+    case 'dr-try': openDrop(); break;
+    case 'dr-shoot': await dropShoot(); break;
+    case 'dr-spot': await dropSend(id); break;
+    case 'dr-again': openDrop(); break;
+    case 'dr-make': await dropSave((S.drop?.spots || []).map(x => x.id), { make: DROP_DEFAULT, parent: +id }); break;
+    case 'dr-rm': await dropSave((S.drop?.spots || []).map(x => x.id).filter(x => String(x) !== String(id))); break;
+    case 'dr-me': await dropSave((S.drop?.spots || []).map(x => x.id)); break;
+    case 'dr-add': {
+      const have = (S.drop?.spots || []).map(x => String(x.id));
+      openPicker({ back: '#predare', title: 'Unde se lasă lucrurile?', exclude: have, onOk: async lid => {
+        location.hash = '#predare';
+        if (String(lid).startsWith('tmp-')) return toast('Locul nou se salvează întâi: alege-l din nou peste câteva secunde.', 4000);
+        await dropSave([...have, lid]);
+      } });
+      break;
+    }
+    case 'dr-print': InvPrint.open([{ code: 'LAS', title: 'Las un lucru', sub: 'Scanează-mă' }], { sheet: () => pageUrl('labels', { codes: 'LAS' }) }); break;
+    case 'dr-put': {
+      const it = itemOf(id), d = dropOf(id), to = d && loc(d.sugg); if (!it || !to) break;
+      await enqueue({ t: 'patch', id: it.id, data: { location_id: to.id, out_note: '' } }); toast(`Pus în ${placeTitle(to)}`); break;
+    }
     case 'nt-save': try { await api('api/notify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets: S.notify.targets }) }); toast(S.notify.targets.length ? 'Salvat' : 'Salvat: nu mai trimit pe niciun telefon'); } catch (err) { toast(err.message); } break;
     case 'nt-test': try { await api('api/notify/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targets: S.notify.targets }) }); toast('Trimis. Uită-te pe telefon.'); } catch (err) { toast(err.message); } break;
   }
