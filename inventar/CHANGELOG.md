@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.14
+
+- „Dosar nou” la „Acte și dosare” (și „+ Dosar nou” lângă „Dosare” sau pe pagina
+  sertarului cu dosare): scrii numele, alegi unde stă și tipărești eticheta pe
+  loc. Pe etichetă: numele, ce e în dosar și unde îi e locul, cu codul QR.
+  Un nume pe care îl ai deja întreabă dacă e continuarea lui („Facturi 2”).
+- „Adaugă” sus la „Locuri și cutii”: alegi ce adaugi (obiect, borcan, cutie,
+  plasă, husă, dosar, raft sau sertar într-un dulap, dulap, raft deschis, loc
+  fără etichetă, idee pentru mașină). Cutia: ce pui în ea, unde stă, eticheta.
+- Obiect direct în locație (o bicicletă la hală): „Unde exact?” („în stânga”,
+  „lângă ușă”) face un loc fără etichetă acolo, „Hală › În stânga”, unde stau
+  împreună toate lucrurile puse la fel. Merge la obiect nou și la „Mută”.
+- Un dosar făcut din formular („Cutie, loc” › Dosar) arată și el „Tipărește
+  eticheta”; „Răsfoiește” fără niciun dosar te duce direct la dosarul nou.
+
 ## 1.5.13
 
 - „Filmează” arată acum ca o cameră video: butonul de jos e roșu, iar cât

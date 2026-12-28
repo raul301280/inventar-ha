@@ -209,6 +209,20 @@ vezi și când l-ai folosit ultima dată și de câte ori în ultimele 6 luni. L
 În „Locuri și cutii” fiecare locație (Casă, Keller, Hală, Garaj) are locurile ei,
 unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
 
+- **Adaugă:** butonul de sus din „Locuri și cutii” întreabă ce adaugi: un obiect,
+  un borcan, o cutie, o plasă, o husă, un dosar, un raft sau un sertar într-un
+  dulap, un dulap, un raft deschis, un loc fără etichetă (un colț, un perete) sau
+  o idee pentru mașină. La cutie, plasă și husă scrii ce pui în ea și alegi unde
+  stă; codul îl primește singură, iar „Tipărește eticheta” scoate eticheta pe
+  loc. La raft și sertar alegi dulapul; eticheta lui (de lipit pe dinăuntru) iese
+  la fel. Dulapul și raftul deschis au formularul lor, cu rafturile și sertarele.
+- **Obiect fără cutie:** o bicicletă, schiurile, o scară stau direct în locație
+  („Direct în Hală”) sau într-o cameră. Atunci aplicația întreabă „Unde exact?”:
+  scrii „în stânga” sau „lângă ușă” (sau atingi un loc scris deja acolo). Se face
+  un loc fără etichetă, „Hală › În stânga”, și toate lucrurile puse la fel stau
+  împreună acolo. La un obiect nou, „Unde exact?” e și sub locul ales; la „Mută”
+  întreabă la fel. „Nu contează” îl lasă direct în locație.
+
 - **Dulap sau raft cu niveluri:** la „Loc nou” alegi Dulap (sau Raft) și scrii
   câte rafturi și sertare are; se fac singure, numărate de sus (dulap) sau de jos
   (raft). Apoi, din „⋯ Mai mult”, „Poză la loc” pentru tot dulapul și „Poze la
@@ -290,8 +304,15 @@ unele în altele: cameră › dulap › raft › cutie › cutie mai mică.
 
 ## Acte și dosare
 
-Dulapul cu acte: dulap › raft sau sertar › dosar (biblioraft). Pe pagina
-dosarului apeși **„Răsfoiește”**: camera rămâne deschisă deasupra dosarului.
+Dulapul cu acte: dulap › raft sau sertar › dosar (biblioraft). Un dosar nou:
+**„Dosar nou”** la „Acte și dosare” (sau „+ Dosar nou” lângă „Dosare”, ori pe
+pagina sertarului în care stau dosarele). Îi scrii numele (ce acte ții în el),
+alegi unde stă (un sertar, un raft, o cutie, sau direct în locație dacă nu știi
+încă) și apeși „Tipărește eticheta”: pe ea scrie numele, ce e în dosar și unde îi
+e locul, cu codul QR. Codul îl primește când tipărești eticheta; o lipești pe
+cotor. Un nume pe care îl ai deja întreabă dacă e continuarea lui („Facturi 2”).
+
+Pe pagina dosarului apeși **„Răsfoiește”**: camera rămâne deschisă deasupra dosarului.
 Ține telefonul deasupra foii (la un biblioraft deschis, deasupra paginii din
 dreapta), cu toată foaia în cadru. Când foaia stă nemișcată, aplicația face
 singură poza, cu un bip, iar tu întorci foaia. O poză neclară o face din nou

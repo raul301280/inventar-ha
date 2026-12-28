@@ -294,6 +294,7 @@ async function flush() {
     // a screen showing a temporary id now has a real one
     const m = route.match(/^#(loc|item|front)\/(tmp-.+)$/);
     if (S.front) { if (idmap[S.front.id]) S.front.id = String(idmap[S.front.id]); S.front.cols.forEach(c => c.forEach(f => { if (f.id && idmap[f.id]) f.id = idmap[f.id]; })); }
+    if (S.pending?.target && idmap[S.pending.target]) S.pending.target = String(idmap[S.pending.target]);   // 1.5.14: „Hală › În stânga”, made while the form is open
     if (m && idmap[m[2]] && (m[1] === 'loc' || m[1] === 'front')) location.hash = `#${m[1]}/${idmap[m[2]]}`;
     else if (m && m[1] === 'item') { const it = S.items.find(i => 'tmp-' + i.client_id === m[2]); if (it) location.hash = '#item/' + it.id; }
     bgRender();
@@ -1126,13 +1127,14 @@ function vNew() {
     <label class="f">Set (lucruri care merg împreună, opțional)<input id="p-set" value="${esc(p.set || '')}" placeholder="ex. Bormașină Bosch 18V"></label>
     <label class="f">De ținut minte (opțional)<input id="p-note" value="${esc(p.note || '')}" placeholder="ex. lipsește un burghiu" autocomplete="off"></label>
     ${p.loading ? '' : detailsBox(p, 'p')}`}
-    ${chosen ? `<div class="sugg"><div class="label">Ai ales</div><div class="row">${codeBadge(chosen, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(chosen))}</b><span class="muted small">${esc(pathOf(chosen.parent_id))}</span></div></div></div>`
+    ${chosen ? `<div class="sugg"><div class="label">Ai ales</div><div class="row">${codeBadge(chosen, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(chosen))}</b><span class="muted small">${esc(pathOf(chosen.parent_id))}</span></div></div>
+        ${SPOT_KINDS.includes(chosen.kind) ? `<div class="chips"><button class="chip" data-act="p-spot">${I.pin} Unde exact? (în stânga, lângă ușă…)</button></div>` : ''}</div>`
       : nbPick ? `<div class="sugg"><div class="label">Ai ales</div><div class="row"><span class="code" style="background:#6B7178">NOUĂ</span><div class="col grow" style="gap:2px"><b>Cutie nouă: ${esc(p.new_box.theme)}</b><span class="muted small">${esc(nbPar ? 'în ' + pathOf(nbPar.id) : '')}</span></div></div>
         <div class="small">O fac când salvezi${nbPar || S.site ? `, cu eticheta ${esc(nextCode(nbPar ? nbPar.id : S.site))}` : ''}. Pune lucrul în ea și lipește-i eticheta.</div><div class="chips"><button class="chip" data-act="p-nbundo">Fără cutie nouă</button></div></div>`
       : tl ? `<div class="sugg"><div class="label" style="color:var(--acc)">Îți propun</div><div class="row">${codeBadge(tl, true)}<div class="col" style="gap:2px"><b>${esc(placeTitle(tl))}</b><span class="muted small">${esc(pathOf(tl.parent_id))}</span></div></div><div class="small">${esc(top.reason || '')}</div></div>` : ''}
     ${!chosen && !nbPick && others.length ? `<div class="label">Sau</div>${others.map(l => locCard(l, 'p-target')).join('')}` : ''}
     ${!chosen && !nbPick && p.new_box ? newBoxCard(p.new_box) : ''}
-    <div class="grid2"><button class="btn" data-act="pick">Altă cutie / locație</button><button class="btn pri" data-act="p-save" ${target || nbPick ? '' : 'disabled'}>${target ? 'Pune în ' + esc(target.code || target.name) : nbPick ? 'Pune în cutia nouă' : 'Alege unde'}</button></div>`;
+    <div class="grid2"><button class="btn" data-act="pick">Altă cutie / locație</button><button class="btn pri" data-act="p-save" ${target || nbPick ? '' : 'disabled'}>${target ? (target.kind === 'zone' ? 'Salvează aici' : 'Pune în ' + esc(SPOT_KINDS.includes(target.kind) ? target.name : target.code || target.name)) : nbPick ? 'Pune în cutia nouă' : 'Alege unde'}</button></div>`;
 }
 
 // what can be saved from a pile: the things kept and named, and whether each of them has a place
@@ -1276,7 +1278,7 @@ function vLoc(id) {
       ${rackHtml(l)}<div class="muted small">${esc(rackLegend(l))}</div>` : ''}
     ${stack.length || (unit && !front.length && !bays.length) ? `<div class="row"><h2 class="grow">${levelWordPl}</h2>${levelChips}</div>
       ${stack.length ? `<div class="stack ${l.kind}">${stack.map(stackRow).join('')}</div>` : `<div class="muted small">${shelfy(l) ? 'Niciun raft încă.' : 'Niciun nivel încă.'}${l.kind === 'cupboard' ? ` Are uși cu sertare în spate sau o vitrină? <a href="#front/${lid}">Desenează-l din față</a>.` : ''}</div>`}` : ''}
-    ${sel ? selBlock(l, items, other) : `${other.length ? `<h2>Conține <span class="muted small">${other.length}</span></h2><div class="cards">${other.map(k => locCard(k, null, { path: false })).join('')}</div>` : ''}
+    ${sel ? selBlock(l, items, other) : `${other.length ? `<div class="row"><h2 class="grow">Conține <span class="muted small">${other.length}</span></h2>${other.some(k => k.kind === 'folder') ? `<button class="chip" data-act="l-folder" data-id="${lid}">${I.plus} Dosar nou</button>` : ''}</div><div class="cards">${other.map(k => locCard(k, null, { path: false })).join('')}</div>` : ''}
     ${items.length ? `<div class="row"><h2 class="grow">${docs ? 'Acte' : 'Obiecte'} <span class="muted small">${items.length}</span></h2><button class="chip ${condMode ? 'on' : ''}" data-act="cond-mode" data-id="${lid}">${condMode ? 'Gata cu stările' : 'Stare la fiecare'}</button></div>
       ${condMode ? `<div class="list">${items.map(condRow).join('')}</div>` : `<div class="cards">${items.map(it => itemCard(it, '', { here: true })).join('')}</div>`}` : stack.length || other.length || front.length || bays.length ? '' : `<div class="muted">${docs ? 'Niciun act încă.' : FEM.has(l.kind) ? 'Goală încă.' : 'Gol încă.'}</div>`}`}`;
 }
@@ -1553,6 +1555,101 @@ async function newFolder(name, prev = null, parent) {
   await enqueue({ t: 'loc', data: { tmp_id: tmp, kind: 'folder', name, parent_id: pid ?? null, extra: prev != null ? { prev } : {} } }, () => { });
   return tmp;
 }
+// 1.5.14: „Dosar nou” on the page of acts: its name, where it stands, then its label for the spine.
+// The same name again: the continuation of that folder („Facturi 2”), or another folder with the same name.
+// parent: made on the page of the drawer it goes in, so it is not asked where it stands
+async function folderNew({ why = '', parent } = {}) {
+  let name = await askName('Cum se numește dosarul nou?', (why ? why + ' ' : '') + 'Scrie ce acte ții în el: Facturi, Bancă, Asigurări, Mașina…');
+  if (!name) return null;
+  let prev = null;
+  const same = S.locations.find(l => l.kind === 'folder' && norm(l.name) === norm(name));
+  if (same) {
+    let last = same; for (let i = 0; i < 50 && nextFolder(last); i++) last = nextFolder(last);
+    const c = await choose(`Ai deja dosarul „${placeTitle(same)}”${same.parent_id ? `, în ${pathOf(same.parent_id)}` : ''}.`,
+      [['cont', `„${contName(last.name)}”, continuarea lui`], ['same', `Alt dosar, tot „${name}”`]], 'S-a umplut? Fă continuarea: hârtiile noi de acel fel merg apoi în ea.');
+    if (!c) return null;
+    if (c === 'cont') { prev = last.id; name = contName(last.name); }
+  }
+  const near = prev != null && loc(prev)?.parent_id != null ? [String(loc(prev).parent_id)] : [];
+  const pid = parent !== undefined ? parent : await pickPlace({ title: `Unde stă dosarul „${name}”?`, containersOnly: true, allowSite: true, prefer: [...near, ...folderHomes()] });
+  if (pid == null) return null;
+  const id = await newFolder(name, prev, pid);
+  location.hash = '#loc/' + id; render();
+  toastAction(`Dosarul „${name}” e gata`, 'Tipărește eticheta', () => placeLabel(id), 15000);
+  return id;
+}
+// a name typed in a sheet: asked again when it is empty; null when he gives up
+async function askName(q, text, ok = 'Mai departe') {
+  for (;;) {
+    const v = await ask(q, '', { text, ok });
+    if (v == null) return null;
+    const s = v.trim().replace(/\s+/g, ' ').slice(0, 80); if (s) return s;
+    toast('Scrie un nume');
+  }
+}
+// 1.5.14: „Adaugă” on „Locuri și cutii”: every kind of thing, each the simple way
+function addMenu() {
+  menuSheet('Ce adaugi?', [
+    mRow(I.cam, 'Un obiect: cu poză sau scris', 'data-go="add"'),
+    mRow(ico(ITEM_ICONS.jar[1]), 'Un borcan, ceva de mâncare', 'data-act="add-jar"'),
+    mRow(I.box, 'O cutie, cu etichetă', 'data-act="add-place" data-k="box"'),
+    mRow(I.bag, 'O plasă sau un sac', 'data-act="add-place" data-k="bag"'),
+    mRow(I.case, 'O husă sau o geantă', 'data-act="add-place" data-k="case"'),
+    mRow(I.folder, 'Un dosar, pentru acte', 'data-act="doc-folder"'),
+    mRow(I.drawer, 'Un raft sau un sertar, într-un dulap', 'data-act="add-level"'),
+    mRow(I.cupboard, 'Un dulap', 'data-act="add-place" data-k="cupboard"'),
+    mRow(I.shelf, 'Un raft deschis, de sine stătător', 'data-act="add-place" data-k="shelf"'),
+    mRow(I.zone, 'Un loc fără etichetă: un colț, un perete', 'data-act="add-place" data-k="zone"'),
+    cars().length ? mRow(I.bulb, 'O idee pentru mașină', 'data-act="add-idea"') : ''].join(''));
+}
+// a box, a bag or a case: what goes in it, where it stands, then its label; a spot without a label: its name and where it is
+const ADD_WHAT = { box: ['Ce pui în cutia nouă?', 'De exemplu Unelte electrice, Cabluri, Crăciun.', 'cutia'],
+  bag: ['Ce pui în plasa nouă?', 'De exemplu Haine de iarnă, Perne.', 'plasa'], case: ['Ce ții în husa nouă?', 'De exemplu Undițe de crap, Cortul.', 'husa'],
+  zone: ['Cum îi spui locului?', 'De exemplu În stânga ușii, Peretele din spate. Pentru ce stă fără cutie și fără etichetă: o bicicletă, schiurile, o scară.', 'locul'] };
+async function placeNew(k) {
+  const [q, text, word] = ADD_WHAT[k], form = BOX_FORMS[k] ? k : '', kind = k === 'zone' ? 'zone' : 'box';
+  const name = await askName(q, text); if (!name) return null;
+  const pid = await pickPlace({ title: kind === 'zone' ? `Unde e „${name}”?` : `Unde stă ${word} „${name}”?`, containersOnly: true, allowSite: true });
+  if (pid == null) return null;
+  const tmp = 'tmp-' + uid(), data = { tmp_id: tmp, kind, name, parent_id: pid };
+  if (kind === 'box') Object.assign(data, { theme: name, size: 'M', code: nextCode(pid), extra: { form } });
+  await enqueue({ t: 'loc', data }, () => {});
+  location.hash = '#loc/' + tmp; render();
+  if (kind === 'box') toastAction(`${cap(word)} ${data.code} e gata`, 'Tipărește eticheta', () => placeLabel(tmp), 15000);
+  else toast(`„${name}” e gata, fără etichetă. Pune lucrurile aici cu „Cu poză” sau „Vocal”.`, 5000);
+  return tmp;
+}
+// a shelf or a drawer more, in a cupboard (or behind one of its doors) or on a rack; drawn from the front, or with bays: on its page
+const levelUnit = l => UNIT_KINDS.includes(l.kind) && !isLevel(l) && !(l.kind === 'cupboard' && frontCells(l).length) && !(isRack(l) && baysOf(l).length);
+async function levelNew() {
+  if (!S.locations.some(levelUnit)) return toast('Încă n-ai niciun dulap sau raft. Fă-l întâi: „Adaugă” › Un dulap.', 5000);
+  const pid = await pickPlace({ title: 'În ce dulap sau raft?', exclude: S.locations.filter(l => !levelUnit(l)).map(l => l.id) });
+  const u = pid != null && loc(pid); if (!u) return;
+  const k = await choose(`Ce adaugi în „${placeTitle(u)}”?`, [['shelf', shelfy(u) ? 'Un raft' : 'Un nivel'], ['drawer', 'Un sertar']]); if (!k) return;
+  const id = await addLevel(u.id, k); if (!id) return;
+  location.hash = '#loc/' + u.id; render();
+  toastAction(`Am adăugat ${loc(id)?.name || ''} în „${placeTitle(u)}”`, 'Tipărește eticheta', () => placeLabel(id), 12000);
+}
+async function ideaNew() {
+  const cs = cars(); if (!cs.length) return;
+  const c = cs.length === 1 ? cs[0].id : await choose('Pentru ce mașină e ideea?', cs.map(x => [x.id, carName(x)])); if (c == null) return;
+  location.hash = `#task/${encodeURIComponent(c)}/idee`;
+}
+// 1.5.14: what stands in a location or a room without a box (a bicycle, the skis): where exactly, in a few words.
+// It becomes a spot without a label there („Hală › În stânga”); the same words again give the same spot.
+const SPOT_KINDS = ['site', 'room'];
+async function spotPlace(pid, name) {
+  const z = kidsOf(pid).find(k => k.kind === 'zone' && norm(k.name) === norm(name)); if (z) return z.id;
+  const tmp = 'tmp-' + uid(); await enqueue({ t: 'loc', data: { tmp_id: tmp, kind: 'zone', name: cap(name), parent_id: pid } }, () => {});
+  return tmp;
+}
+async function askSpot(pid) {
+  const l = loc(pid); if (!l || !SPOT_KINDS.includes(l.kind)) return pid;
+  const v = await ask(`Unde exact în ${placeTitle(l)}?`, '', { text: 'Dacă vrei: în stânga, lângă ușă, pe peretele din spate…', ok: 'Gata', no: 'Nu contează',
+    fills: kidsOf(pid).filter(k => k.kind === 'zone').map(k => k.name).slice(0, 8) });
+  const s = String(v || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+  return s ? spotPlace(pid, s) : pid;
+}
 // the folder that goes on a full one: next to it, or the one made before
 const contFolder = async f => { const n = nextFolder(f); return n ? n.id : newFolder(contName(f.name), f.id, f.parent_id ?? null); };
 async function fileAct(it, dest) {
@@ -1688,15 +1785,16 @@ function vDocs(sub) {
   const unread = docs.filter(d => PLACEHOLDER.test(d.name)).length;
   return `<div class="row">${backBtn(sub ? '#acte' : '#')}<h2 class="grow">${sub === 'vechi' ? 'Acte care se pot arunca' : 'Acte și dosare'}</h2>${statusPill()}</div>
     ${sub === 'vechi' ? '<div class="muted small">Au trecut de timpul cât trebuie păstrate (regulile din Germania pentru persoane private). Uită-te peste ele întâi; ce are date personale merge la tocător.</div>'
-    : `<div class="adds docs"><button class="btn pri" data-act="doc-new">${I.layers}<span>Hârtii noi</span></button><button class="btn" data-act="doc-scan">${I.doc}<span>Răsfoiește</span></button><button class="btn" data-act="doc-pdf">${I.doc}<span>PDF din mail</span></button></div>
-      <div class="muted small">Hârtii noi: îți spun în ce dosar merge fiecare. Răsfoiește: un dosar întreg, foaie cu foaie. PDF din mail: rămâne doar în aplicație.</div>
+    : `<div class="adds docs four"><button class="btn pri" data-act="doc-new">${I.layers}<span>Hârtii noi</span></button><button class="btn" data-act="doc-scan">${I.doc}<span>Răsfoiește</span></button><button class="btn" data-act="doc-pdf">${I.doc}<span>PDF din mail</span></button><button class="btn" data-act="doc-folder">${I.folder}<span>Dosar nou</span></button></div>
+      <div class="muted small">Hârtii noi: îți spun în ce dosar merge fiecare. Răsfoiește: un dosar întreg, foaie cu foaie. PDF din mail: rămâne doar în aplicație. Dosar nou: îi scrii numele, alegi unde stă și îi tipărești eticheta.</div>
       ${scansBanner(null)}
       <div class="search">${I.search}<input id="docq" type="search" placeholder="Caută: Telekom, chirie, 2024…" value="${esc(S.docQ || '')}" autocomplete="off" aria-label="Caută în acte"></div>
       ${types.length ? `<div class="chips"><button class="chip ${!f ? 'on' : ''}" data-act="doc-f" data-id="">Toate (${docs.length})</button>${types.map(t => `<button class="chip ${f === t ? 'on' : ''}" data-act="doc-f" data-id="${esc(t)}">${esc(cap(optLabel('act', 'doctype', t)))}</button>`).join('')}</div>` : ''}
       ${old.length ? `<a class="btn" href="#acte/vechi">Se pot arunca: ${old.length}</a>` : ''}
       ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}`}
-    <div class="cards">${list.map(it => itemCard(it)).join('')}</div>${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar: la dulapul sau sertarul lui, „Cutie, loc” › Dosar. Apoi „Răsfoiește”: îl fotografiezi foaie cu foaie, iar AI-ul împarte paginile pe acte și citește de la cine e fiecare, data, suma și cât se păstrează.'}</div>`}
-    ${sub === 'vechi' ? '' : `<div class="label">Dosare</div><div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}`}`;
+    <div class="cards">${list.map(it => itemCard(it)).join('')}</div>${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar cu „Dosar nou”. Apoi „Răsfoiește”: îl fotografiezi foaie cu foaie, iar AI-ul împarte paginile pe acte și citește de la cine e fiecare, data, suma și cât se păstrează.'}</div>`}
+    ${sub === 'vechi' ? '' : `<div class="row"><div class="label grow">Dosare${folders.length ? ` <span class="muted small">${folders.length}</span>` : ''}</div><button class="chip" data-act="doc-folder">${I.plus} Dosar nou</button></div>
+      <div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}`}`;
 }
 // things by condition: spare parts, missing something, to repair, broken
 function vStates() {
@@ -2869,6 +2967,7 @@ function vPlaces() {
   };
   const anyKids = S.locations.some(l => l.kind !== 'site' && l.kind !== 'car' && kidsOf(l.id).length);
   return `<div class="row">${backBtn()}<h2 class="grow">Locuri și cutii</h2>${anyKids ? `<button class="chip" data-act="tree-all">${treeOpen.size ? 'Închide tot' : 'Deschide tot'}</button>` : ''}</div>
+    <button class="btn pri" data-act="add-menu">${I.plus}<span>Adaugă: cutie, dosar, dulap, raft, obiect…</span></button>
     ${sites().map(st => { const top = kidsOf(st.id).filter(k => k.kind !== 'car'); return `<div class="row site-h"><div class="col grow" style="gap:0"><h2><a href="#loc/${esc(st.id)}">${esc(st.name)}</a></h2>${st.conditions ? `<span class="muted small">${esc(st.conditions)}</span>` : ''}</div><a class="chip" href="#view3d/${esc(st.id)}" style="text-decoration:none" aria-label="Vedere 3D: ${esc(st.name)}">${I.cube} 3D</a><button class="chip" data-act="l-child" data-id="${st.id}">${I.plus} Adaugă</button></div>
       <div class="tree">${top.map(k => row(k, 0)).join('') || (kidsOf(st.id).length ? `<div class="muted small">Doar ${kidsOf(st.id).length > 1 ? 'mașinile' : 'mașina'}, mai jos.</div>` : '<div class="muted small">Gol.</div>')}</div>`; }).join('')}
     <div class="row site-h"><h2 class="grow">Mașini</h2><a class="chip" href="#car-edit/new" style="text-decoration:none">${I.plus} Mașină</a></div>
@@ -3073,6 +3172,7 @@ async function savePlace() {
   if (moves.length) toast(`Gata. ${cap(nr(moves.length, levelWord(par, k), LEVEL_PL[levelWord(par, k)]))} ${moves.length === 1 ? 'are' : 'au'} acum alt număr`);
   if (d.moving && d.id && String(d.moved_from) !== String(d.parent_id)) toast(`Mutat în ${pathOf(d.parent_id)}, cu tot ce e în ${FEM.has(k) ? 'ea' : 'el'}`);
   if (!d.id && data.code && k === 'box') toastAction(`${cap(BOX_FORMS[d.form]?.word || 'cutia')} ${data.code} e gata`, 'Tipărește eticheta', () => printPlaces([id]));
+  if (!d.id && k === 'folder' && !after) toastAction(`Dosarul „${name}” e gata`, 'Tipărește eticheta', () => placeLabel(id), 15000);
 }
 // one more shelf or drawer, without a form. When one is missing in between (deleted), it asks: that one, or a new one after the last
 async function addLevel(uid_, kind) {
@@ -3087,9 +3187,10 @@ async function addLevel(uid_, kind) {
       `${names.length > 1 ? names.slice(0, -1).join(', ') + ' și ' + names.at(-1) + ' lipsesc' : names[0] + ' lipsește'}.`);
     if (!n) return;
   }
-  const name = autoName(u, kind, n);
-  await enqueue({ t: 'loc', data: { tmp_id: 'tmp-' + uid(), kind, name, parent_id: u.id, level: n } });
+  const name = autoName(u, kind, n), id = 'tmp-' + uid();
+  await enqueue({ t: 'loc', data: { tmp_id: id, kind, name, parent_id: u.id, level: n } });
   toast(`Am adăugat ${name} (${ordM(n)} ${word} ${side})`);
+  return id;
 }
 // 1.5.8: one more bay, like the last one (the same levels and drawers). A rack whose levels are its own: they become bay 1
 async function addBay(rid) {
@@ -3206,6 +3307,16 @@ const rackLabel = l => { const A = !isRack(l) && addrOf(l), r = A && rackAt(l).r
   return A ? { code: l.code, title: AUTO_NAME.test(l.name || '') || AUTO_BAY.test(l.name || '') ? A : `${A} ${placeTitle(l)}`, sub: [placeTitle(r), siteOf(r.id)?.name].filter(Boolean).join(' · ') } : null; };
 const labelOf = l => rackLabel(l) || (l.kind === 'folder' ? { code: l.code, title: [placeTitle(l), folderInside(l)].filter(Boolean).join(': '), sub: homeOf(l) }
   : { code: l.code, title: placeTitle(l), sub: frontStep(l.id) || ['drawer', 'shelf', 'door', 'vitrine'].includes(l.kind) ? homeOf(l) : siteOf(l.id)?.name || '' });
+// 1.5: a drawer, a shelf or a door gets its own code, for a small label inside it; 1.5.14: a folder too, for its spine.
+// A place made a moment ago may have its real id by now (the toast still has the temporary one).
+async function placeLabel(id) {
+  let l = loc(id);
+  if (!l && String(id).startsWith('tmp-')) l = loc(((await idb.get('idmap')) || {})[id]);
+  if (!l) return toast('Locul nu mai există');
+  if (l.code) return printPlaces([l.id]);
+  const code = nextCode(l.id); await enqueue({ t: 'loc', data: { id: l.id, code } }, () => {});
+  render(); toast(`Cod nou: ${code}. ${l.kind === 'folder' ? 'Lipește eticheta pe cotorul dosarului.' : 'Lipește eticheta pe dinăuntru.'}`, 4000); printPlaces([l.id]);
+}
 function printPlaces(ids) {
   const ls = ids.map(loc).filter(l => l && l.code); if (!ls.length) return toast('Locul nu are cod');
   InvPrint.open(ls.map(labelOf), { sheet: () => pageUrl('labels', { ids: ls.map(l => l.id).filter(x => !String(x).startsWith('tmp-')).join(',') }) });
@@ -3648,7 +3759,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) came
 const online = () => S.online && S.ai;
 async function startAdd(target, preset) {
   const tires = preset?.kind === 'roti', paper = isDocPlace(loc(target));
-  const blob = await camera('photo', tires ? 'Fotografiază o roată, cu flancul (dimensiunea și DOT) la vedere' : paper ? 'Fotografiază actul' : 'Fotografiază obiectul', { skip: tires ? 'Fără poză: scriu eu datele' : 'Fără poză: scriu eu', hi: paper });
+  const blob = await camera('photo', tires ? 'Fotografiază o roată, cu flancul (dimensiunea și DOT) la vedere' : paper ? 'Fotografiază actul' : preset?.kind === 'aliment' ? 'Fotografiază borcanul' : 'Fotografiază obiectul', { skip: tires ? 'Fără poză: scriu eu datele' : 'Fără poză: scriu eu', hi: paper });
   if (!blob) return;
   if (blob === 'skip') {   // typed by hand; a photo can still be added on the form
     S.pending = { blob: null, thumbUrl: '', name: '', qty: 1, target: target || null, loading: false, suggestions: [], kind: '', extra: {}, ...(preset || {}), manual: true };
@@ -3830,7 +3941,7 @@ async function savePending() {
   const done = async lid => {
     data.location_id = lid;
     await enqueue({ t: 'item', data, blob: p.blob, more: (p.more || []).map(m => m.blob), moreThumbs: (p.more || []).map(m => m.thumbUrl), thumbUrl: p.thumbUrl });
-    touchRecent(lid); S.pending = null; toast(`Salvat în ${loc(lid)?.code || loc(lid)?.name}`);
+    const L = loc(lid); touchRecent(lid); S.pending = null; toast(`Salvat în ${L?.kind === 'zone' ? pathOf(lid) : L?.kind === 'site' ? L.name : L?.code || L?.name}`);
     location.hash = '#loc/' + lid;
   };
   // 1.4.1: a second set of wheels put on a car that already has one: which of them is on it now
@@ -4265,11 +4376,12 @@ async function saveThings(th, lid, o = {}) {
 }
 // Questions in the app's own look (3D, dark, big buttons) instead of the browser's prompt()/confirm() boxes, which
 // carry the server's address as their title. ask → the text, or null; sure → true/false; choose → a value, or null.
-function sheetAsk({ q, text = '', value = null, ok = 'OK', no = 'Renunță', danger = false, num = false, choices = null, date = false, img = '', link = null }) {
+function sheetAsk({ q, text = '', value = null, ok = 'OK', no = 'Renunță', danger = false, num = false, choices = null, date = false, img = '', link = null, fills = null }) {
   return new Promise(res => {
     const wide = !!choices && choices.some(([, t]) => String(t).length > 22);   // long answers: one per row, full width
     const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true'); ov.setAttribute('aria-label', q);
     ov.innerHTML = `<form class="v-box">${img ? `<img class="ask-img" src="${esc(img)}" alt="" onerror="this.remove()">` : ''}${value === null ? `<b class="ask-q">${esc(q)}</b>` : `<label class="f"><b class="ask-q">${esc(q)}</b><input name="v" value="${esc(value)}" autocomplete="off"${num ? ' inputmode="decimal"' : ''}${date ? ' type="date"' : ''}></label>`}${text ? `<div class="ask-text">${esc(text)}</div>` : ''}${link ? `<a class="chip" href="${esc(link[0])}" target="_blank" rel="noopener noreferrer" style="align-self:flex-start;text-decoration:none">${esc(link[1])}</a>` : ''}
+      ${fills && fills.length ? `<div class="chips">${fills.map(f => `<button type="button" class="chip" data-f="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}
       ${choices ? `<div class="${wide ? 'grid1' : 'grid2'}">${choices.map(([v, t], i) => `<button type="button" class="btn" data-c="${i}">${esc(t)}</button>`).join('')}</div>` : ''}
       ${no === null ? '' : `<div class="${wide ? 'grid1' : 'grid2'}"><button type="button" class="btn" data-c="no">${esc(no)}</button>${choices ? '' : `<button class="btn ${danger ? 'danger' : 'pri'}">${esc(ok)}</button>`}</div>`}</form>`;
     const end = v => { ov.remove(); removeEventListener('keydown', key, true); off(); res(v); };
@@ -4277,6 +4389,8 @@ function sheetAsk({ q, text = '', value = null, ok = 'OK', no = 'Renunță', dan
     const key = e => { if (e.key === 'Escape') { e.stopPropagation(); end(null); } };
     ov.querySelector('form').onsubmit = e => { e.preventDefault(); if (!choices) end(value === null ? true : ov.querySelector('input').value); };
     ov.addEventListener('click', e => {
+      const f = e.target.closest('[data-f]')?.dataset.f;
+      if (f != null) { const i = ov.querySelector('input'); if (i) { i.value = f; i.focus(); } return; }
       const c = e.target.closest('[data-c]')?.dataset.c;
       if (e.target === ov || c === 'no') end(null); else if (c != null) end(choices[+c][0]);
     });
@@ -4437,6 +4551,7 @@ async function moveItem(id) {
     if (c === 'some') { part = await askCount(`Câte${what} muți? (din ${n})`, n - 1); if (!part) return; }
   }
   openPicker({ back: '#item/' + id, title: part ? `Unde muți ${part} din ${n}?` : 'Unde muți obiectul?', allowSite: true, exclude: [], onOk: async lid => {
+    lid = await askSpot(lid);   // 1.5.14: right in the hall: where exactly („în stânga”)
     if (String(lid) === String(it.location_id)) { location.hash = '#item/' + id; return toast('E deja acolo'); }
     const same = twinsOf(it).find(x => String(x.location_id) === String(lid));
     if (part && ps) {   // 1.5.3: the unopened boxes that expire last go; the opened one stays where it is used
@@ -5019,7 +5134,8 @@ document.addEventListener('click', async e => {
     case 'p-one': if (S.pending) { keepPending(S.pending); S.pending.oneThing = true; render(); } break;
     case 't-retry': retryTriage(); break;
     case 's-retry': retryScan(); break;
-    case 'pick': openPicker({ back: '#new', title: 'Unde pui obiectul?', onOk: lid => { S.pending.target = lid; S.pending.nb_pick = false; location.hash = '#new'; } }); break;
+    case 'pick': { const p = S.pending; openPicker({ back: '#new', title: 'Unde pui obiectul?', allowSite: true, onOk: async lid => {
+      location.hash = '#new'; const t = await askSpot(lid); if (S.pending !== p) return; p.target = t; p.nb_pick = false; render(); } }); break; }
     case 'pk-sel': S.picker.sel = id; render(); break;
     case 'pk-ok': { const lid = S.picker.sel; touchRecent(lid); S.picker.onOk(lid); break; }
     case 'pk-qr': { const l = await scanCode(tmp => { S.picker.sel = tmp; location.hash = '#pick'; }); if (l) { S.picker.sel = l.id; render(); } break; }
@@ -5060,11 +5176,7 @@ document.addEventListener('click', async e => {
     case 'l-move': movePlace(id); break;
     case 'l-child': newPlace(id, '', null, '#loc/' + id); break;
     case 'l-print': printPlaces([id]); break;
-    case 'l-code': {   // 1.5: a drawer, a shelf or a door gets its own code, for a small label inside it
-      const l = loc(id); if (!l) break; if (l.code) { printPlaces([id]); break; }
-      const code = nextCode(l.id); await enqueue({ t: 'loc', data: { id: l.id, code } }, () => {});
-      render(); toast(`Cod nou: ${code}. Lipește eticheta pe dinăuntru.`, 4000); printPlaces([id]); break;
-    }
+    case 'l-code': placeLabel(id); break;
     case 'print-blank': printBlank(); break;
     case 'print-test': { const st = sites()[0]; InvPrint.open([{ code: (st?.code || 'K') + '-01', title: 'Etichetă de probă: unelte electrice', sub: st?.name || 'Keller' }], { sheet: () => pageUrl('labels', { test: 1 }) }); break; }
     case 'pf-kind': {
@@ -5270,8 +5382,17 @@ document.addEventListener('click', async e => {
     case 'l-inbox': { const l = loc(id); if (!l) break; const on = !l.extra?.inbox; await enqueue({ t: 'loc', data: { id: l.id, extra: { inbox: on ? 1 : '' } } });
       toast(on ? 'Ținut minte: aici se adună hârtiile noi' : 'Nu mai e locul hârtiilor noi'); break; }
     case 'doc-new': newPapers(); break;
+    case 'doc-folder': folderNew(); break;
+    case 'l-folder': folderNew({ parent: id }); break;
+    case 'add-menu': addMenu(); break;
+    case 'add-jar': startAdd(null, { kind: 'aliment' }); break;
+    case 'add-level': levelNew(); break;
+    case 'add-idea': ideaNew(); break;
+    case 'add-place': { const k = el.dataset.k;
+      if (k === 'cupboard' || k === 'shelf') newPlace(S.site, '', null, '#places', k); else placeNew(k); break; }
+    case 'p-spot': { const p = S.pending; if (!p?.target) break; const t = await askSpot(p.target); if (S.pending === p) { p.target = t; render(); } break; }
     case 'doc-scan': { const fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));
-      if (!fs.length) { toast('Fă întâi un dosar: la dulapul sau sertarul lui, „Cutie, loc” › Dosar', 5000); break; }
+      if (!fs.length) { folderNew({ why: 'Ca să răsfoiești, fă întâi dosarul.' }); break; }
       const lid = await pickPlace({ title: 'Ce dosar răsfoiești?', prefer: fs }); if (lid == null) break;
       location.hash = '#loc/' + lid; scanPages(lid, ''); break; }
     case 'doc-pdf': pdfAdd(null); break;
@@ -5327,7 +5448,7 @@ document.addEventListener('click', async e => {
     case 'cond-mode': S.condAt = String(S.condAt) === String(id) ? null : id; render(); break;
     case 'doc-f': S.docFilter = id || ''; render(); break;
     case 'doc-burst': { const fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));
-      if (!fs.length) { toast('Fă întâi un dosar: la sertarul sau dulapul lui, „Cutie, loc” › Dosar', 5000); break; }
+      if (!fs.length) { folderNew({ why: 'Actele stau într-un dosar: fă-l întâi.' }); break; }
       openPicker({ back: '#acte', title: 'În ce dosar pui actele?', prefer: fs, onOk: lid => { location.hash = '#loc/' + lid; burstAdd(lid); } }); break; }
     case 'i-reread': {
       el.disabled = true; toast('AI-ul citește pozele…', 15000);
