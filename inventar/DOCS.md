@@ -63,7 +63,8 @@ browserul nu recunoaște vorbirea, folosești microfonul de pe tastatură.
 Fiecare om din casă care are cont în Home Assistant are profilul lui, iar tot ce
 e „Comun” vede toată familia. Un loc devine personal din formularul lui, la „Al
 cui”: îl vede doar cel căruia îi aparține, și familia dacă el alege asta în
-Setări. Din Home Assistant fiecare intră cu contul lui; pe adresa de telefon
+Setări (la „Cine NU le vede” poate lăsa pe cineva deoparte; atunci nici Jarvis nu
+le spune). Din Home Assistant fiecare intră cu contul lui; pe adresa de telefon
 aplicația întreabă o dată „Al cui e telefonul acesta?”. Profilurile vin din
 Home Assistant: Setări › Persoane, cu „Permite conectarea”.
 
@@ -353,9 +354,18 @@ exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne ai
   hârtie, și așa îl spune și Jarvis. Un PDF cu parolă se păstrează, dar nu se
   poate citi.
 - **Tipărit:** cu imprimanta pusă în Configurare („Imprimantă”, de exemplu
-  ipp://192.168.178.40/ipp/print), pe pagina actului apare „Tipărește la
-  imprimantă”. Mai multe deodată: „⋯ Mai mult” al dosarului › „Alege mai multe
-  acte”, bifezi și apeși „Tipărește” sau „Șterge”.
+  „HP=192.168.1.50”; mai multe, separate prin virgulă, fiecare cu numele ei), pe
+  pagina actului apare „Tipărește”. Alegi câte copii (1–99), „O față” sau „Ambele
+  fețe”, apoi imprimanta; fiecare își arată starea (gata, fără hârtie, nu
+  răspunde), iar una care nu e gata primește actul doar dacă spui „Trimite”.
+  Merge și când nu ești acasă. Cu „Data viitoare trimite direct” pleacă singur,
+  la fel, cât timp imprimanta e gata (oprești din Setări). „De pe telefon sau
+  calculator” deschide actele ca pagini, pentru meniul de tipărire al telefonului
+  sau al calculatorului: orice imprimantă de lângă tine, și la alții acasă, cu
+  parola ei. Din aplicația Home Assistant, paginile se deschid în Chrome, pe
+  adresa pentru telefon. Dă-i imprimantei o adresă fixă în router, ca s-o
+  găsească mereu. Mai multe deodată: „⋯ Mai mult” al dosarului › „Alege mai
+  multe acte”, bifezi și apeși „Tipărește” sau „Șterge”.
 - **Acte pe rând:** în „⋯ Mai mult”: câte o poză de act (mai multe pagini cu
   „+ Pagină”), ca înainte.
 

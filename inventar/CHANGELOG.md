@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.5.18
+
+- **Întâi întreabă imprimanta:** înainte de tipărire, aplicația verifică dacă
+  imprimanta e pornită, are hârtie și nu are hârtia blocată sau ușa deschisă.
+  Dacă nu e gata, nu trimite nimic și îți spune de ce (poți trimite totuși).
+- **Mai multe imprimante:** în Configurare › Imprimantă le pui cu un nume,
+  separate prin virgulă („HP=192.168.1.50, Birou=192.168.1.51”). Când tipărești,
+  le vezi pe toate, fiecare cu starea ei; una care nu răspunde nu se poate alege.
+  Imprimanta de acasă merge și când nu ești acasă, fiindcă aplicația e acasă.
+- **Copii și față-verso:** alegi 1–99 copii (ies în ordine: 1 2 3, 1 2 3) și
+  „O față” sau „Ambele fețe”, dacă imprimanta poate.
+- **Imprimante fără PDF** (de exemplu HP ENVY): paginile actului pleacă ca poze,
+  toate într-o singură lucrare, pe măsură ce sunt gata, cu spatele foii întors
+  cum îl vrea imprimanta. Un bon fotografiat iese pe hârtie albă.
+- **Tipărire directă:** cu „Data viitoare trimite direct” nu te mai întreabă:
+  trimite la aceeași imprimantă, cu aceleași copii și fețe, cât timp e gata. O
+  oprești din Setări.
+- **De pe telefon sau calculator:** actele se deschid ca pagini, iar meniul de
+  tipărire al telefonului (Chrome) sau al calculatorului găsește orice imprimantă
+  de lângă tine, și la alții acasă, și îți cere parola ei, dacă are. Aplicația
+  Home Assistant nu poate tipări, așa că de acolo paginile se deschid în Chrome,
+  pe adresa pentru telefon.
+- **Doar actele tale:** se tipăresc numai actele pe care le vede cel care
+  tipărește.
+- **Partajare fără cineva:** în Setări, „Cine NU le vede”: familia îți vede
+  locurile, dar cel ales nu. Cât timp le ascunzi de cineva, nici Jarvis nu le
+  spune, pentru că îl poate întreba oricine din casă.
+
 ## 1.5.17
 
 - **Tipărește la imprimantă:** pe pagina unui act, „Tipărește la imprimantă” îl

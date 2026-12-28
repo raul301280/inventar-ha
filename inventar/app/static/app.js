@@ -1302,7 +1302,7 @@ function placeMenu(l) {
   const lid = esc(l.id), docs = isDocPlace(l), kids = kidsOf(l.id), stack = stackOf(l);
   const loose = S.items.filter(i => String(i.location_id) === String(l.id)).length + kids.filter(k => !stack.includes(k)).length;
   const nxt = l.kind === 'folder' && nextFolder(l);
-  return [...(docs ? [mRow(I.check, S.printer ? 'Alege mai multe acte: tipărește sau șterge' : 'Alege mai multe acte și le ștergi', `data-act="l-select" data-id="${lid}"`),
+  return [...(docs ? [mRow(I.check, 'Alege mai multe acte: tipărește sau șterge', `data-act="l-select" data-id="${lid}"`),
     mRow(I.layers, 'Acte pe rând: câte o poză de act', `data-act="l-burst" data-id="${lid}"`), mRow(I.doc, 'PDF din mail', `data-act="l-pdf" data-id="${lid}"`),
     mRow(I.mic, 'Adaugă vocal', `data-act="l-voice" data-id="${lid}"`)] : [mRow(I.layers, 'Lucruri pe rând, cu poze', `data-act="l-burst" data-id="${lid}"`),
       mRow(I.grid, 'Mai multe lucruri dintr-o poză', `data-act="l-pile" data-id="${lid}"`)]),
@@ -1540,16 +1540,93 @@ async function pdfAdd(lid = null) {
   }
   location.hash = '#pagini/' + b;
 }
-// 1.5.17: acts sent to the home printer (HP and the like), straight from the app
+// 1.5.18: printing. The printers of the house are asked first whether they are on and ready; one that is off, without
+// paper or not answering is said so and nothing is sent to it. The app runs at home, so the printer at home gets the act
+// from anywhere. Copies (1–99) and both sides are chosen first, then the printer. „De pe telefon” opens the acts as pages
+// in a tab: the print menu of the phone (Chrome) or of the computer finds any printer near it, at somebody else's too,
+// and asks for its password if it has one. The Home Assistant app can't print: there the pages open in Chrome, on the
+// phone address. „Direct” (remembered on this phone): next time straight to that printer, same copies and sides, when ready.
+const prAuto = () => { try { return JSON.parse(localStorage.getItem('print-auto') || 'null'); } catch { return null; } };
+const nCopies = n => n === 1 ? '1 copie' : `${n} ${n % 100 >= 20 || n % 100 === 0 ? 'de ' : ''}copii`;
+const inHaApp = () => /Home ?Assistant\//i.test(navigator.userAgent);
+// where „De pe telefon” opens the pages: here, in a new tab; in the Home Assistant app, in Chrome on the phone address ('' = not set up)
+function printPhoneUrl(ids) {
+  const q = { ids: ids.join(',') };
+  if (!(S.ingress && inHaApp())) return pageUrl('tipar', q);
+  const ph = S.phone;
+  return ph?.state === 'ready' && ph.url ? `${ph.url.replace(/\/+$/, '')}/tipar?${new URLSearchParams({ ...q, p: S.meProfile || '' })}` : '';
+}
+async function printSend(ids, p, copies, sides, force) {
+  const t = toast(`Trimit la „${p.name}”…`, 600000);
+  try {
+    const r = await api('api/print/acts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids, copies, sides, printer: p.i, force: !!force }) });
+    t.remove();
+    const how = [r.copies > 1 ? nCopies(r.copies) : '', r.sides && r.sides !== 'one-sided' ? 'pe ambele fețe' : sides && sides !== 'one-sided' ? 'pe o față (pe ambele nu poate)' : ''].filter(Boolean).join(', ');
+    const cut = r.cut?.length ? `Din ${r.cut.map(x => `„${x}”`).join(', ')} am trimis doar primele ${r.pages_max} de pagini.` : '';
+    if (r.failed?.length) await info(r.printed.length ? `Tipărite: ${r.printed.length}. Nu au mers: ${r.failed.length}` : 'Nu s-a tipărit', [r.failed.map(f => `${f.name}: ${f.error}`).join('\n'), cut].filter(Boolean).join('\n\n'));
+    else if (cut) await info(`Trimis la „${r.printer}”${how ? ', ' + how : ''}`, cut);
+    else toast((r.printed.length === 1 ? `Trimis la „${r.printer}”` : `Trimise la „${r.printer}”: ${r.printed.length}`) + (how ? `, ${how}` : ''), 4000);
+    return true;
+  } catch (e) { t.remove(); await info('Nu s-a tipărit', e.status ? e.message : 'Fără legătură cu Home Assistant. Poți tipări de pe telefon.'); return false; }
+}
 async function printActs(ids) {
   ids = ids.filter(x => !String(x).startsWith('tmp-'));
   if (!ids.length) return;
-  toast(ids.length === 1 ? 'Trimit la imprimantă…' : `Trimit ${ids.length} acte la imprimantă…`);
-  try {
-    const r = await api('api/print/acts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
-    if (r.failed?.length) await info(r.printed.length ? `Tipărite: ${r.printed.length}. Nu au mers: ${r.failed.length}` : 'Nu s-a tipărit', r.failed.map(f => `${f.name}: ${f.error}`).join('\n'));
-    else toast(r.printed.length === 1 ? 'Trimis la imprimantă' : `Trimise la imprimantă: ${r.printed.length}`);
-  } catch (e) { await info('Nu s-a tipărit', e.status ? e.message : 'Fără legătură cu Home Assistant: încearcă din nou când e semnal.'); }
+  const app = S.ingress && inHaApp();
+  const seek = S.printer ? toast('Caut imprimantele…', 20000) : null;   // gone as soon as they answered
+  const [list] = await Promise.all([
+    S.printer ? api('api/printers').then(r => r.printers || [], () => []) : [],
+    app ? api('api/phone').then(x => { S.phone = x; }, () => { }) : null]);
+  seek?.remove();
+  const auto = prAuto(), ap = auto && list.find(p => p.i === auto.i && p.name === auto.name);
+  if (ap?.ready) return printSend(ids, ap, auto.copies || 1, auto.sides || 'one-sided');
+  return new Promise(res => {
+    const ok = list.filter(p => p.ok), duplex = ok.some(p => p.duplex), most = Math.min(99, Math.max(1, ...ok.map(p => p.copies_max || 99)));
+    let copies = Math.max(1, Math.min(most, Math.round(+auto?.copies) || 1)), sides = duplex && auto?.sides ? auto.sides : 'one-sided';
+    const href = printPhoneUrl(ids);
+    const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    const state = p => !p.ok ? (p.why || 'Nu răspunde') : p.ready ? `✓ Pornită, gata${p.model ? ' · ' + p.model : ''}${p.duplex ? ' · față-verso' : ''}` : `Pornită, dar ${p.problems?.join(', ') || 'oprită'}`;
+    const sideChips = () => [['one-sided', 'O față'], ['two-sided-long-edge', 'Ambele fețe']].map(([k, t]) => `<button type="button" class="chip ${sides === k ? 'on' : ''}" data-c="side" data-s="${k}" aria-pressed="${sides === k}">${t}</button>`).join('');
+    const phone = `<span>${I.doc} De pe telefon sau calculator</span><span class="small muted">${app ? 'se deschide în Chrome; ' : ''}orice imprimantă de lângă tine, și la alții acasă; acolo alegi copiile, față-verso și pui parola, dacă are</span>`;
+    ov.innerHTML = `<div class="v-box"><b class="ask-q">${ids.length === 1 ? 'Tipărește actul' : `Tipărește ${ids.length} acte`}</b>
+      ${auto && !ap?.ready ? `<div class="small" style="color:var(--warn)">„${esc(auto.name)}” nu e gata acum, așa că te întreb.</div>` : ''}
+      ${ok.length ? `<div class="row" style="gap:8px;align-items:center"><span class="grow">Copii</span><button type="button" class="chip" data-c="minus" aria-label="O copie mai puțin">−</button><input type="number" data-n inputmode="numeric" min="1" max="${most}" value="${copies}" aria-label="Copii" style="width:4.2em;text-align:center"><button type="button" class="chip" data-c="plus" aria-label="O copie mai mult">+</button></div>
+        ${duplex ? `<div class="row" style="gap:8px;align-items:center"><span class="grow">Pe foaie</span><span class="chips" data-sides>${sideChips()}</span></div>` : ''}
+        <label class="row" style="gap:8px;align-items:center"><input type="checkbox" data-auto ${auto ? 'checked' : ''}> <span class="small">Data viitoare trimite direct, la fel, fără să mă întrebi (dacă e gata)</span></label>
+        <div class="small muted">Trimite la:</div>` : ''}
+      ${list.map(p => `<button type="button" class="btn ${p.ready ? 'pri' : ''}" data-c="p" data-i="${p.i}" ${p.ok ? '' : 'disabled'} style="flex-direction:column;align-items:flex-start;gap:2px;text-align:left">
+        <span>${I.print} ${esc(p.name)}</span><span class="small" style="opacity:.85">${esc(state(p))}</span></button>`).join('')}
+      ${S.printer && !ok.length ? '<div class="small muted">Imprimanta de acasă nu răspunde. Dacă ești în altă parte, tipărește de pe telefon.</div>' : ''}
+      ${href ? `<a class="btn" href="${esc(href)}" target="_blank" rel="noopener" data-c="phone" style="flex-direction:column;align-items:flex-start;gap:2px;text-align:left">${phone}</a>`
+        : `<button type="button" class="btn" data-c="phone-help" style="flex-direction:column;align-items:flex-start;gap:2px;text-align:left">${phone}</button>`}
+      <button type="button" class="btn" data-c="no">Renunță</button></div>`;
+    const end = v => { ov.remove(); off(); res(v); };
+    const off = onLeave(() => end(null));
+    const num = () => ov.querySelector('[data-n]');
+    const setCopies = n => { copies = Math.max(1, Math.min(most, Math.round(+n) || 1)); if (num()) num().value = copies; };
+    ov.addEventListener('change', e => { if (e.target.matches('[data-n]')) setCopies(e.target.value); });
+    ov.addEventListener('click', async e => {
+      const b = e.target.closest('[data-c]'), c = b?.dataset.c;
+      if (e.target === ov || c === 'no') return end(null);
+      if (c === 'minus' || c === 'plus') { setCopies((+num()?.value || copies) + (c === 'plus' ? 1 : -1)); return; }
+      if (c === 'side') { sides = b.dataset.s; ov.querySelector('[data-sides]').innerHTML = sideChips(); return; }
+      if (c === 'phone') { setTimeout(() => end(null), 0); return; }   // the link opens the pages in a tab; this sheet goes
+      if (c === 'phone-help') {
+        end(null);
+        await info('De pe telefon', 'Aplicația Home Assistant nu poate tipări. Pornește întâi adresa pentru telefon (Setări › „Pe telefon, și fără semnal”): de acolo „De pe telefon” deschide actele în Chrome, unde tipărești la orice imprimantă de lângă tine.');
+        return;
+      }
+      if (c === 'p') {
+        const p = list.find(x => x.i === +b.dataset.i); if (!p) return;
+        if (num()) setCopies(num().value);
+        const keep = ov.querySelector('[data-auto]')?.checked;
+        if (keep) localStorage.setItem('print-auto', JSON.stringify({ i: p.i, name: p.name, copies, sides })); else localStorage.removeItem('print-auto');
+        if (!p.ready && !await sure(`„${p.name}” ${p.problems?.join(', ') || 'nu e gata'}. Trimit totuși?`, 'Trimite')) return;
+        end(null); await printSend(ids, p, copies, sides, !p.ready);
+      }
+    });
+    document.body.append(ov);
+  });
 }
 // 1.5.17: several acts of a folder (and of the folders in it) at once: tick them, then print or delete
 function selectActs(lid) {
@@ -1564,7 +1641,7 @@ function selectActs(lid) {
       <label class="row" style="gap:8px;align-items:center"><input type="checkbox" data-all> <span>Toate</span></label>
       <div class="list" style="max-height:52vh;overflow:auto">${acts.map(a => `<label class="row" style="gap:10px;align-items:center;padding:6px 2px"><input type="checkbox" value="${esc(a.id)}">
         <span class="col grow" style="gap:2px;min-width:0"><b class="ln">${esc(a.name)}</b><span class="muted small ln">${esc([a.extra?.date ? fmtDate(a.extra.date) : '', a.extra?.from || '', where(a.location_id), a.extra?.digital ? 'doar în aplicație' : ''].filter(Boolean).join(' · '))}</span></span></label>`).join('')}</div>
-      <div class="${S.printer ? 'grid2' : 'grid1'}">${S.printer ? `<button type="button" class="btn pri" data-c="print">${I.print}<span>Tipărește</span></button>` : ''}<button type="button" class="btn danger" data-c="del">${I.trash}<span>Șterge</span></button></div>
+      <div class="grid2"><button type="button" class="btn pri" data-c="print">${I.print}<span>Tipărește</span></button><button type="button" class="btn danger" data-c="del">${I.trash}<span>Șterge</span></button></div>
       <button type="button" class="btn" data-c="no">Renunță</button></div>`;
     const picked = () => [...ov.querySelectorAll('input[type=checkbox][value]:checked')].map(x => x.value);
     const count = () => { const n = picked().length; ov.querySelectorAll('[data-c=print] span,[data-c=del] span').forEach(sp => { sp.textContent = (sp.closest('[data-c=print]') ? 'Tipărește' : 'Șterge') + (n ? ` (${n})` : ''); }); };
@@ -2297,7 +2374,7 @@ function actBlock(it) {
   const filed = isDocPlace(loc(it.location_id)), d = hasTo(it) ? toLine(it, filed ? '' : 'sort') : null;
   const go = d && !filed ? `<button class="chip" data-act="pg-go" data-id="${esc(it.id)}">${it.extra?.digital ? 'Pune-l acolo' : 'L-am pus acolo'}</button>` : '';
   return `${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}
-    ${S.printer && (it.file || it.photo) && !String(it.id).startsWith('tmp-') ? `<button class="btn" data-act="pr-act" data-id="${esc(it.id)}">${I.print}<span>Tipărește la imprimantă</span></button>` : ''}
+    ${(it.file || it.photo) && !String(it.id).startsWith('tmp-') ? `<button class="btn" data-act="pr-act" data-id="${esc(it.id)}">${I.print}<span>Tipărește</span></button>` : ''}
     ${d ? `<div class="pg-mis"><div class="small">${d.html}</div><div class="row pg-acts">${go}${d.btns}</div></div>` : ''}`;
 }
 // „⋯ Mai mult” on the page of a thing
@@ -3847,6 +3924,9 @@ function vSettings() {
       : `<div class="chips">${S.profiles.map(p => `<button class="chip ${S.profile === p.id ? 'on' : ''}" data-act="who" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')}<button class="chip ${!S.profile ? 'on' : ''}" data-act="who" data-id="">Doar ce e comun</button></div>
         ${S.profiles.length ? '' : '<div class="muted small">Profilurile apar după ce fiecare deschide aplicația o dată din Home Assistant, cu contul lui.</div>'}`}
     ${me ? `<label class="chk"><input type="checkbox" data-act="share" ${me.share ? 'checked' : ''}><span>Familia vede și locurile mele</span></label>` : ''}
+    ${me?.share && S.profiles.length > 1 ? `<div class="small">Cine NU le vede (atinge ca să schimbi):</div><div class="chips">${S.profiles.filter(p => p.id !== me.id).map(p => `<button class="chip ${(me.hide_from || []).includes(p.id) ? 'on' : ''}" data-act="share-hide" data-id="${esc(p.id)}">${(me.hide_from || []).includes(p.id) ? I.lock + ' ' : ''}${esc(p.name)}</button>`).join('')}</div>
+      ${(me.hide_from || []).length ? '<div class="small muted">Cât timp le ascunzi de cineva, nici Jarvis nu le spune: îl poate întreba oricine din casă.</div>' : ''}` : ''}
+    ${prAuto() ? `<div class="small">Tipărire directă la „${esc(prAuto().name)}”: ${nCopies(prAuto().copies || 1)}, ${prAuto().sides && prAuto().sides !== 'one-sided' ? 'pe ambele fețe' : 'pe o față'}. <button class="chip" data-act="print-auto-off">Oprește</button></div>` : ''}
     <div class="label">Imprimanta de etichete</div>
     <div class="small">${pc.method ? esc(InvPrint.METHODS[pc.method]) + (pc.method !== 'a4' ? ' · ' + esc(InvPrint.SIZES[pc.size]?.name || '') : '') : 'Nealeasă încă: o alegi la prima etichetă.'}</div>
     <div class="grid2"><button class="btn" data-act="print-test">${I.print} Etichetă de probă</button><button class="btn" data-act="print-blank">Etichete noi, goale</button></div>
@@ -5511,6 +5591,14 @@ document.addEventListener('click', async e => {
     case 'pf-size': readPlaceForm(); if (S.placeDraft) S.placeDraft.size = id; render(); break;
     case 'pf-owner': readPlaceForm(); if (S.placeDraft) S.placeDraft.profile = id || ''; render(); break;
     case 'pf-save': savePlace(); break;
+    case 'print-auto-off': localStorage.removeItem('print-auto'); toast('De acum te întreb la fiecare tipărire'); render(); break;   // 1.5.18
+    case 'share-hide': {   // 1.5.18: my places shared with the family, but not with him
+      const mine = S.ingress ? S.meProfile : S.profile, me = S.profiles.find(p => p.id === mine); if (!me) break;
+      const h = new Set(me.hide_from || []); h.has(id) ? h.delete(id) : h.add(id);
+      try { useSnapshot(await api('api/profiles/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ share: true, hide_from: [...h] }) })); toast(h.has(id) ? `${profName(id)} nu mai vede locurile tale` : `${profName(id)} vede și locurile tale`); }
+      catch (err) { toast(err.status ? err.message : 'Merge doar cu semnal'); }
+      render(); break;
+    }
     case 'who': S.profile = id || ''; localStorage.setItem('profile', S.profile); localStorage.setItem('who-asked', '1'); await loadSnapshot(); render(); break;
     case 'look': localStorage.setItem('look', id); applyLook(); render(); break;
     case 'theme': localStorage.setItem('theme', id); applyLook(); render(); break;

@@ -144,6 +144,7 @@ class DB:
                 ("items", "extra", "TEXT DEFAULT ''"),      # JSON with the fields of that kind
                 ("items", "cond", "TEXT DEFAULT ''"),       # '' (works) | de rezervă | incomplet | defect | de reparat | pentru piese | ...
                 ("items", "owner", "TEXT DEFAULT ''"),      # whose it is
+                ("profiles", "hide_from", "TEXT DEFAULT ''"),   # 1.5.18: shared, but not with these (ids, comma separated)
                 ("items", "size", "TEXT DEFAULT ''"),       # shoe size, "4 persoane", "27 inch"
                 ("items", "expires", "TEXT DEFAULT ''"),    # YYYY-MM-DD: sprays, paints, first-aid kit
                 ("items", "note", "TEXT DEFAULT ''"),       # to remember next time: "cablul e slăbit, nu-l împrumuta"
@@ -813,9 +814,11 @@ class DB:
             elif name and r["name"] != name:
                 c.execute("UPDATE profiles SET name=? WHERE id=?", (name, pid))
 
-    def set_share(self, pid, share):
+    def set_share(self, pid, share, hide_from=None):
         with self.conn() as c:
             c.execute("UPDATE profiles SET share=? WHERE id=?", (1 if share else 0, pid))
+            if hide_from is not None:
+                c.execute("UPDATE profiles SET hide_from=? WHERE id=?", (",".join(hide_from), pid))
 
     # ---------- products by barcode ----------
     def barcode(self, code):

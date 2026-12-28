@@ -17,5 +17,6 @@ self.addEventListener('fetch', e => {
     return;
   }
   if (u.pathname.includes('/api/') || u.pathname.includes('/photos/')) return; // network only (app keeps its own copy)
+  if (u.pathname.endsWith('/tipar')) return;   // 1.5.18: the pages to print, made for each print: not kept
   e.respondWith(fetch(e.request).then(r => { if (r.ok) caches.open(V).then(c => c.put(e.request, r.clone())); return r; }).catch(() => caches.match(e.request).then(r => r || caches.match('./'))));
 });

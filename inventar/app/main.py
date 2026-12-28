@@ -76,10 +76,12 @@ ai = ai_mod.AI(
 JARVIS_TODO = OPT.get("jarvis_todo", "todo.unde_sunt_lucrurile")
 SHOP_LISTS = OPT.get("liste_cumparaturi", "")  # comma separated todo entities; empty = find them by name
 CALENDARS = OPT.get("calendare", "")          # comma separated; empty = all except personal account calendars
-PRINTER = (OPT.get("imprimanta") or "").strip()  # 1.5.17: ipp://IP/ipp/print of the home printer; empty = no button
+PRINTERS = printer_mod.parse_list(OPT.get("imprimanta") or "")   # 1.5.18: one or several
+PRINTER = bool(PRINTERS)  # 1.5.17: ipp://IP/ipp/print of the home printer; empty = no button
 SUPERVISOR_URL = os.environ.get("SUPERVISOR_URL", "http://supervisor")
 NOTIFY_HOUR = 9                                # daily reminders on the phone, local time
 TRASH_DAYS = 30                                # 1.5: deleted things and places stay this long in the bin
+PRINT_PAGES = 100                              # 1.5.18: at most this many pages of an act go to the printer as pictures
 
 
 def med_forms_once():
@@ -172,12 +174,24 @@ def viewer(request: Request) -> str:
     return pid if pid and any(p["id"] == pid for p in db.profiles()) else ""
 
 
+def hidden_from(p: dict) -> set:
+    """1.5.18: the people a person's shared places are kept from."""
+    return {x for x in str(p.get("hide_from") or "").split(",") if x}
+
+
+def shared_with(pid: str) -> set:
+    """1.5.18: the people whose places pid sees too: those who share theirs, except with whom they chose not to.
+    pid '' (Jarvis, whom anyone in the house can ask; a label sheet of nobody in particular) sees only what is shared
+    with everybody."""
+    return {p["id"] for p in db.profiles() if p["share"] and (pid not in hidden_from(p) if pid else not hidden_from(p))}
+
+
 def scope(pid: str = ""):
     """What one person sees: everyone's places (Comun), their own, and the places of people who share theirs.
     pid '' = only what everybody sees (Jarvis, the label sheet of nobody in particular)."""
     locs = db.locations()
     by_id = {l["id"]: l for l in locs}
-    shared = {p["id"] for p in db.profiles() if p["share"]}
+    shared = shared_with(pid)
 
     def owner(lid):
         seen = set()
@@ -246,14 +260,15 @@ def snapshot(pid: str = ""):
         it["photos"] = more.get(it["id"], [])
     path = lambda i: db.path_of(i, by_id) if i else ""
     cond = lambda i: db.conditions_of(i, by_id)
-    shared = {p["id"] for p in db.profiles() if p["share"]}
+    shared = shared_with(pid)
     trash = [t for t in db.trash() if not t["space"] or t["space"] == pid or t["space"] in shared]
     return {"locations": locs, "items": items, "ai": ai.available, "t": time.time(), "trash": trash, "trash_days": TRASH_DAYS,
             "favorites": db.favorites(pid), "shop_list": _shop["name"], "qr_pre": qr_data(""),
             "seasons": seasons_mod.state(dt.date.today(), _cal_events),
             "reminders": rem_mod.compute(locs, items, dt.date.today(), path, cond),
             "kinds": kinds_mod.KINDS, "conditions": kinds_mod.CONDITIONS, "people": _people,
-            "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"])} for p in db.profiles()], "me": pid, "v": ASSET_V,
+            "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"]),
+                          "hide_from": sorted(hidden_from(p))} for p in db.profiles()], "me": pid, "v": ASSET_V,
             "next_codes": db.next_codes(), "scans": scans_seen(locs), "drop": drop_view(pid),
             "ver": _slug.get("ver") or ""}
 
@@ -547,7 +562,7 @@ def unlink_photos(files):
 
 
 def visible_trash(pid):
-    shared = {p["id"] for p in db.profiles() if p["share"]}
+    shared = shared_with(pid)
     return {t["key"]: t for t in db.trash() if not t["space"] or t["space"] == pid or t["space"] in shared}
 
 
@@ -585,7 +600,10 @@ async def api_share(request: Request):
     pid = viewer(request)
     if not pid:
         raise HTTPException(400, "Alege întâi cine ești")
-    db.set_share(pid, bool((await request.json()).get("share")))
+    d = await request.json()
+    ids = {p["id"] for p in db.profiles()}
+    hide = [x for x in d["hide_from"] if x in ids and x != pid] if isinstance(d.get("hide_from"), list) else None
+    db.set_share(pid, bool(d.get("share")), hide)   # 1.5.18: hide_from, the people who don't see them
     changed()
     return snapshot(pid)
 
@@ -1391,9 +1409,6 @@ async def api_act_file(request: Request, data: str = Form(...), file: UploadFile
     return {"id": iid}
 
 
-_printer_formats: list = []
-
-
 def act_pages_pdf(it) -> bytes | None:
     """1.5.17: what to print for an act: its PDF, or its photos (the pages) made into one PDF."""
     if it.get("file") and (PHOTOS / Path(it["file"]).name).exists():
@@ -1410,53 +1425,211 @@ def act_pages_pdf(it) -> bytes | None:
     return out.getvalue()
 
 
-@app.get("/api/printer")
-async def api_printer():
-    """1.5.17: the home printer: whether it answers, its name and the formats it takes."""
-    if not PRINTER:
-        return {"set": False}
+def act_photo_files(it) -> list:
+    """1.5.18: the pictures of an act's pages, in order: its photo, then the others (a PDF's pages, since 1.5.9)."""
+    names = [it.get("photo")] + [p["file"] for p in db.photos().get(it["id"], [])]
+    return [PHOTOS / Path(n).name for n in names if n and (PHOTOS / Path(n).name).exists()]
+
+
+def pdf_count(f) -> int:
+    """How many pages a PDF has (0 when it can't be read: locked with a password, or damaged)."""
     try:
-        i = await printer_mod.info(PRINTER)
-        _printer_formats[:] = i["formats"]
-        return {"set": True, "ok": True, **i}
+        out = subprocess.run(["pdfinfo", str(f)], capture_output=True, timeout=30, text=True, errors="replace")
+        m = re.search(r"^Pages:\s+(\d+)", out.stdout, re.M)
+        return int(m.group(1)) if m else 0
     except Exception as e:
-        return {"set": True, "ok": False, "error": ai_mod.one_line(e)}
+        print("pdfinfo:", ai_mod.one_line(e), flush=True)
+        return 0
+
+
+def act_sources(it) -> tuple:
+    """1.5.18: what an act's pages are made of: ('pdf', its file, pages) or ('photos', [files], pages); ('', None, 0)."""
+    f = PHOTOS / Path(it["file"]).name if it.get("file") else None
+    if f and f.exists():
+        n = pdf_count(f)
+        if n:
+            return "pdf", f, n
+    files = act_photo_files(it)
+    return ("photos", files, len(files)) if files else ("", None, 0)
+
+
+def act_images(kind: str, src, pages: int, side: int):
+    """1.5.18: the pages of an act as pictures, made one at a time: a page of the PDF drawn with its longer side `side`
+    pixels (the sheet at the printer's resolution: sharp letters), or a photo of a page."""
+    if kind == "pdf":
+        for n in range(1, pages + 1):
+            with tempfile.TemporaryDirectory() as d:
+                subprocess.run(["pdftoppm", "-f", str(n), "-l", str(n), "-scale-to", str(side), "-singlefile", str(src), str(Path(d) / "p")],
+                               check=True, timeout=180, capture_output=True)
+                with Image.open(Path(d) / "p.ppm") as im:
+                    im.load()
+                    yield im
+    else:
+        for f in src[:pages]:
+            with Image.open(f) as im:
+                im.load()
+                yield im
+
+
+async def printer_state(i: int, timeout: float = 5) -> dict:
+    """1.5.18: whether a printer of the list answers now and can print: on, with paper. The app runs at home, so this
+    works from anywhere: at the hall, the printer at home still gets the act."""
+    p = PRINTERS[i]
+    try:
+        x = await printer_mod.info(p["uri"], timeout)
+        return {"i": i, "name": p["name"], "ok": True, "ready": x["state"] != "oprită" and not x["problems"], **x}
+    except Exception as e:
+        return {"i": i, "name": p["name"], "ok": False, "ready": False, "error": ai_mod.one_line(e),
+                "why": "Nu răspunde: e oprită, doarme adânc sau și-a schimbat adresa în rețea (IP fix în router)."}
+
+
+@app.get("/api/printers")
+async def api_printers():
+    """1.5.18: the printers of the house, each checked now: on and ready, without paper, or not answering; whether
+    they print on both sides and how many copies they make."""
+    return {"printers": list(await asyncio.gather(*(printer_state(i) for i in range(len(PRINTERS)))))}
+
+
+def print_mode(st: dict, sides: str) -> tuple:
+    """1.5.18: how this printer gets an act: its PDF; the pages as PWG raster pictures (HP ENVY), all in one job; or as
+    JPEG, a page a job. ('', None) when it takes none of them."""
+    fmts = st.get("formats") or []
+    if not fmts or "application/pdf" in fmts:
+        return "pdf", None
+    plan = printer_mod.pwg_plan(st, sides)
+    if plan:
+        return "pwg", plan
+    return ("jpeg", None) if "image/jpeg" in fmts else ("", None)
+
+
+def my_acts(request: Request) -> dict:
+    """1.5.18: the acts this person sees (theirs, the shared ones, the common ones): only these are printed."""
+    return {x["id"]: x for x in scope(viewer(request))[1] if x.get("kind") == "act"}
 
 
 @app.post("/api/print/acts")
 async def api_print_acts(request: Request):
-    """1.5.17: one act or several, sent to the home printer. {ids: [..], copies: 1}"""
-    if not PRINTER:
+    """1.5.17: one act or several, sent to a printer of the house. {ids, copies, sides, printer: index, force}
+    1.5.18: the printer is asked first whether it is on and ready; if not, nothing is sent and he is told why.
+    1 to 99 copies, in order; on both sides of the sheet when the printer can; only acts this person sees."""
+    if not PRINTERS:
         raise HTTPException(400, "Nu e pusă nicio imprimantă: Home Assistant › Aplicații › Inventar › Configurare › Imprimantă.")
     d = await request.json()
-    copies = max(1, min(int(d.get("copies") or 1), 9))
-    if not _printer_formats:
-        try:
-            _printer_formats[:] = (await printer_mod.info(PRINTER))["formats"]
-        except Exception as e:
-            raise HTTPException(502, "Imprimanta nu răspunde: " + ai_mod.one_line(e))
-    pdf_ok = not _printer_formats or "application/pdf" in _printer_formats
-    jpg_ok = "image/jpeg" in _printer_formats
-    done, failed = [], []
-    for iid in d.get("ids") or []:
-        it = db.item(int(iid)) if str(iid).isdigit() else None
-        if not it or it.get("deleted") is not None:
+    i = int(d.get("printer") or 0) if str(d.get("printer") or "0").isdigit() else 0
+    i = i if i < len(PRINTERS) else 0
+    st = await printer_state(i)
+    if not st["ok"]:
+        raise HTTPException(503, f"„{st['name']}” {st['why'][0].lower() + st['why'][1:]}")
+    if not st["ready"] and not d.get("force"):
+        raise HTTPException(409, f"„{st['name']}” " + (", ".join(st["problems"]) or "e oprită") + ". Rezolvă și mai încearcă.")
+    try:
+        copies = int(d.get("copies") or 1)
+    except (TypeError, ValueError):
+        copies = 1
+    copies = max(1, min(copies, st.get("copies_max") or 99, 99))
+    sides = str(d.get("sides") or "one-sided")
+    if sides not in printer_mod.SIDES or (sides != "one-sided" and sides not in st.get("sides", [])):
+        sides = "one-sided"
+    mode, plan = print_mode(st, sides)
+    if not mode:
+        raise HTTPException(415, f"„{st['name']}” nu primește nici PDF, nici poze. Tipărește de pe telefon.")
+    if mode == "jpeg":
+        sides = "one-sided"   # a page a job: no backs
+    side_attr = sides if st.get("sides") else ""   # a printer that says nothing about sides is not told either
+    collate = copies > 1 and bool(st.get("collate"))
+    acts = my_acts(request)
+    uri, user = PRINTERS[i]["uri"], who(request) or "Inventar"
+    done, failed, cut = [], [], []
+    for iid in [int(x) for x in (d.get("ids") or []) if str(x).isdigit()][:200]:
+        it = acts.get(iid)
+        if not it:
+            failed.append({"id": iid, "name": "Un act", "error": "nu e printre actele pe care le vezi"})
             continue
         try:
-            pdf = await asyncio.to_thread(act_pages_pdf, it)
-            if not pdf:
-                raise RuntimeError("actul n-are PDF sau poze")
-            if pdf_ok:
-                await printer_mod.print_doc(PRINTER, pdf, "application/pdf", it["name"], who(request), copies)
-            elif jpg_ok:
-                for n, pg in enumerate(await asyncio.to_thread(pdf_pages, pdf, 60), 1):
-                    await printer_mod.print_doc(PRINTER, pg, "image/jpeg", f"{it['name']} ({n})", who(request), copies)
+            if mode == "pdf":
+                pdf = await asyncio.to_thread(act_pages_pdf, it)
+                if not pdf:
+                    raise RuntimeError("actul n-are PDF sau poze")
+                await printer_mod.print_doc(uri, pdf, "application/pdf", it["name"], user, copies, side_attr, collate=collate)
             else:
-                raise RuntimeError("imprimanta nu primește nici PDF, nici JPEG")
+                kind, src, pages = await asyncio.to_thread(act_sources, it)
+                if not pages:
+                    raise RuntimeError("actul n-are PDF sau poze")
+                if pages > PRINT_PAGES:
+                    cut.append(it["name"])
+                    pages = PRINT_PAGES
+                if mode == "pwg":   # HP ENVY: the pages as pictures, all in one job, drawn while the printer takes them
+                    w, h = printer_mod.sheet_px(plan)
+                    doc = printer_mod.pwg_stream(act_images(kind, src, pages, max(w, h)), plan, pages, photo=kind == "photos")
+                    await printer_mod.print_doc(uri, doc, "image/pwg-raster", it["name"], user, copies, side_attr, collate=collate)
+                else:
+                    if kind == "pdf":
+                        jpgs = await asyncio.to_thread(pdf_pages, Path(src).read_bytes(), pages)
+                    else:
+                        jpgs = [f.read_bytes() for f in src[:pages]]
+                    for n, pg in enumerate(jpgs, 1):
+                        await printer_mod.print_doc(uri, pg, "image/jpeg", f"{it['name']} ({n})", user, copies)
             done.append(it["id"])
         except Exception as e:
             failed.append({"id": it["id"], "name": it["name"], "error": ai_mod.one_line(e)})
-    return {"printed": done, "failed": failed}
+    return {"printed": done, "failed": failed, "printer": st["name"], "copies": copies, "sides": sides, "cut": cut,
+            "pages_max": PRINT_PAGES}
+
+
+@app.get("/tipar", response_class=HTMLResponse)
+def print_view(request: Request, ids: str = ""):
+    """1.5.18: „De pe telefon”: the acts chosen, as pages, for the print menu of the phone or of the computer. That menu
+    finds the printers near it (at somebody else's too), asks for a password when one needs it and has the copies and
+    both sides. In Chrome on the phone (the Home Assistant app can't print) or in a tab on the computer."""
+    acts = my_acts(request)
+    esc = html_mod.escape
+    figs, pdfs, none = [], [], []
+    for iid in [int(x) for x in ids.split(",") if x.strip().isdigit()][:200]:
+        it = acts.get(iid)
+        if not it:
+            continue
+        files = act_photo_files(it)
+        f = PHOTOS / Path(it["file"]).name if it.get("file") else None
+        if f and f.exists() and pdf_count(f) > len(files):   # a long PDF has pictures of its first 30 pages only
+            pdfs.append((it["name"], f.name))
+        elif not files:
+            none.append(it["name"])
+        else:
+            figs += [f'<figure class="pg"><img src="photos/{esc(pf.name)}" alt="{esc(it["name"])}, pagina {k}"></figure>'
+                     for k, pf in enumerate(files, 1)]
+    n = len(figs)
+    notes = "".join(f'<p class="note">„{esc(a)}” are mai multe pagini: <a href="photos/{esc(b)}" target="_blank" rel="noopener">deschide PDF-ul întreg</a> și tipărește-l de acolo.</p>' for a, b in pdfs)
+    notes += "".join(f'<p class="note">„{esc(a)}” n-are poze sau PDF de tipărit.</p>' for a in none)
+    what = f"{n} {'pagină' if n == 1 else 'pagini'}" if n else "nicio pagină"
+    return HTMLResponse(f"""<!doctype html><html lang="ro"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Acte de tipărit</title>
+<style>
+@page {{ size: A4; margin: 6mm }}
+body {{ margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #e9ecea; color: #17201d }}
+.bar {{ position: sticky; top: 0; background: #fff; padding: 12px 14px; display: flex; flex-wrap: wrap; gap: 8px 14px;
+  align-items: center; box-shadow: 0 1px 6px #0002 }}
+.bar b {{ font-size: 18px }}
+.bar button {{ min-height: 48px; padding: 0 22px; border: 0; border-radius: 12px; background: #0F6E61; color: #fff;
+  font: 600 17px system-ui, sans-serif; cursor: pointer }}
+.bar small {{ flex-basis: 100%; color: #45524d }}
+.note {{ margin: 10px 14px; padding: 10px 12px; background: #fff7e0; border-radius: 10px }}
+.pg {{ margin: 14px auto; max-width: 820px; background: #fff; box-shadow: 0 1px 6px #0003 }}
+.pg img {{ display: block; width: 100%; height: auto }}
+@media print {{
+  .bar, .note {{ display: none }}
+  body {{ background: #fff }}
+  .pg {{ margin: 0; max-width: none; box-shadow: none; height: 284mm; display: flex; align-items: center; justify-content: center;
+    break-after: page; page-break-after: always; break-inside: avoid }}
+  .pg:last-of-type {{ break-after: auto; page-break-after: auto }}
+  .pg img {{ width: auto; height: auto; max-width: 100%; max-height: 100%; object-fit: contain }}
+}}
+</style></head><body>
+<div class="bar"><b>Acte de tipărit: {what}</b>{'<button type="button" onclick="print()">Tipărește</button>' if n else ''}
+<small>În meniul care se deschide alegi imprimanta de lângă tine (și la alții acasă), câte copii vrei și „Față-verso”.
+Dacă imprimanta are parolă, ți-o cere acolo.</small></div>
+{notes}{''.join(figs)}
+{'<script>addEventListener("load", () => setTimeout(() => print(), 500));</script>' if n else ''}
+</body></html>""", headers={"Cache-Control": "no-store"})
 
 
 def scan_doc(it, doc, info, here, mode, car_ids):
