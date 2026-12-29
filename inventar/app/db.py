@@ -943,6 +943,20 @@ class DB:
         with self.conn() as c:
             c.execute(f"UPDATE mail_msgs SET {','.join(f'{k}=?' for k in kv)} WHERE acc=? AND mkey=?", (*kv.values(), acc, mkey))
 
+    def mail_row_for(self, acc, iid, subj=""):
+        """1.7.6: the mail an act was made from (to open it again), or None: the one with the subject the act keeps, else
+        the first one that brought it (the same PDF can come again in a later mail: that one is not made into an act)."""
+        found = []
+        with self.conn() as c:
+            for r in c.execute("SELECT * FROM mail_msgs WHERE acc=? AND status='act' AND acts LIKE ? ORDER BY date",
+                               (acc, f"%{int(iid)}%")):
+                try:
+                    if int(iid) in [int(x) for x in json.loads(r["acts"] or "[]")]:
+                        found.append(dict(r))
+                except (TypeError, ValueError):
+                    continue
+        return next((r for r in found if subj and r["subject"] == subj), found[0] if found else None)
+
     def mail_counts(self, acc) -> dict:
         with self.conn() as c:
             return {r[0]: r[1] for r in c.execute("SELECT status, COUNT(*) FROM mail_msgs WHERE acc=? GROUP BY status", (acc,))}

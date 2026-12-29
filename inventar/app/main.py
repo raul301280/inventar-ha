@@ -21,8 +21,11 @@ import unicodedata
 import uuid
 from collections import Counter
 from contextlib import asynccontextmanager
+import email
+import email.policy
 from email.header import decode_header, make_header
 from pathlib import Path
+from urllib.parse import quote as urllib_quote
 
 import httpx
 import segno
@@ -617,6 +620,12 @@ def space_of(lid, it=None) -> str:
 def unlink_photos(files):
     for f in files:
         (PHOTOS / Path(f).name).unlink(missing_ok=True)
+    try:   # 1.7.6: the translation of an act deleted for good goes with it
+        for f in TR_DIR.glob("*.json"):
+            if f.stem.isdigit() and not db.item(int(f.stem)):
+                f.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def visible_trash(pid):
@@ -2176,6 +2185,280 @@ def mail_fetch(conn, row, cur):
     return mail_mod.fetch_raw(conn, row["uid"])
 
 
+# ---------------- 1.7.6: the mail an act came from, opened again; an act translated when asked ----------------
+
+_mail_raw: dict = {}   # item id → (when, the mail's bytes): its files open without asking the mailbox again
+
+
+def sees_item(iid: int, pid: str) -> bool:
+    """1.7.6: the person sees this thing in the app (scope: their places, the shared ones; an act from mail only its
+    owner, or those the owner lets see them)."""
+    return any(i["id"] == iid for i in scope(pid)[1])
+
+
+def mail_act_of(iid: int, request: Request) -> dict:
+    it = db.item(iid)
+    if not it or not is_mail_act(it):
+        raise HTTPException(404, "Actul acesta n-a venit din mail.")
+    if not sees_item(iid, viewer(request)):
+        raise HTTPException(403, "Mailul îl vede doar cel căruia i-a venit.")
+    return it
+
+
+async def mail_raw_of(it) -> tuple:
+    """(the mailbox, the whole mail) of an act from mail, read again from the mailbox (read-only: it stays as it was)."""
+    m = it["extra"]["mail"]
+    a = db.mail_account(m.get("acc")) if m.get("acc") is not None else None
+    if not a:
+        raise HTTPException(404, "Adresa de mail de la care a venit nu mai e în aplicație. Actul rămâne.")
+    got = _mail_raw.get(it["id"])
+    if got and time.time() - got[0] < 600:
+        return a, got[1]
+    row = db.mail_row_for(a["id"], it["id"], m.get("subj") or "")
+    if not row:
+        raise HTTPException(404, "Nu mai știu din ce mail a venit actul acesta.")
+
+    def work():
+        conn = mail_mod.connect(a["host"], a["port"], a["user"], a["secret"])
+        try:
+            gmail = mail_mod.is_gmail(conn)
+            raw, here = None, False
+            try:
+                uidv = mail_mod.examine(conn, row["folder"])[0]
+                here = True
+            except mail_mod.MailError as e:
+                if not e.gone:
+                    raise
+                uidv = None   # that folder is not there any more: look in the others
+            if here and uidv == row["uidv"] and row["uid"]:
+                raw = mail_mod.fetch_raw(conn, row["uid"])
+            if raw is not None and row["mkey"].startswith("m"):   # the number may now be another mail's: check it is this one
+                h = email_mid(raw)
+                if h and "m" + hashlib.sha1(h.encode("utf-8", "replace")).hexdigest()[:24] != row["mkey"]:
+                    raw = None
+            if raw is None:   # moved, or the folder numbered anew: here, then in the other folders the app reads
+                look = ([row["folder"]] if here else []) + [f for f in mail_mod.folders(conn, gmail) if f != row["folder"]]
+                for k, f in enumerate(look[:25]):
+                    fuidv = uidv
+                    if k or not here:
+                        try:
+                            fuidv = mail_mod.examine(conn, f)[0]
+                        except mail_mod.MailError:
+                            continue
+                    uids = mail_mod.find_msgid(conn, m["mid"]) if m.get("mid") else mail_near(conn, row, f, fuidv, gmail)
+                    raw = mail_mod.fetch_raw(conn, uids[-1]) if uids else None
+                    if raw is not None:
+                        break
+            return raw
+        finally:
+            mail_mod.close(conn)
+
+    try:
+        raw = await asyncio.to_thread(work)
+    except mail_mod.MailError as e:
+        print("mail open:", a["id"], ai_mod.one_line(e), flush=True)
+        raise HTTPException(502, e.human)
+    except (OSError, imaplib.IMAP4.error) as e:
+        print("mail open:", a["id"], ai_mod.one_line(e), flush=True)
+        raise HTTPException(502, "Nu ajung acum la serverul de mail. Mai încearcă o dată.")
+    if raw is None:
+        raise HTTPException(404, "Mailul nu mai e unde era în căsuța de mail (mutat sau șters). Actul rămâne în aplicație.")
+    for k in [k for k, v in _mail_raw.items() if time.time() - v[0] > 600] + list(_mail_raw)[:-3]:
+        _mail_raw.pop(k, None)
+    _mail_raw[it["id"]] = (time.time(), raw)
+    return a, raw
+
+
+def mail_near(conn, row, folder: str, uidv, gmail: bool) -> list:
+    """1.7.6: an act brought before 1.7.6 does not keep its mail's Message-ID: the mails of those days in the open folder,
+    and of them the one whose key is the one the app wrote down for it."""
+    if row["mkey"][:1] not in ("m", "g") or not row["date"]:
+        return []
+    d = dt.datetime.fromtimestamp(row["date"]).date()
+    day = lambda x: f"{x.day:02d}-{mail_mod.MONTHS[x.month - 1]}-{x.year}"
+    uids = mail_mod._search(conn, ["SINCE", day(d - dt.timedelta(days=2)), "BEFORE", day(d + dt.timedelta(days=3))])[-200:]
+    for k in range(0, len(uids), 50):
+        for h in mail_mod.headers(conn, uids[k:k + 50], gmail):
+            if mail_mod.key_of(h, folder, uidv or 0) == row["mkey"]:
+                return [h["uid"]]
+    return []
+
+
+def email_mid(raw: bytes) -> str:
+    try:
+        return mail_mod._msgid(mail_mod._hdr(email.message_from_bytes(raw, policy=email.policy.default), "message-id"))
+    except Exception:
+        return ""
+
+
+@app.get("/api/items/{iid}/mail")
+async def api_item_mail(iid: int, request: Request):
+    """The mail an act came from, to look at: from, to, when, the subject, its text and its files (and the Gmail link)."""
+    it = mail_act_of(iid, request)
+    a, raw = await mail_raw_of(it)
+    out = await asyncio.to_thread(mail_mod.read_mail, raw)
+    out.pop("msgid", None)
+    out["address"] = a["address"]
+    out["gmail"] = (it["extra"]["mail"] or {}).get("link") or ""
+    return out
+
+
+@app.get("/api/items/{iid}/mail/file/{n}")
+async def api_item_mail_file(iid: int, n: int, request: Request):
+    """One file of that mail, opened in the browser (a PDF, a picture) or saved."""
+    it = mail_act_of(iid, request)
+    _, raw = await mail_raw_of(it)
+    f = await asyncio.to_thread(mail_mod.mail_file, raw, n)
+    if not f:
+        raise HTTPException(404, "Fișierul nu mai e în mail.")
+    name, ctype, data = f
+    safe = ctype if ctype in ("application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "text/plain") else "application/octet-stream"
+    how = "inline" if safe != "application/octet-stream" else "attachment"
+    return Response(data, media_type=safe, headers={"Content-Disposition": f"{how}; filename*=UTF-8''{urllib_quote(name)}",
+                                                    "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=600"})
+
+
+TR_DIR = DATA / "traduceri"
+TR_CHARS = int(os.environ.get("TR_CHARS") or 6000)   # the text of the pages translated in one question
+TR_IMAGES = 3                                          # a scanned paper: pages in one question
+TR_ROUNDS = 2                                          # questions for one press of the button
+
+
+def act_source(it) -> dict:
+    """What can be translated of an act: the text of its PDF page by page, or the pictures of its pages (a scanned PDF,
+    a paper photographed)."""
+    f = PHOTOS / Path(it["file"]).name if it.get("file") else None
+    if f and f.exists() and f.suffix.lower() == ".pdf":
+        try:
+            out = subprocess.run(["pdftotext", "-layout", str(f), "-"], capture_output=True, timeout=60).stdout.decode("utf-8", "replace")
+        except Exception:
+            out = ""
+        pages = [mail_mod.clean_text(p, 20000) for p in out.split("\f")]
+        while pages and not pages[-1]:
+            pages.pop()
+        if pages and sum(len(p) for p in pages) >= 60 * len(pages):
+            return {"sig": f"pdf:{f.name}:{f.stat().st_size}", "kind": "text", "pages": pages}
+        try:
+            n = int(re.search(r"Pages:\s+(\d+)", subprocess.run(["pdfinfo", str(f)], capture_output=True, timeout=30)
+                                .stdout.decode("utf-8", "replace")).group(1))
+        except Exception:
+            n = max(1, len(pages))
+        return {"sig": f"pdfimg:{f.name}:{f.stat().st_size}", "kind": "pdf", "file": f, "n": n}
+    files = [PHOTOS / Path(x).name for x in [it.get("photo")] + [p["file"] for p in db.photos().get(it["id"], [])] if x]
+    files = [x for x in files if x.exists()]
+    return {"sig": "img:" + ",".join(x.name for x in files), "kind": "img", "files": files, "n": len(files)}
+
+
+def pdf_page_images(f: Path, first: int, last: int) -> list:
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run(["pdftoppm", "-r", "150", "-jpeg", "-f", str(first), "-l", str(last), str(f), f"{d}/p"],
+                       capture_output=True, timeout=120)
+        return [ai_jpeg(Path(x).read_bytes(), 1600) for x in sorted(Path(d).glob("p*.jpg"))]
+
+
+def tr_load(iid: int, sig: str) -> dict:
+    f = TR_DIR / f"{iid}.json"
+    try:
+        st = json.loads(f.read_text())
+        if st.get("sig") == sig:
+            return st
+    except (OSError, ValueError):
+        pass
+    return {"sig": sig, "parts": [], "next": 0, "off": 0, "ro": False, "lang": ""}
+
+
+def tr_cut(page: str, a: int, b: int) -> int:
+    """Where a piece of a long page ends: at the end of a line (or a word) before b, not before the middle."""
+    for sep in ("\n", " "):
+        k = page.rfind(sep, a + (b - a) // 2, b)
+        if k > a:
+            return k + 1
+    return b
+
+
+@app.post("/api/items/{iid}/translate")
+async def api_item_translate(iid: int, request: Request, more: int = 0):
+    """1.7.6: an act in another language, translated into Romanian when the person asks for it. The original stays as it
+    is; the translation is kept apart (not on the act), so it opens at once the next time. A long one goes a few pages
+    at a time (more=1: the next ones)."""
+    it = db.item(iid)
+    if not it or it.get("kind") != "act":
+        raise HTTPException(404, "Nu e un act.")
+    if not sees_item(iid, viewer(request)):
+        raise HTTPException(403, "Actul acesta îl vede doar cel căruia i-a venit." if is_mail_act(it) else "Actul acesta nu e într-un loc al tău.")
+    if (it.get("extra") or {}).get("no_ai"):
+        raise HTTPException(400, "Actul acesta e „Fără AI”: nu pleacă din Home Assistant, deci nu-l pot traduce.")
+    src = await asyncio.to_thread(act_source, it)
+    total = len(src["pages"]) if src["kind"] == "text" else src["n"]
+    if not total:
+        raise HTTPException(404, "Actul n-are PDF sau poze de tradus.")
+    st = tr_load(iid, src["sig"])
+    if (st["parts"] or st["ro"]) and not (more and st["next"] < total and not st["ro"]):
+        return {**tr_out(st, total), "cached": True}
+    if not ai.available:
+        raise HTTPException(503, "AI-ul nu e pus la punct: verifică setările aplicației (ai_backend).")
+    chars, imgs, answered, halved = TR_CHARS, TR_IMAGES, 0, 0
+    while st["next"] < total and not st["ro"] and answered < TR_ROUNDS:
+        a, off, piece = st["next"], st.get("off") or 0, None
+        if src["kind"] == "text":
+            page = src["pages"][a]
+            if off or len(page) > chars:   # one page alone too long for one answer: in pieces, line by line
+                end = len(page) if len(page) - off <= chars else tr_cut(page, off, off + chars)
+                b, piece = (a + 1 if end >= len(page) else a), (0 if end >= len(page) else end)
+                text = (f"[Pagina {a + 1}]\n" if not off else f"[Pagina {a + 1}, continuare]\n") + page[off:end]
+                what = f"pagina {a + 1}" + (", începutul ei" if not off and piece else ", continuarea ei" if off else "")
+            else:
+                b, size = a, 0
+                while b < total and (b == a or size + len(src["pages"][b]) <= chars):
+                    size += len(src["pages"][b])
+                    b += 1
+                text = "\n\n".join(f"[Pagina {k + 1}]\n{src['pages'][k]}" for k in range(a, b))
+                what = f"paginile {a + 1}–{b}" if b - a > 1 else f"pagina {a + 1}"
+            prompt, images = ai_mod.TRANSLATE.format(what=what, body="Textul actului:\n<<<\n" + text + "\n>>>"), []
+        else:
+            b = min(total, a + imgs)
+            images = await asyncio.to_thread(pdf_page_images, src["file"], a + 1, b) if src["kind"] == "pdf" \
+                else [await asyncio.to_thread(ai_jpeg, x.read_bytes(), 1600) for x in src["files"][a:b]]
+            prompt = ai_mod.TRANSLATE.format(what=(f"paginile {a + 1}–{b}" if b - a > 1 else f"pagina {a + 1}") + ", din pozele lor",
+                                             body="Pozele paginilor sunt atașate, în ordine.")
+        try:
+            ans = await ai.ask(prompt, images)
+        except ai_mod.AIError as e:
+            if getattr(e, "cut", False) and halved < 3 and (b - a > 1 or (src["kind"] == "text" and chars > 1500)):   # did not fit: less at a time
+                chars, imgs, halved = max(1500, chars // 2), max(1, imgs // 2), halved + 1
+                continue
+            print("translate:", iid, ai_mod.one_line(e), flush=True)
+            if st["parts"]:
+                break
+            busy = isinstance(e, ai_mod.AIBusy)
+            raise HTTPException(503 if busy else 502, e.human, headers={"Retry-After": "60"} if busy else None)
+        except httpx.HTTPError as e:
+            print("translate:", iid, repr(e), flush=True)
+            if st["parts"]:
+                break
+            raise HTTPException(502, "AI-ul n-a putut răspunde acum. Mai încearcă o dată.")
+        ans = ans if isinstance(ans, dict) else {}
+        if ans.get("ro") is True and a == 0 and not off:
+            st["ro"] = True
+            break
+        t = str(ans.get("text") or "").strip()
+        if not t:
+            if st["parts"]:
+                break
+            raise HTTPException(502, "AI-ul n-a dat traducerea. Mai încearcă o dată.")
+        st["parts"].append({"pages": f"{a + 1}–{b}" if b - a > 1 else str(a + 1), "text": t[:60000]})
+        st["lang"] = str(ans.get("lang") or st["lang"] or "")[:40]
+        st["next"], st["off"] = b, piece or 0
+        answered += 1
+    TR_DIR.mkdir(parents=True, exist_ok=True)
+    (TR_DIR / f"{iid}.json").write_text(json.dumps(st, ensure_ascii=False))
+    return {**tr_out(st, total), "cached": False}
+
+
+def tr_out(st: dict, total: int) -> dict:
+    return {"ro": st["ro"], "lang": st["lang"], "parts": st["parts"], "pages": total, "left": 0 if st["ro"] else max(0, total - st["next"])}
+
+
 def mail_prepare(raw: bytes) -> dict:
     """A mail ready for the AI: its text, and for each PDF its first pages as text (a scanned one: a picture)."""
     m = mail_mod.parse(raw)
@@ -2272,6 +2555,7 @@ def mail_act(a: dict, row: dict, m: dict, att, doc: dict, gmail: bool):
     extra = {"digital": True, "review": True,
              "mail": {"acc": a["id"], "who": pid, "addr": a["address"], "from": m["from_name"] or m["from"], "subj": m["subject"], "date": when,
                       "link": mail_mod.gmail_link(a["address"], m["msgid"]) if gmail else "",
+                      "mid": m["msgid"] or "",   # 1.7.6: to find the mail again when it was moved
                       "file": att["name"] if att is not None else ""}}
     iid = db.save_item(clean_item({"name": PAGE_NAME, "kind": "act", "qty": 1, "location_id": root, "tags": "", "description": "",
                                    "extra": extra, "file": file}), by="Mail")

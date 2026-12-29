@@ -631,24 +631,72 @@ function stem(w) {
 }
 // a longer start also counts, for words whose vowels change: "telefoane" finds "Telefon", but not "Televizor"
 const hitWord = (h, w) => h.includes(stem(w)) || (w.length >= 6 && !/[\d-]/.test(w) && h.includes(w.slice(0, Math.max(5, w.length - 3))));
-function search(q, terms) {
+// 1.7.6: words that only say „the newest” („contract curent nou”): not looked for, but the newest come first
+const SOFT = new Set(['nou', 'noua', 'noul', 'noi', 'recent', 'recente', 'recenta', 'ultim', 'ultimul', 'ultima', 'ultimele', 'ultimii',
+  'actual', 'actuala', 'actualul', 'neu', 'neue', 'neuen', 'neuer', 'neues', 'aktuell', 'aktuelle', 'new', 'latest']);
+// 1.7.6: the same thing in Romanian and in German (the acts come in German, and the AI names them in Romanian): one word
+// finds the others too. The start of a word, or with „$” the whole word. A word asked for finds its group when it starts
+// like one of them and is at most 4 letters longer („facturile”, but not „medicament” for „medic”).
+const SYN = [
+  ['curent', 'electric', 'energie', 'energetic', 'strom', 'elektri'],
+  ['contract', 'vertrag', 'vereinbarung'],
+  ['factur', 'rechnung', 'invoice'],
+  ['asigur', 'polita$', 'polite$', 'politei$', 'versicher', 'police$'],
+  ['chiri', 'miet', 'vermiet'],
+  ['gaz$', 'gaze$', 'gazul$', 'gas$', 'erdgas'],
+  ['apa$', 'apei$', 'wasser', 'abwasser'],
+  ['incalzir', 'heizung', 'heizkost', 'fernwarm'],
+  ['internet', 'dsl$', 'glasfaser'],
+  ['telefon', 'handy', 'mobilfunk'],
+  ['banca$', 'banci$', 'bancar', 'bank', 'konto', 'extras$'],
+  ['salari', 'fluturas', 'gehalt', 'lohn', 'entgelt'],
+  ['impozit', 'taxe$', 'taxa$', 'steuer', 'finanzamt'],
+  ['pensi', 'rente$', 'renten'],
+  ['masin', 'auto$', 'kfz', 'fahrzeug', 'pkw$'],
+  ['medical', 'doctor', 'arzt', 'krankenkass', 'krankenversicher'],
+  ['garanti', 'gewahrleist'],
+  ['abonament', 'abo$', 'abonnement'],
+  ['rezilier', 'kundig'],
+  ['credit', 'kredit', 'darlehen', 'finanzier'],
+  ['scrisoar', 'brief', 'schreiben'],
+  ['bon$', 'bonul$', 'bonuri$', 'kassenbon', 'quittung', 'beleg', 'chitant'],
+];
+const synOf = w => /\d/.test(w) || w.length < 3 ? null : SYN.find(g => g.some(m => m.endsWith('$') ? w === m.slice(0, -1) : w.startsWith(m) && w.length <= m.length + 4));
+const SYN_RX = new Map();
+const synHit = (h, w) => { const g = synOf(w); return !!g && g.some(m => { let r = SYN_RX.get(m); if (!r) SYN_RX.set(m, r = new RegExp(`(^|[^a-z0-9])${m.replace('$', '(?![a-z0-9])')}`)); return r.test(h); }); };
+const nResults = n => n === 1 ? '1 rezultat' : `${n} ${n >= 20 && (n % 100 === 0 || n % 100 >= 20) ? 'de ' : ''}rezultate`;
+const recency = it => Date.parse(it.extra?.date || '') / 1000 || it.created || 0;
+// pool: search only in these things (the acts page); no places then
+function search(q, terms, pool) {
   // 1.5.8: sizes too („osb 18mm”, „profil 20x20”, „4.5x50”): the decimals stay, „mm” alone does not count
   let words = terms ? null : sizeNorm(connNorm(norm(q))).replace(/[?!]|[.,](?!\d)|(?<!\d)[.,]/g, ' ').split(/\s+/).filter(Boolean);
   if (words && words.length > 1) words = words.filter(w => !FILL.has(w) && w !== 'mm');
+  const newest = !!words && words.some(w => SOFT.has(w)) && words.some(w => !SOFT.has(w));
+  if (newest) words = words.filter(w => !SOFT.has(w));
   const hay = it => sizeNorm(connNorm(norm([it.name, it.description, it.tags, it.set_name, pathOf(it.location_id), loc(it.location_id)?.theme,
-    it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), extraText(it.extra), optWords(it), addrOf(rackStep(it.location_id))].join(' '))));
-  const RX = new Map(), hit = (h, w) => { if (!/\d/.test(w)) return hitWord(h, w); let r = RX.get(w); if (!r) RX.set(w, r = numRe(w)); return r.test(h); };
+    it.cond, it.owner, it.size, S.kinds[it.kind]?.label, kindLine(it), extraText(it.extra), optWords(it), addrOf(rackStep(it.location_id)),
+    it.extra?.mail?.subj, it.extra?.mail?.from, it.kind === 'act' ? it.note : ''].join(' '))));   // 1.7.6: an act from mail: its subject and who sent it
+  // 1.7.6: an act also by the same word in the other language (only acts: „bancă” still finds the workbench alone)
+  const RX = new Map(), hit = (h, w, it) => { if (!/\d/.test(w)) return hitWord(h, w) || (it?.kind === 'act' && synHit(h, w)); let r = RX.get(w); if (!r) RX.set(w, r = numRe(w)); return r.test(h); };
   // 1.5.7: the connectors asked for are the two ends of a cable, in any order; „usb-c usb-c” is only USB-C at both ends
   const keys = new Set(connOpts().map(o => o[0]).filter(k => k !== 'altul')), conn = (words || []).filter(w => keys.has(w)), rest = (words || []).filter(w => !keys.has(w));
   const ends = it => { const e = [it.extra?.end1, it.extra?.end2]; return conn.every(w => { const j = e.indexOf(w); if (j < 0) return false; e[j] = null; return true; }); };
   const pair = conn.length > new Set(conn).size;   // the same connector twice: both ends, so only a cable or an adapter
   const ok = (h, it) => terms ? terms.some(t => norm(t).split(/\s+/).every(w => h.includes(w)))
-    : it?.kind === 'cablu' && conn.length && it.extra?.end1 && it.extra?.end2 ? ends(it) && rest.every(w => hit(h, w))
-    : !(pair && it?.kind !== 'cablu') && words.every(w => hit(h, w));
+    : it?.kind === 'cablu' && conn.length && it.extra?.end1 && it.extra?.end2 ? ends(it) && rest.every(w => hit(h, w, it))
+    : !(pair && it?.kind !== 'cablu') && words.every(w => hit(h, w, it));
   const inSite = id => !S.site || String(siteOf(id)?.id) === String(S.site);
-  const items = S.items.filter(it => inSite(it.location_id) && ok(hay(it), it));
-  const locs = terms ? [] : S.locations.filter(l => l.kind !== 'site' && inSite(l.id) && ok(norm([l.code, l.name, l.theme, pathOf(l.id), addrOf(rackStep(l.id))].join(' '))));
-  return { items, locs };
+  const from = pool || S.items.filter(it => inSite(it.location_id));
+  let items = from.filter(it => ok(hay(it), it));
+  const locs = terms || pool ? [] : S.locations.filter(l => l.kind !== 'site' && inSite(l.id) && ok(norm([l.code, l.name, l.theme, pathOf(l.id), addrOf(rackStep(l.id))].join(' '))));
+  // 1.7.6: nothing with all the words: the closest, those with the most of them
+  let close = false;
+  if (!items.length && !locs.length && words && words.length > 1 && !conn.length) {
+    const scored = from.map(it => { const h = hay(it); return [it, words.filter(w => hit(h, w, it)).length]; }), best = Math.max(0, ...scored.map(x => x[1]));
+    if (best) { items = scored.filter(x => x[1] === best).map(x => x[0]); close = true; }
+  }
+  if (newest) items = [...items].sort((a, b) => recency(b) - recency(a));
+  return { items, locs, close, newest };
 }
 
 // ---------------- views ----------------
@@ -1002,7 +1050,7 @@ function vHome() {
       ${list.length ? `<div class="label">${same ? 'Și lucruri asemănătoare' : 'Lucruri asemănătoare'}</div><div class="cards">${list.map(it => itemCard(it)).join('')}</div>` : ''}`;
   } else if (q) {
     const r = search(q);
-    body = `<div class="muted">${r.items.length + r.locs.length} rezultate</div><div class="cards">${r.locs.map(l => locCard(l)).join('')}${r.items.map(it => itemCard(it)).join('')}</div>`;
+    body = `<div class="muted">${r.close ? `Nimic cu toate cuvintele. Cele mai apropiate: ${r.items.length}` : nResults(r.items.length + r.locs.length)}${r.newest ? ', cele mai noi întâi' : ''}</div><div class="cards">${r.locs.map(l => locCard(l)).join('')}${r.items.map(it => itemCard(it)).join('')}</div>`;
   } else {
     const noBoxes = !S.locations.some(l => l.kind === 'box');
     const recent = S.recent.map(loc).filter(l => l && (!S.site || String(siteOf(l.id)?.id) === String(S.site))).slice(0, 6);
@@ -1916,8 +1964,8 @@ async function newPapers() {
 // all the papers: search, by kind (1.7.5: no list of papers „to throw away”: papers are kept, an old one can be proof)
 function vDocs(sub) {
   const hid = pagesHidden(), docs = S.items.filter(i => i.kind === 'act' && !hid.has(String(i.id))), f = S.docFilter || '', q = norm(S.docQ || '').trim();
-  let list = docs.filter(d => !f || d.extra?.doctype === f);
-  if (q) list = list.filter(d => norm([d.name, d.description, d.tags, d.note, d.extra?.from, d.extra?.ref, d.extra?.date].join(' ')).includes(q));
+  let list = docs.filter(d => !f || d.extra?.doctype === f), close = false;
+  if (q) { const r = search(S.docQ, null, list); list = r.items; close = r.close; }   // 1.7.6: like the search on the first page
   list.sort((a, b) => String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || b.created - a.created);
   const shown = S.docAll || q ? list : list.slice(0, 60);
   const folders = S.locations.filter(l => l.kind === 'folder' && !virtualOf(l)), digital = S.locations.filter(l => l.kind === 'folder' && virtualOf(l)).sort((a, b) => a.name.localeCompare(b.name, 'ro'));
@@ -1930,6 +1978,7 @@ function vDocs(sub) {
       <div class="search">${I.search}<input id="docq" type="search" placeholder="Caută: Telekom, chirie, 2024…" value="${esc(S.docQ || '')}" autocomplete="off" aria-label="Caută în acte"></div>
       ${types.length ? `<div class="chips"><button class="chip ${!f ? 'on' : ''}" data-act="doc-f" data-id="">Toate (${docs.length})</button>${types.map(t => `<button class="chip ${f === t ? 'on' : ''}" data-act="doc-f" data-id="${esc(t)}">${esc(cap(optLabel('act', 'doctype', t)))}</button>`).join('')}</div>` : ''}
       ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}
+      ${close && list.length ? `<div class="muted small">Nimic cu toate cuvintele. Cele mai apropiate:</div>` : ''}
     <div class="cards">${shown.map(it => itemCard(it)).join('')}</div>${list.length > shown.length ? `<button class="btn" data-act="doc-all">Arată toate (${list.length})</button>` : ''}${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar cu „Dosar nou”. Apoi „Răsfoiește”: îl fotografiezi foaie cu foaie, iar AI-ul împarte paginile pe acte și citește de la cine e fiecare, data, suma și cât se păstrează.'}</div>`}
     <div class="row"><div class="label grow">Dosare${folders.length ? ` <span class="muted small">${folders.length}</span>` : ''}</div><button class="chip" data-act="doc-folder">${I.plus} Dosar nou</button></div>
       <div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}
@@ -2112,7 +2161,60 @@ function mailBlock(it) {
     <span>${esc([m.from ? 'De la ' + m.from : '', m.date ? fmtDate(m.date) : ''].filter(Boolean).join(', '))}${m.subj ? `<br>„${esc(m.subj)}”` : ''}</span>
     <span class="muted">${m.file ? 'Atașamentul: ' + esc(m.file) : 'Mailul n-avea atașament: actul e chiar textul lui, ca PDF.'}</span>
     ${it.extra?.review ? `<div class="row pg-acts"><span class="grow">De verificat: sunt bune numele și dosarul?</span><button class="chip on" data-act="mr-ok" data-id="${esc(it.id)}">${I.check} E bine</button><button class="chip" data-act="mr-move" data-id="${esc(it.id)}">${I.move} Mută</button></div>` : ''}</div>
-    ${m.link ? `<a class="btn" href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${I.mail}<span>Deschide mailul în Gmail</span></a>` : ''}`;
+    ${String(it.id).startsWith('tmp-') ? '' : `<div class="${m.link ? 'grid2' : 'col'}"><a class="btn" href="#mailul/${esc(it.id)}">${I.mail}<span>Deschide mailul</span></a>${m.link ? gmailBtn(m.link) : ''}</div>`}`;
+}
+const gmailBtn = link => `<a class="btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${I.mail}<span>Deschide în Gmail</span></a>`;
+const sizeText2 = n => !n ? '' : n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' kB';
+// 1.7.6: the mail an act came from, read again from the mailbox. Only its text: nothing in it is loaded from the internet
+function vMailMsg(id) {
+  if (!S.mailMsg || String(S.mailMsg.id) !== String(id)) { S.mailMsg = { id, loading: true }; loadMailMsg(id); }
+  const r = S.mailMsg, it = itemOf(id), head = t => `<div class="row">${backBtn('#item/' + id)}<h2 class="grow" style="overflow-wrap:anywhere">${esc(t)}</h2>${statusPill()}</div>`;
+  if (r.loading) return head('Mailul') + spinner('Îl iau din căsuța de mail…');
+  if (r.error) return `${head('Mailul')}<div class="pg-mis small">${esc(r.error)}</div>
+    <button class="btn" data-act="mailmsg-again" data-id="${esc(id)}">Încearcă iar</button>${it?.extra?.mail?.link ? gmailBtn(it.extra.mail.link) : ''}`;
+  const d = r.data, when = d.date ? new Date(d.date * 1000).toLocaleString('ro-RO', { dateStyle: 'medium', timeStyle: 'short' }) : '';
+  const files = (d.atts || []).map(a => `<a class="chip" href="${esc(pageUrl(`api/items/${encodeURIComponent(id)}/mail/file/${a.n}`))}" target="_blank" rel="noopener" style="text-decoration:none">${I.doc} ${esc(a.name)}${a.size ? ` <span class="muted small">${esc(sizeText2(a.size))}</span>` : ''}</a>`).join('');
+  return `${head(d.subject || '(fără subiect)')}
+    <div class="card kv mailhead" style="cursor:default">
+      <span class="muted small">De la</span><span class="small">${esc(d.from)}</span>
+      ${d.to ? `<span class="muted small">Către</span><span class="small">${esc(d.to)}</span>` : ''}
+      ${d.cc ? `<span class="muted small">Cc</span><span class="small">${esc(d.cc)}</span>` : ''}
+      ${when ? `<span class="muted small">Primit</span><span class="small">${esc(when)}</span>` : ''}
+      <span class="muted small">În</span><span class="small">${esc(d.address || '')}</span></div>
+    ${files ? `<div class="label">Fișierele din mail</div><div class="chips">${files}</div>` : ''}
+    ${d.gmail ? gmailBtn(d.gmail) : ''}
+    <div class="mailtext">${esc(d.text || '(mailul n-are text)')}</div>
+    <div class="muted small">Aici e doar textul mailului: pozele și linkurile din el nu se deschid. În căsuța de mail nu se schimbă nimic.</div>`;
+}
+async function loadMailMsg(id) {
+  if (!S.online) { S.mailMsg = { id, error: 'Merge doar cu semnal: mailul se ia din căsuța de mail.' }; return; }
+  try { S.mailMsg = { id, data: await api(`api/items/${encodeURIComponent(id)}/mail`) }; }
+  catch (e) { S.mailMsg = { id, error: e.message }; }
+  if (location.hash === '#mailul/' + id) bgRender();
+}
+// 1.7.6: an act in another language, translated into Romanian only when asked; the original stays as it is
+function trBlock(it) {
+  if (String(it.id).startsWith('tmp-') || !(it.file || it.photo) || it.extra?.no_ai) return '';
+  const iid = esc(it.id), t = S.tr?.[it.id];
+  if (!t || t.hidden) return `<button class="btn" data-act="tr-act" data-id="${iid}">${I.ai}<span>${t?.parts?.length ? 'Arată traducerea' : 'Tradu în română'}</span></button>`;
+  if (t.loading && !t.parts?.length) return spinner('Traduc în română…');
+  if (t.error && !t.parts?.length) return `<div class="pg-mis small">${esc(t.error)}</div><button class="btn" data-act="tr-act" data-id="${iid}">${I.ai}<span>Încearcă iar</span></button>`;
+  if (t.ro) return '<div class="muted small">Actul e deja în română.</div>';
+  const from = t.lang ? `Din ${esc(t.lang)}. ` : '';
+  return `<div class="trbox"><div class="row"><b class="grow">Traducere în română</b><button class="chip" data-act="tr-hide" data-id="${iid}">Ascunde</button></div>
+    <div class="muted small">${from}Doar ca s-o înțelegi: actul rămâne cum e, în original.</div>
+    ${(t.parts || []).map(x => `<div class="trtext">${esc(x.text)}</div>`).join('')}
+    ${t.loading ? spinner('Traduc paginile următoare…') : t.left ? `<button class="btn" data-act="tr-more" data-id="${iid}">Tradu și restul (${t.left === 1 ? 'o pagină' : t.left + ' pagini'})</button>` : ''}</div>`;
+}
+async function translateAct(id, more) {
+  S.tr = S.tr || {};
+  const had = S.tr[id];
+  if (had?.parts?.length && had.hidden && !more) { had.hidden = false; return render(); }
+  if (!S.online) return toast('Merge doar cu semnal.');
+  S.tr[id] = { ...(had || {}), loading: true, hidden: false, error: '' }; render();
+  try { S.tr[id] = await api(`api/items/${encodeURIComponent(id)}/translate${more ? '?more=1' : ''}`, { method: 'POST' }); }
+  catch (e) { S.tr[id] = { ...(had || {}), loading: false, hidden: false, error: e.message }; if (had?.parts?.length) toast(e.message, 5000); }
+  if (location.hash === '#item/' + id) render(); else bgRender();
 }
 // things by condition: spare parts, missing something, to repair, broken
 function vStates() {
@@ -2556,7 +2658,7 @@ function vItem(id) {
 function actBlock(it) {
   const filed = isDocPlace(loc(it.location_id)), d = hasTo(it) ? toLine(it, filed ? '' : 'sort') : null;
   const go = d && !filed ? `<button class="chip" data-act="pg-go" data-id="${esc(it.id)}">${it.extra?.digital ? 'Pune-l acolo' : 'L-am pus acolo'}</button>` : '';
-  return `${mailBlock(it)}${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}
+  return `${mailBlock(it)}${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}${trBlock(it)}
     ${(it.file || it.photo) && !String(it.id).startsWith('tmp-') ? `<button class="btn" data-act="pr-act" data-id="${esc(it.id)}">${I.print}<span>Tipărește</span></button>` : ''}
     ${d ? `<div class="pg-mis"><div class="small">${d.html}</div><div class="row pg-acts">${go}${d.btns}</div></div>` : ''}`;
 }
@@ -4176,6 +4278,7 @@ function render() {
   if (h.startsWith('#cod/')) { const c = decodeURIComponent(h.slice(5)); history.replaceState(null, '', '#'); routeSeen = ''; openRoute('/cod/' + c); html = vHome(); }
   else if (h.startsWith('#loc/')) html = vLoc(decodeURIComponent(h.slice(5)));
   else if (h.startsWith('#item/')) html = vItem(decodeURIComponent(h.slice(6)));
+  else if (h.startsWith('#mailul/')) html = vMailMsg(decodeURIComponent(h.slice(8)));
   else if (h === '#new') html = vNew();
   else if (h === '#pick') html = vPick();
   else if (h === '#scanres') html = vScanRes();
@@ -5961,6 +6064,10 @@ document.addEventListener('click', async e => {
     case 'doc-pdf': pdfAdd(null); break;
     case 'doc-all': S.docAll = true; render(); break;
     case 'mr-more': S.reviewAll = true; render(); break;
+    case 'mailmsg-again': S.mailMsg = null; render(); break;   // 1.7.6
+    case 'tr-act': translateAct(id, false); break;
+    case 'tr-more': translateAct(id, true); break;
+    case 'tr-hide': if (S.tr?.[id]) { S.tr[id].hidden = true; render(); } break;
     case 'mr-ok': { const it = itemOf(id); if (!it) break; const x = { ...(it.extra || {}) }; delete x.review;
       await enqueue({ t: 'patch', id: it.id, data: { extra: x } }); toast('Bun: l-am scos de pe lista „De verificat”'); break; }
     case 'mr-move': { const it = itemOf(id); if (!it) break;

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.7.6
+
+- **„Deschide mailul”:** pe un act venit din mail, butonul deschide mailul din care
+  a venit, în aplicație: de la cine, când, pe ce adresă, textul lui și fișierele
+  lui, care se deschid. Merge la orice adresă (nu doar la Gmail) și pe telefon.
+  Mailul se ia din nou din căsuța de mail, doar citit: în căsuță nu se schimbă
+  nimic. Dacă l-ai mutat în alt dosar îl găsește acolo; dacă l-ai șters, spune
+  asta, iar actul rămâne. La Gmail rămâne și „Deschide în Gmail”. Mailul îl vede
+  doar cel căruia i-a venit (sau cei cărora le-a dat voie).
+- **Căutarea:** găsește actul și când cuvintele sunt în altă ordine sau în germană:
+  „contract curent nou” sau „contract strom nou” găsesc contractul de curent.
+  „Nou”, „ultimul”, „recent” nu mai trebuie să scrie pe act: pun cele mai noi
+  întâi. La acte caută și în subiectul mailului și la cine l-a trimis, și
+  înțelege aceleași cuvinte în română și germană (factură/Rechnung, chirie/Miete,
+  asigurare/Versicherung…). Când nimic n-are toate cuvintele, arată cele mai
+  apropiate. „Acte și dosare” caută la fel.
+- **„Tradu în română”:** pe pagina unui act (PDF sau poze), doar când apeși. Actul
+  rămâne cum e, în original; traducerea stă sub el și se deschide imediat data
+  viitoare. Un act lung merge câteva pagini o dată („Tradu și restul”), o pagină
+  scanată sau fotografiată se citește din poză, iar un act deja în română spune
+  asta. Un act „Fără AI” nu se trimite niciodată.
+
 ## 1.7.5
 
 - **Actele rămân, și după ce au expirat:** o vinietă, o poliță sau alt act cu dată

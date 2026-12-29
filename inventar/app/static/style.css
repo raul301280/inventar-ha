@@ -656,3 +656,9 @@ input.bad{border-color:var(--warn)!important;box-shadow:0 0 0 2px color-mix(in s
 .rv .chips{padding:0 4px}
 /* 1.7.0: a paper (an act) shows the top of its page, where it says what it is and from whom */
 .thumb.doc,.big-photo.doc{object-position:top}
+/* 1.7.6: the mail an act came from, and an act translated into Romanian */
+.mailhead span{overflow-wrap:anywhere}
+.mailtext,.trtext{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.5;padding:12px 14px;border-radius:12px;
+  background:var(--card);border:1px solid var(--line, rgba(127,127,127,.25));user-select:text;-webkit-user-select:text}
+.trbox{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:14px;border:1px solid var(--acc);background:var(--card2, var(--card))}
+.trbox .trtext{max-height:none}

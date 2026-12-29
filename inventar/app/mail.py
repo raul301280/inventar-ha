@@ -553,6 +553,76 @@ def parse(raw: bytes) -> dict:
             "others": others[:8]}
 
 
+def _att_parts(msg) -> list:
+    """1.7.6: the files of a mail as the person sees them (every attached file; not the text, not the logos inside it)."""
+    out = []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        ctype = part.get_content_type()
+        try:
+            disp = part.get_content_disposition()
+        except Exception:
+            disp = None
+        fname = _fname(part)
+        if ctype in ("text/plain", "text/html") and disp != "attachment" and not fname:
+            continue
+        if not fname and disp != "attachment":   # a picture inside the text (a logo) or a part without a name
+            continue
+        out.append((part, fname or "fisier", ctype))
+    return out
+
+
+def read_mail(raw: bytes) -> dict:
+    """1.7.6: a whole mail to look at in the app: who sent it, to whom, when, the subject, its text (not the HTML, so
+    nothing is loaded from the internet) and its files by name and size."""
+    msg = email.message_from_bytes(raw or b"", policy=email.policy.default)
+    plain = html = None
+    for part in msg.walk():
+        if part.is_multipart() or _fname(part):
+            continue
+        try:
+            disp = part.get_content_disposition()
+        except Exception:
+            disp = None
+        if disp == "attachment":
+            continue
+        ctype = part.get_content_type()
+        if ctype == "text/plain" and plain is None:
+            plain = _part_text(part)
+        elif ctype == "text/html" and html is None:
+            html = _part_text(part)
+    text = plain if plain and plain.strip() else (html_to_text(html) if html else "")
+    atts = []
+    for n, (part, name, ctype) in enumerate(_att_parts(msg), 1):
+        try:
+            size = len(part.get_payload(decode=True) or b"")
+        except Exception:
+            size = 0
+        atts.append({"n": n, "name": name, "type": ctype, "size": size})
+    return {"from": _hdr(msg, "from")[:300], "to": _hdr(msg, "to")[:600], "cc": _hdr(msg, "cc")[:600],
+            "subject": _hdr(msg, "subject")[:300], "date": _when(msg), "msgid": _msgid(_hdr(msg, "message-id")),
+            "text": clean_text(text, 60000), "atts": atts[:30]}
+
+
+def mail_file(raw: bytes, n: int):
+    """1.7.6: the n-th file of a mail (as read_mail numbers them): (name, type, bytes), or None."""
+    msg = email.message_from_bytes(raw or b"", policy=email.policy.default)
+    parts = _att_parts(msg)
+    if not 1 <= n <= len(parts):
+        return None
+    part, name, ctype = parts[n - 1]
+    try:
+        return name, ctype, part.get_payload(decode=True) or b""
+    except Exception:
+        return None
+
+
+def find_msgid(conn, msgid: str) -> list:
+    """1.7.6: where a mail is now in the open folder, by its Message-ID (it was moved, or the folder numbered anew)."""
+    return _search(conn, ["HEADER", "Message-ID", _q(msgid)]) if msgid else []
+
+
 def pdf_info(data: bytes) -> tuple:
     """(the text of its first two pages, how many pages, locked with a password)."""
     with tempfile.TemporaryDirectory() as d:

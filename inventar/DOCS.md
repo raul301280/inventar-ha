@@ -390,6 +390,17 @@ exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne ai
 „Acte și dosare” are căutare și filtre. Pozele și PDF-urile actelor rămân pe
 Home Assistant-ul tău.
 
+**Căutarea la acte** găsește cuvintele în orice ordine, și pe cele în germană:
+„contract curent nou” sau „contract strom nou” găsesc contractul de curent, iar
+„chirie” găsește și un „Mietvertrag”. „Nou”, „ultimul”, „recent” pun cele mai noi
+întâi. La actele din mail caută și în subiectul mailului și la cine l-a trimis.
+Când nimic n-are toate cuvintele, apar cele mai apropiate.
+
+**Tradu în română:** pe pagina unui act scris în altă limbă, „Tradu în română”.
+Traducerea apare sub act, doar ca să-l înțelegi; actul rămâne cum e, în original.
+Data viitoare se deschide imediat, fără să întrebe din nou AI-ul. Un act lung se
+traduce câteva pagini o dată („Tradu și restul”). Un act „Fără AI” nu se trimite.
+
 **Actele rămân, și după ce au expirat.** O vinietă veche, o poliță sau un
 contract încheiat pot fi dovadă, așa că aplicația nu-ți propune niciodată să
 arunci un act. La un act cu dată scrie doar „valabil până pe …”, fără roșu, fără
@@ -431,6 +442,10 @@ adrese; „De când” limitează mailurile vechi (de exemplu doar din ultimii 5
   aplicația.
 - **Căsuța de mail nu se schimbă:** aplicația doar citește: nu șterge, nu mută,
   nu marchează nimic ca citit. Dacă scoți adresa, actele aduse rămân.
+- **Deschide mailul:** pe pagina actului, „Deschide mailul” arată mailul din care a
+  venit: de la cine, când, textul lui (fără pozele și linkurile din el) și
+  fișierele lui, care se deschid. Îl ia din căsuța de mail, și când l-ai mutat în
+  alt dosar; dacă l-ai șters, actul rămâne. La Gmail e și „Deschide în Gmail”.
 - **Doar ale tale:** le vezi doar tu, și în dosarele pe care le vede familia,
   oriunde le muți și după ce scoți adresa; nici ceilalți, nici Jarvis. Dacă vrei să le vadă și cei care îți văd locurile,
   bifezi „Le văd și cei care îmi văd locurile” în Setări › Acte din mail (Jarvis

@@ -683,6 +683,18 @@ Răspunde DOAR cu JSON, cu câte un rând pentru fiecare mail, în ordine:
 
 {mails}"""
 
+# 1.7.6: an act translated into Romanian when the person asks for it (the original stays as it is)
+TRANSLATE = """Traduci în română un act (factură, contract, scrisoare, poliță, decizie): {what}.
+Traduci tot ce scrie, în ordine, fără să rezumi, fără să sari ceva și fără să adaugi ceva al tău.
+Sumele, datele, numerele (de client, de contract, de factură, IBAN), numele firmelor și ale oamenilor rămân exact cum sunt.
+Păstrezi rândurile și paragrafele; un tabel îl scrii rând cu rând, cu „ · ” între coloane. Unde începe o pagină nouă scrii „[Pagina N]”.
+Un termen oficial german (Steuerbescheid, Kündigung, Widerspruch, Frist) îl lași și în original, în paranteză, prima dată când apare.
+Ce nu se poate citi scrii „[nu se citește]”; nu ghicești.
+Dacă actul e deja în română, răspunzi doar {{"ro": true}}.
+Răspunde DOAR cu JSON: {{"lang": "limba în care e scris actul, în română (germană, engleză…)", "ro": false, "text": "traducerea"}}
+
+{body}"""
+
 # 1.5.10: several photos of the same thing, and what is read on its label or rating plate
 LABEL_FACTS = ('Ce citești clar pe o etichetă sau pe plăcuța cu date și nu are câmp la tipul lui (model, număr de serie, putere, '
                'tensiune, capacitate, an de fabricație) pune în extra "facts", ex. [{"k": "model", "v": "GSR 18V-55"}, '
