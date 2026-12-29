@@ -1228,7 +1228,7 @@ async def read_scan(batch: str):
         db.scan_set(batch, status="reading", err="")
         changed()
         sp = space_of(sc["place"]) if sc["place"] else ""   # 1.7.0: PDFs in someone's digital part: their folders
-        locs, items, by_id, path, cond, site = ctx(sp[:-1] if sp.endswith("#") else "")
+        locs, items, by_id, path, cond, site = ctx(sp.rstrip("#"))   # 1.7.2: as its owner sees it, shared or not
         info = folders_info(locs, items, by_id)
         here = folder_of(sc["place"], by_id) if sc["place"] else None
         mode = sc["mode"]
@@ -1371,7 +1371,9 @@ async def read_files(batch, acts, docs, info, cars, by_id):
         new = db.item(it["id"])
         to = (new.get("extra") or {}).get("to")
         if here is None and root and isinstance(to, str) and to.startswith("new:"):   # 1.7.0: digital: the folder is made
-            to = near_folder(to[4:], info) or mail_folder(root, to[4:], binder_names(all_info, by_id))   # 1.7.1: one he has first
+            mine = {f["id"]: {"id": f["id"], "name": f["name"], "n": 0, "next": None} for f in db.locations()
+                    if f["kind"] == "folder" and virtual_root(f["id"], {l["id"]: l for l in db.locations()}) == root}
+            to = near_folder(to[4:], info or mine) or mail_folder(root, to[4:], binder_names(all_info, by_id))   # 1.7.1: one he has first
             info[to] = {"id": to, "name": to, "path": "", "n": 0, "from": [], "types": [], "full": False, "next": None}
         if here is None and isinstance(to, int) and to in info and not info[to]["full"]:   # a folder with room: there now
             x = dict(new["extra"])

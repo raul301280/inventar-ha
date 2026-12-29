@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.2
+
+- **Actele din mail:** dosarele părții digitale se văd la citire și când locurile
+  tale nu sunt partajate cu familia. Înainte, AI-ul nu le vedea și făcea dosare
+  noi („Software”, „Educatie si Scoala”).
+
 ## 1.7.1
 
 - **Actele din mail în dosarele tale:** când partea digitală are deja dosare,
