@@ -185,10 +185,10 @@ după ce e (vin, baterii, cabluri, scule, haine…).
 ## Ce apare singur pe prima pagină
 
 - **De făcut:** TÜV, schimbul de ulei, alte termene ale mașinilor, lucruri care
-  expiră sau au expirat, garanții care se termină, roțile de schimbat la început
-  de sezon, anvelope vechi sau uzate, filament pe terminate, lucruri care se
-  strică la îngheț și stau iarna într-un loc rece. Roșu = a trecut termenul,
-  portocaliu = în cel mult 30 de zile.
+  expiră sau au expirat (nu și actele, vezi „Acte și dosare”), garanții care se
+  termină, roțile de schimbat la început de sezon, anvelope vechi sau uzate,
+  filament pe terminate, lucruri care se strică la îngheț și stau iarna într-un
+  loc rece. Roșu = a trecut termenul, portocaliu = în cel mult 30 de zile.
 - **De sezon, acum:** cutiile de Crăciun din noiembrie, de Paște cu trei săptămâni
   înainte, de camping când ai concediu în calendar, de petrecere înainte de o zi
   de naștere, de pescuit din aprilie. Apar și lucrurile care nu sunt într-o cutie
@@ -387,8 +387,17 @@ exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne ai
 - **Acte pe rând:** în „⋯ Mai mult”: câte o poză de act (mai multe pagini cu
   „+ Pagină”), ca înainte.
 
-„Acte și dosare” are căutare, filtre și lista „Se pot arunca”. Pozele și
-PDF-urile actelor rămân pe Home Assistant-ul tău.
+„Acte și dosare” are căutare și filtre. Pozele și PDF-urile actelor rămân pe
+Home Assistant-ul tău.
+
+**Actele rămân, și după ce au expirat.** O vinietă veche, o poliță sau un
+contract încheiat pot fi dovadă, așa că aplicația nu-ți propune niciodată să
+arunci un act. La un act cu dată scrie doar „valabil până pe …”, fără roșu, fără
+„a expirat” și fără notificări. „Se păstrează cel puțin până în …” spune doar
+cât cere legea, nu că trebuie aruncat după. Singurul memento: la un act oficial
+(buletin, pașaport, permis) cu 30 de zile înainte să se termine, ca să-l faci din
+timp pe cel nou. „De reziliat sau prelungit până pe” îți amintește în continuare
+de termen.
 
 ### Acte din mail, adăugate singure
 
@@ -568,7 +577,7 @@ are numărul PZN, data de expirare, lotul și seria; aplicația le citește pe t
 
 Pe pagina sertarului cu medicamente (și a dulapului în care e) vezi sus ce a
 expirat (în roșu) și ce expiră în următoarele 30 de zile, cu data. Merge la fel
-pentru spray-uri, vopsele sau orice are o dată de expirare.
+pentru spray-uri, vopsele sau orice are o dată de expirare, în afară de acte.
 
 ## Mașini și roți
 
@@ -692,7 +701,8 @@ Cum îl pui, o singură dată:
    aplicație.
 
 La ce are o dată de expirare, Jarvis află și dacă mai e bun: după loc scrie
-„expiră pe 31.05.2027” sau „a expirat pe 30.11.2026”, iar la medicamentele
+„expiră pe 31.05.2027” sau „a expirat pe 30.11.2026” (la acte: „valabil până
+pe …”), iar la medicamentele
 ținute pe cutii, câte cutii și câte pastile, capsule sau plicuri ai (la un
 unguent sau un sirop, doar cutiile). Textul se schimbă singur după
 miezul nopții. Medicamentele se găsesc și după „pentru ce e”, deci merge și

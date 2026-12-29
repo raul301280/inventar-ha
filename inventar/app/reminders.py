@@ -15,7 +15,7 @@ import calendar
 import datetime as dt
 import re
 
-from .kinds import keep_until, med_pieces
+from .kinds import med_pieces
 from .seasons import norm
 
 SOON = 30            # days left: urgent, sent to the phone
@@ -286,7 +286,7 @@ def task_reminders(it, today, cars):
 
 
 def doc_reminders(it, today):
-    """A paper with a date to cancel or renew a contract by (the expiry date is handled like any other)."""
+    """A paper with a date to cancel or renew a contract by (1.7.5: its expiry date only says until when it was valid)."""
     due = _date((it.get("extra") or {}).get("cancel_by"))
     if not due or (today - due).days > 30:
         return []
@@ -359,7 +359,8 @@ def shelf_note(it, today):
     packs = x.get("packs") if it.get("kind") == "medicament" and isinstance(x.get("packs"), list) else None
     if packs is None:
         exp = expiry(it)
-        when = "" if not exp else f"a expirat pe {fmt_date(exp)}" if exp < today else f"expiră pe {fmt_date(exp)}"
+        when = ("" if not exp else f"valabil până pe {fmt_date(exp)}" if it.get("kind") == "act"   # 1.7.5: kept all the same
+                else f"a expirat pe {fmt_date(exp)}" if exp < today else f"expiră pe {fmt_date(exp)}")
         return "; ".join(p for p in (count_note(it), when) if p)
     days = _num(x.get("pao_days"))
 
@@ -396,6 +397,14 @@ def item_reminders(it, today, path_of, cond_of):
     where = path_of(it.get("location_id")) or "fără loc"
     x = it.get("extra") or {}
     exp = expiry(it)
+    if exp and it.get("kind") == "act":
+        # 1.7.5: a paper whose validity ended is kept all the same (an old vignette is proof): no alarm, ever; only an ID,
+        # a passport or another official paper gets a word before it ends, to make the new one in time
+        if x.get("doctype") == "oficial" and exp >= today and _level((exp - today).days, later=0):
+            out.append(_r(f"exp:{it['id']}", _level((exp - today).days, later=0), it["name"],
+                          f"Valabil până pe {fmt_date(exp)}, {when(exp, today)}. Dacă îți mai trebuie, fă-l din timp pe cel nou. "
+                          f"E în {where}.", link, exp))
+        exp = None
     if exp:
         lv = _level((exp - today).days, later=0)
         if lv:
@@ -471,18 +480,15 @@ def compute(locations, items, today: dt.date, path_of, cond_of):
         if car.get("kind") == "car":
             cars[car["id"]] = car
             out += car_reminders(car, items, today, path_of)
-    humid, old_docs = [], []
+    humid = []
     for it in items:
         if it.get("kind") == "lucrare":
             out += task_reminders(it, today, cars)
             continue
         if it.get("kind") == "roti":
             out += tire_reminders(it, today)
-        if it.get("kind") == "act":
+        if it.get("kind") == "act":   # 1.7.5: no „Acte care se pot arunca”: papers are kept (an old one can be proof)
             out += doc_reminders(it, today)
-            ku = keep_until(it)
-            if ku and ku < today:
-                old_docs.append(it)
         out += item_reminders(it, today, path_of, cond_of)
         out += loan_reminders(it, today)
         x = it.get("extra") or {}
@@ -495,9 +501,4 @@ def compute(locations, items, today: dt.date, path_of, cond_of):
         out.append(_r("humid:filament", "later", "Filament în loc umed",
                       f"{plural(n, 'rolă deschisă stă', 'role deschise stau')} într-un loc umed. "
                       "Pune-le în pungă sau cutie cu silicagel, altfel printează prost.", f"#item/{humid[0]['id']}", notify=False))
-    if old_docs:
-        n = len(old_docs)
-        out.append(_r("keep:docs", "later", "Acte care se pot arunca",
-                      f"{plural(n, 'act', 'acte')} {'a' if n == 1 else 'au'} trecut de timpul de păstrare (ex. {old_docs[0]['name']}). "
-                      "Uită-te peste ele; ce are date personale merge la tocător.", "#acte/vechi", notify=False))
     return sorted(out, key=lambda r: (LEVELS[r["level"]], r["due"].split("|")[0] or "9999", r["title"]))

@@ -917,7 +917,8 @@ function kindLine(it) {
     const c = loc(x.car); if (c) p.push(String(it.location_id) === String(c.id) ? 'pe mașină' : 'de la ' + c.name);
   } else if (it.kind === 'act') {
     p.push(optLabel('act', 'doctype', x.doctype), x.from, x.date && fmtDate(x.date), x.amount != null && x.amount !== '' && money(x.amount), x.ref && 'nr. ' + x.ref);
-    const ku = keepUntil(it); p.push(x.keep === 'mereu' ? 'se păstrează mereu' : ku ? (ku < todayIso() ? 'poate fi aruncat' : 'se păstrează până în ' + ku.slice(0, 4)) : '');
+    // 1.7.5: how long the law wants it kept, as a minimum; never „poate fi aruncat”: papers are kept (an old one can be proof)
+    const ku = keepUntil(it); p.push(x.keep === 'mereu' ? 'se păstrează mereu' : ku && ku >= todayIso() ? 'se păstrează cel puțin până în ' + ku.slice(0, 4) : '');
     if (x.cancel_by) p.push('de reziliat până pe ' + fmtDate(x.cancel_by));
     if (x.phone) p.push('tel. ' + x.phone);
     if (x.digital) p.push('doar în aplicație');
@@ -948,7 +949,8 @@ function kindLine(it) {
   if (it.kind !== 'roti' && !SIZE_KINDS.has(it.kind) && it.kind !== 'aliment') p.push(it.size);
   p.push(it.owner);
   const ex = effExp(it);
-  if (ex) p.push((ex < todayIso() ? 'expirat ' : ex !== it.expires ? 'bun până pe ' : 'expiră ') + fmtDate(ex));
+  if (ex) p.push(it.kind === 'act' ? 'valabil până pe ' + fmtDate(ex)   // 1.7.5: a paper is kept after it ends (proof)
+    : (ex < todayIso() ? 'expirat ' : ex !== it.expires ? 'bun până pe ' : 'expiră ') + fmtDate(ex));
   return p.filter(Boolean).join(' · ');
 }
 const condBadge = it => it.cond || it.cond_note ? ` <span class="cond">${esc([it.cond, it.cond_note].filter(Boolean).join(': '))}</span>` : '';
@@ -1060,7 +1062,7 @@ function commonFields(o, scope) {
     ${SIZE_KINDS.has(o.kind) ? '' : sizeField(o, scope)}
     ${o.kind === 'medicament' && Array.isArray(o.extra?.packs) ? '<div class="muted small" style="align-self:center">Când expiră și când e deschisă: la fiecare cutie, mai sus.</div>'
       : o.kind === 'medicament' ? `<label class="f">Expiră (luna/anul)${MONTH_IN(`data-cf="expires" data-scope="${scope}" data-month="1"`, o.expires)}</label>`
-      : exp ? `<label class="f">Expiră pe<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>` : ''}
+      : exp ? `<label class="f">${o.kind === 'act' ? 'Valabil până pe' : 'Expiră pe'}<input data-cf="expires" data-scope="${scope}" type="date" value="${esc(o.expires || '')}"></label>` : ''}
     ${o.kind === 'aliment' ? `<div class="chips" style="align-self:end" role="group" aria-label="Expiră cam peste">${[[3, '3 luni'], [6, '6 luni'], [12, '1 an'], [24, '2 ani']].map(([m, l]) =>
       `<button class="chip" data-act="exp-in" data-m="${m}" data-scope="${scope}">${l}</button>`).join('')}</div>` : ''}
   </div><datalist id="people">${S.people.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
@@ -1330,7 +1332,8 @@ function placeMenu(l) {
 // 1.5.1: on the page of a place (a drawer with medicines, a shelf with sprays), what in it has expired or expires within 30 days
 function expiryBlock(l) {
   const ids = new Set([String(l.id), ...descOf(l.id).map(x => String(x.id))]), today = todayIso(), soon = addDays(today, 30);
-  const list = S.items.filter(i => ids.has(String(i.location_id)) && !i.out_note).map(i => [i, effExp(i)]).filter(([, e]) => e && e <= soon)
+  const list = S.items.filter(i => ids.has(String(i.location_id)) && !i.out_note && i.kind !== 'act')   // 1.7.5: papers are kept
+    .map(i => [i, effExp(i)]).filter(([, e]) => e && e <= soon)
     .sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
   if (!list.length) return '';
   const gone = list.filter(([, e]) => e < today).length, near = list.length - gone;
@@ -1910,30 +1913,27 @@ async function newPapers() {
   if (lid == null) return;
   scanPages(lid, 'sort');
 }
-// all the papers: search, by kind, the ones that may go
+// all the papers: search, by kind (1.7.5: no list of papers „to throw away”: papers are kept, an old one can be proof)
 function vDocs(sub) {
   const hid = pagesHidden(), docs = S.items.filter(i => i.kind === 'act' && !hid.has(String(i.id))), f = S.docFilter || '', q = norm(S.docQ || '').trim();
-  const old = docs.filter(d => { const k = keepUntil(d); return k && k < todayIso(); });
-  let list = sub === 'vechi' ? old : docs.filter(d => !f || d.extra?.doctype === f);
-  if (q && sub !== 'vechi') list = list.filter(d => norm([d.name, d.description, d.tags, d.note, d.extra?.from, d.extra?.ref, d.extra?.date].join(' ')).includes(q));
+  let list = docs.filter(d => !f || d.extra?.doctype === f);
+  if (q) list = list.filter(d => norm([d.name, d.description, d.tags, d.note, d.extra?.from, d.extra?.ref, d.extra?.date].join(' ')).includes(q));
   list.sort((a, b) => String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || b.created - a.created);
   const shown = S.docAll || q ? list : list.slice(0, 60);
   const folders = S.locations.filter(l => l.kind === 'folder' && !virtualOf(l)), digital = S.locations.filter(l => l.kind === 'folder' && virtualOf(l)).sort((a, b) => a.name.localeCompare(b.name, 'ro'));
   const types = [...new Set(docs.map(d => d.extra?.doctype).filter(Boolean))];
   const unread = docs.filter(d => PLACEHOLDER.test(d.name)).length;
-  return `<div class="row">${backBtn(sub ? '#acte' : '#')}<h2 class="grow">${sub === 'vechi' ? 'Acte care se pot arunca' : 'Acte și dosare'}</h2>${statusPill()}</div>
-    ${sub === 'vechi' ? '<div class="muted small">Au trecut de timpul cât trebuie păstrate (regulile din Germania pentru persoane private). Uită-te peste ele întâi; ce are date personale merge la tocător.</div>'
-    : `<div class="adds docs four"><button class="btn pri" data-act="doc-new">${I.layers}<span>Hârtii noi</span></button><button class="btn" data-act="doc-scan">${I.doc}<span>Răsfoiește</span></button><button class="btn" data-act="doc-pdf">${I.doc}<span>PDF din mail</span></button><button class="btn" data-act="doc-folder">${I.folder}<span>Dosar nou</span></button></div>
+  return `<div class="row">${backBtn(sub ? '#acte' : '#')}<h2 class="grow">Acte și dosare</h2>${statusPill()}</div>
+    <div class="adds docs four"><button class="btn pri" data-act="doc-new">${I.layers}<span>Hârtii noi</span></button><button class="btn" data-act="doc-scan">${I.doc}<span>Răsfoiește</span></button><button class="btn" data-act="doc-pdf">${I.doc}<span>PDF din mail</span></button><button class="btn" data-act="doc-folder">${I.folder}<span>Dosar nou</span></button></div>
       <div class="muted small">Hârtii noi: îți spun în ce dosar merge fiecare. Răsfoiește: un dosar întreg, foaie cu foaie. PDF din mail: rămâne doar în aplicație. Dosar nou: îi scrii numele, alegi unde stă și îi tipărești eticheta.</div>
       ${mailBanner()}${scansBanner(null)}
       <div class="search">${I.search}<input id="docq" type="search" placeholder="Caută: Telekom, chirie, 2024…" value="${esc(S.docQ || '')}" autocomplete="off" aria-label="Caută în acte"></div>
       ${types.length ? `<div class="chips"><button class="chip ${!f ? 'on' : ''}" data-act="doc-f" data-id="">Toate (${docs.length})</button>${types.map(t => `<button class="chip ${f === t ? 'on' : ''}" data-act="doc-f" data-id="${esc(t)}">${esc(cap(optLabel('act', 'doctype', t)))}</button>`).join('')}</div>` : ''}
-      ${old.length ? `<a class="btn" href="#acte/vechi">Se pot arunca: ${old.length}</a>` : ''}
-      ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}`}
+      ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}
     <div class="cards">${shown.map(it => itemCard(it)).join('')}</div>${list.length > shown.length ? `<button class="btn" data-act="doc-all">Arată toate (${list.length})</button>` : ''}${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar cu „Dosar nou”. Apoi „Răsfoiește”: îl fotografiezi foaie cu foaie, iar AI-ul împarte paginile pe acte și citește de la cine e fiecare, data, suma și cât se păstrează.'}</div>`}
-    ${sub === 'vechi' ? '' : `<div class="row"><div class="label grow">Dosare${folders.length ? ` <span class="muted small">${folders.length}</span>` : ''}</div><button class="chip" data-act="doc-folder">${I.plus} Dosar nou</button></div>
+    <div class="row"><div class="label grow">Dosare${folders.length ? ` <span class="muted small">${folders.length}</span>` : ''}</div><button class="chip" data-act="doc-folder">${I.plus} Dosar nou</button></div>
       <div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}
-      ${digital.length ? `<div class="label">Dosare digitale <span class="muted small">${digital.length} · doar în aplicație, nu pe raft</span></div><div class="cards">${digital.map(l => locCard(l, null, { path: false })).join('')}</div>` : ''}`}`;
+      ${digital.length ? `<div class="label">Dosare digitale <span class="muted small">${digital.length} · doar în aplicație, nu pe raft</span></div><div class="cards">${digital.map(l => locCard(l, null, { path: false })).join('')}</div>` : ''}`;
 }
 // ---------------- 1.7.0: the acts that come from mail by themselves ----------------
 // The app reads the person's mailbox itself (it only reads: nothing is deleted, moved or marked as read), takes the
@@ -2911,9 +2911,9 @@ function paperSlots(c) {
   return `<div class="papers">${PAPERS.map(([t, label, hint]) => {
     const d = paperOf(c, t);
     if (!d) return `<button class="paper add" data-act="car-paper" data-id="${esc(c.id)}" data-k="${t}"><span class="pi">${I.plus}</span><b>${label}</b><span class="muted small">${hint}</span></button>`;
-    const th = thumbSrc(d), n = nPhotos(d), x = d.extra || {}, late = d.expires && d.expires < todayIso();
+    const th = thumbSrc(d), n = nPhotos(d), x = d.extra || {}, late = false;   // 1.7.5: a paper is never „expired” (kept as proof)
     const ln = loanOf(d), sub = ln ? 'la ' + ln.to + (ln.due ? ' până pe ' + fmtDate(ln.due) : '')
-      : t === 'asigurare' && (x.from || d.expires) ? [x.from, d.expires && (late ? 'expirată pe ' : 'până pe ') + fmtDate(d.expires)].filter(Boolean).join(' · ')
+      : t === 'asigurare' && (x.from || d.expires) ? [x.from, d.expires && 'valabilă până pe ' + fmtDate(d.expires)].filter(Boolean).join(' · ')
       : (n === 1 ? 'o poză' : n + ' poze') + (d.location_id ? '' : d.description?.startsWith('Îl ții la tine') ? ' · în portofel' : ' · fără loc încă');
     return `<a class="paper" href="#item/${esc(d.id)}">${th ? `<img src="${esc(th)}" alt="">` : `<span class="pi">${I.doc}</span>`}<b>${label}</b><span class="small ${late ? 'late' : 'muted'}">${esc(sub)}</span></a>`;
   }).join('')}</div>
@@ -4197,7 +4197,7 @@ function render() {
   else if (h.startsWith('#marks/')) html = vMarks(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#front/')) html = vFront(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#task/')) { const [c, t] = h.slice(6).split('/'); html = vTask(decodeURIComponent(c), t === 'idee' ? 'idee' : 'problema'); }
-  else if (h === '#acte' || h === '#acte/vechi') html = vDocs(h === '#acte/vechi' ? 'vechi' : '');
+  else if (h === '#acte' || h === '#acte/vechi') html = vDocs('');   // 1.7.5: no list of papers „to throw away” any more
   else if (h === '#acte/mail') html = vReview();
   else if (h === '#mail') html = vMail();
   else if (h.startsWith('#pagini/')) html = vPages(decodeURIComponent(h.slice(8)));

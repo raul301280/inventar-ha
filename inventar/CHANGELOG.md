@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.7.5
+
+- **Actele rămân, și după ce au expirat:** o vinietă, o poliță sau alt act cu dată
+  nu mai apare ca „expirat” (în roșu, pe prima pagină, în dosar sau pe telefon), ci
+  doar „valabil până pe …”, pentru că un act vechi poate fi dovadă.
+- **Nimic de aruncat la acte:** lista „Se pot arunca”, memento-ul „Acte care se pot
+  arunca” și „poate fi aruncat” nu mai există. „Se păstrează” scrie acum „cel puțin
+  până în …”: cât cere legea, nu când se aruncă.
+- **Buletin, pașaport:** la actele oficiale rămâne un memento cu 30 de zile înainte
+  să se termine, ca să-l faci din timp pe cel nou. După, nimic.
+- **Jarvis** spune la acte „valabil până pe …”.
+
 ## 1.7.4
 
 - **Fiecare adresă pe rândul ei:** la „Acte și dosare”, la „Acte din mail” apare
