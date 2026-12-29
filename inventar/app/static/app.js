@@ -2033,13 +2033,24 @@ async function mailAdd(btn) {
   if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(f.address)) return toast('Scrie adresa de mail întreagă, de exemplu nume@gmail.com.');
   if (!pw.trim()) return toast(mailProv(f.address) === 'gmail' ? 'Scrie parola de aplicație de la Google (16 litere).' : 'Scrie parola.');
   if (!S.online) return toast('Merge doar cu semnal: încerc logarea la mail.');
-  btn.disabled = true; const t = toast('Încerc să mă loghez la mail…', 90000);
+  // 1.7.4: the button itself says it is trying; the address shows as soon as it is saved, also when the answer got lost on the way
+  btn.disabled = true; const label = btn.innerHTML; btn.innerHTML = '<span class="spin s"></span> Încerc logarea…';
+  const t = toast('Încerc să mă loghez la mail…', 90000), addr = f.address.toLowerCase();
+  const done = a => {
+    t.remove(); S.mailForm = {}; render();
+    loadSnapshot().then(() => bgRender());   // the digital part and its folders, in the background
+    info('Gata, logarea merge', `Încep să citesc mailurile de la ${a.address}: întâi ce e nou, apoi cele vechi, de la cele mai noi spre cele mai vechi. Actele găsite apar la „Acte și dosare”, cu lista „De verificat”. Prima trecere poate dura câteva zile.`);
+  };
   try {
     const a = await api('api/mail/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...f, password: pw }) });
-    t.remove(); S.mailForm = {}; await loadSnapshot(); await loadMail(); render();
-    info('Gata, logarea merge', `Încep să citesc mailurile de la ${a.address}: întâi ce e nou, apoi cele vechi, de la cele mai noi spre cele mai vechi. Actele găsite apar la „Acte și dosare”, cu lista „De verificat”. Prima trecere poate dura câteva zile.`);
-  } catch (e) { t.remove(); toast(e.message, 10000); }
-  finally { btn.disabled = false; }
+    await loadMail(); done(a);
+  } catch (e) {
+    if (!e.status || e.status >= 500) {   // no answer, or the way to Home Assistant broke: maybe it was saved all the same
+      await loadMail(); const a = mailAccs().find(x => x.address === addr);
+      if (a) return done(a);
+    }
+    t.remove(); toast(e.message, 10000);
+  } finally { btn.disabled = false; if (btn.isConnected) btn.innerHTML = label; }
 }
 async function mailCall(id, path, method, body, ok) {
   if (!S.online) return toast('Merge doar cu semnal.');
@@ -2066,9 +2077,11 @@ function askSecret(a) {
 function mailBanner() {
   const accs = S.mail || [], rev = mailReview().length;
   if (!accs.length) return `<a class="sugg" href="#mail" style="text-decoration:none;color:inherit"><b>${I.mail} Acte din mail, adăugate singure</b><span class="small">Pui adresa de mail o dată, iar aplicația ia singură facturile, contractele și scrisorile din ea, fiecare în dosarul lui.</span></a>`;
-  const busy = accs.find(a => !a.done && a.enabled && !a.error), bad = accs.find(a => a.error);
+  // 1.7.4: each address on its own line
+  const line = a => a.error ? `<span style="color:var(--danger)">${esc(a.address)}: ${esc(a.error)}</span>`
+    : `${esc(a.address)}: ${!a.enabled ? 'oprită de tine.' : a.done ? 'la zi.' : `trec prin mailurile vechi, ${a.progress || 0}%.`}`;
   return `<div class="sugg"><b>${I.mail} Acte din mail</b>${rev ? `<a class="btn pri" href="#acte/mail">${I.check} De verificat: ${nr(rev, 'act', 'acte')}</a>` : ''}
-    <span class="small">${bad ? `<span style="color:var(--danger)">${esc(bad.address)}: ${esc(bad.error)}</span>` : busy ? `Trec prin mailurile vechi (${esc(busy.address)}): ${busy.progress || 0}%.` : 'La zi.'} <a href="#mail">Setări</a></span></div>`;
+    <span class="small">${accs.map(line).join('<br>')} <a href="#mail">Setări</a></span></div>`;
 }
 const mailNote = it => { const m = it.extra?.mail; return m ? [m.subj ? `„${m.subj}”` : '', m.from ? 'de la ' + m.from : '', m.date ? fmtDate(m.date) : ''].filter(Boolean).join(' · ') : ''; };
 function vReview() {

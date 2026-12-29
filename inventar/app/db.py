@@ -947,6 +947,13 @@ class DB:
         with self.conn() as c:
             return {r[0]: r[1] for r in c.execute("SELECT status, COUNT(*) FROM mail_msgs WHERE acc=? GROUP BY status", (acc,))}
 
+    def mail_requeue_ai(self):
+        """1.7.4, once: the mails given up on because of the AI get all their tries again (not those that could not be
+        read at all)."""
+        with self.conn() as c:
+            c.execute("UPDATE mail_msgs SET status='cand', tries=0 WHERE status='err' AND COALESCE(why,'') <> 'mailul n-a putut fi citit'")
+            c.execute("UPDATE mail_msgs SET tries=0 WHERE status='cand'")
+
     def mail_retry_errors(self, acc):
         """„Încearcă iar”: the mails that could not be read get three more tries."""
         with self.conn() as c:

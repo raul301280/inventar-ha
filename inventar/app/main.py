@@ -102,13 +102,23 @@ def med_forms_once():
     db.set_setting("mig_med_form", True)
 
 
+def mail_requeue_once():
+    """1.7.4: the mails 1.7.0–1.7.3 gave up on because the AI could not answer (most of them: its answer did not fit)
+    are read again, with all their tries."""
+    if db.setting("mig_mail_cut"):
+        return
+    db.mail_requeue_ai()
+    db.set_setting("mig_mail_cut", True)
+
+
 @asynccontextmanager
 async def lifespan(_app):
     tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
              asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop()), asyncio.create_task(trash_loop()),
              asyncio.create_task(tags_mod.loop(on_tag, on_action)), asyncio.create_task(app_path()),
-             asyncio.create_task(drops_loop()), asyncio.create_task(mail_loop())]
+             asyncio.create_task(drops_loop()), asyncio.create_task(mail_loop()), asyncio.create_task(scans_resume())]
     med_forms_once()
+    mail_requeue_once()
     changed()
     yield
     for t in tasks:
@@ -1805,11 +1815,22 @@ async def api_scan_read(batch: str):
     sc = db.scan(batch)
     if not sc:
         raise HTTPException(404, "Pozele astea nu mai sunt")
-    if sc["status"] == "reading" or batch in _reading:
+    if batch in _reading:   # 1.7.4: "reading" with nobody reading it (the app stopped meanwhile) is read again
         return {"ok": True}
     db.scan_set(batch, status="", err="")
     later(read_scan(batch))
     return {"ok": True}
+
+
+async def scans_resume():
+    """1.7.4: the batches the AI was reading when the app stopped (an update, a restart) go on by themselves, the oldest
+    first; what was read stays read."""
+    await asyncio.sleep(float(os.environ.get("SCAN_RESUME", "30")))
+    for sc in reversed(db.scans(time.time() - 30 * 86400)):
+        if sc["status"] == "reading" and sc["batch"] not in _reading:
+            print("scan: going on with", sc["batch"], flush=True)
+            db.scan_set(sc["batch"], status="")
+            await read_scan(sc["batch"])
 
 
 @app.post("/api/scans/{batch}/seen")
@@ -1824,7 +1845,8 @@ def api_scan_seen(batch: str):
 MAIL_ROOT = "Acte din mail"      # each person's place for them: only in the app, and only theirs
 MAIL_AI_DAY = 30                 # questions to the AI a day for the mails, when there is a backup AI (they go only to it)
 MAIL_AI_DAY_ALONE = 8            # with one AI only: Jarvis and the photos use the same daily limit of the free Gemini
-MAIL_BATCH = 12                  # mails in one question
+MAIL_BATCH = 12                  # mails in one question, at most (1.7.4: fewer while the AI's answers did not fit)
+MAIL_GROW = 4                    # 1.7.4: answers in a row that fit, then a lot may take one mail more again
 MAIL_LOTS = 3                    # questions in one go; then the other mailbox and the rest of the app get their turn
 MAIL_EVERY = 15 * 60             # how often a mailbox is looked at for new mails
 MAIL_SOON = 90                   # while old mails are left and the AI has room today, the next lot comes after this
@@ -1986,6 +2008,26 @@ def binder_names(info, by_id) -> list:
             if n and n not in out:
                 out.append(n)
     return sorted(out, key=str.lower)[:40]
+
+
+def mail_lot() -> int:
+    """1.7.4: how many mails go in one question now."""
+    d = db.setting("mail_lot", {}) or {}
+    return max(1, min(MAIL_BATCH, int(d.get("n") or MAIL_BATCH)))
+
+
+def mail_lot_fit(sent: int, fit: bool):
+    """1.7.4: Google stops an answer at the most words the model may write (its thinking counts too), so a lot whose
+    answer did not fit is halved; after MAIL_GROW full lots whose answers fit, it takes one mail more."""
+    n = mail_lot()
+    if not fit:
+        d = {"n": max(1, min(n, sent) // 2), "ok": 0}
+    elif sent >= n and n < MAIL_BATCH:
+        k = ((db.setting("mail_lot", {}) or {}).get("ok") or 0) + 1
+        d = {"n": n + 1, "ok": 0} if k >= MAIL_GROW else {"n": n, "ok": k}
+    else:
+        return
+    db.set_setting("mail_lot", d)
 
 
 def mail_day_cap() -> int:
@@ -2309,7 +2351,7 @@ async def mail_read(conn, a: dict, st: dict, gmail: bool) -> int:
         if mail_budget() <= 0:
             st["wait"] = "ai"
             break
-        todo = db.mail_todo(a["id"], MAIL_BATCH, MAIL_TRIES)
+        todo = db.mail_todo(a["id"], mail_lot(), MAIL_TRIES)
         if not todo:
             break
         mails = []
@@ -2346,13 +2388,18 @@ async def mail_read(conn, a: dict, st: dict, gmail: bool) -> int:
             break
         except (ai_mod.AIError, httpx.HTTPError) as e:
             mail_spent()
-            print("mail AI error:", a["id"], ai_mod.one_line(e), flush=True)
+            cut = getattr(e, "cut", False)
+            print("mail AI error:", a["id"], f"{len(mails)} mails", ai_mod.one_line(e), flush=True)
+            if cut and len(mails) > 1:   # 1.7.4: the answer did not fit: the same mails again, fewer at a time, no try lost
+                mail_lot_fit(len(mails), False)
+                continue
             for r, _ in mails:
                 t = r["tries"] + 1
                 db.mail_set(a["id"], r["mkey"], tries=t, status="err" if t >= MAIL_TRIES else "cand",
-                            why=getattr(e, "human", "") or "AI-ul n-a putut răspunde")
+                            why="mailul e prea lung pentru AI" if cut else (getattr(e, "human", "") or "AI-ul n-a putut răspunde"))
             continue
         mail_spent()
+        mail_lot_fit(len(mails), True)
         n = await asyncio.to_thread(mail_apply, a, mails, res, gmail, st)
         if n:
             made += n

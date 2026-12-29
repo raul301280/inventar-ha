@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.7.4
+
+- **Fiecare adresă pe rândul ei:** la „Acte și dosare”, la „Acte din mail” apare
+  fiecare adresă de mail cu cât a citit din ea, nu doar cea la care lucrează acum.
+- **Răspunsul tăiat al AI-ului:** când AI-ul primea prea multe mailuri deodată,
+  Google îi tăia răspunsul și, după trei încercări, mailurile acelea erau sărite.
+  Acum aceleași mailuri merg din nou, câte jumătate, fără să piardă vreo încercare,
+  iar aplicația ține minte câte încap. Mailurile sărite așa până acum se citesc din
+  nou, o singură dată, singure.
+- **„Pune adresa”:** butonul arată că încearcă logarea, iar adresa apare imediat
+  după ce e pusă, fără refresh; și când răspunsul se pierde pe drum, dar adresa
+  s-a salvat.
+- **PDF-urile din mail după o repornire:** un lot rămas la „AI-ul citește…” când
+  aplicația s-a oprit (o actualizare, o repornire) merge mai departe singur, iar
+  „atinge ca să mai încerci” merge și pe el.
+
 ## 1.7.3
 
 - **Mailurile aduse singure merg în dosarele tale:** actele din mail ajung în

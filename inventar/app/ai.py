@@ -20,14 +20,21 @@ HA_TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
 MEDIA_DIR = Path(os.environ.get("MEDIA_DIR", "/media"))
 
 
+# 1.7.4: the answer did not fit. Google stops it at the most words the model may write, and its thinking counts too;
+# Home Assistant then says "FinishReason.MAX_TOKENS". Asking for less at a time helps, asking the same again does not.
+_CUT = re.compile(r"MAX_TOKENS|(?i:max.?output.?tokens|finish.?reason\W{0,3}length)")
+
+
 class AIError(Exception):
     """str(e) is for the log; e.human is what the person reads (Romanian, no codes, no JSON). e.fix: a setting has to
-    change (a model no longer offered, no access, no credit), so trying again does not help."""
+    change (a model no longer offered, no access, no credit), so trying again does not help. e.cut (1.7.4): the answer
+    did not fit (see _CUT)."""
 
-    def __init__(self, detail, human="AI-ul n-a putut răspunde acum. Mai încearcă o dată.", fix=False):
+    def __init__(self, detail, human="AI-ul n-a putut răspunde acum. Mai încearcă o dată.", fix=False, cut=None):
         super().__init__(detail)
         self.human = human
         self.fix = fix
+        self.cut = bool(_CUT.search(str(detail))) if cut is None else cut
 
 
 class AIBusy(AIError):
@@ -115,8 +122,9 @@ def _parse_json(text):
         end = max(text.rfind("}"), text.rfind("]"))
         try:
             return json.loads(text[start : end + 1])
-        except json.JSONDecodeError as e:
-            raise AIError(f"JSON AI stricat: {e}: {text[:200]}", "Răspunsul AI-ului a ieșit tăiat. Mai încearcă o dată.")
+        except json.JSONDecodeError as e:   # 1.7.4: no closing bracket at the end: the answer was cut
+            raise AIError(f"JSON AI stricat: {e}: {text[:200]}", "Răspunsul AI-ului a ieșit tăiat. Mai încearcă o dată.",
+                          cut=not text.rstrip().rstrip("`").rstrip().endswith(("}", "]")))
 
 
 class AI:
@@ -254,7 +262,16 @@ class AI:
             raise AIBusy(f"Gemini: {e!r}", "Nu pot ajunge la Google AI acum (internetul Home Assistant-ului?).")
         if r.status_code >= 400:
             raise _failure("Gemini", r.status_code, r.text)
-        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        try:
+            cand = r.json()["candidates"][0]
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise AIError(f"Gemini: no answer {r.text[:200]}", "AI-ul n-a dat niciun răspuns. Mai încearcă o dată.")
+        if cand.get("finishReason") == "MAX_TOKENS":   # 1.7.4: cut, maybe with no text at all (it only thought)
+            raise AIError("Gemini: FinishReason.MAX_TOKENS", "Răspunsul AI-ului a ieșit tăiat. Mai încearcă o dată.", cut=True)
+        try:
+            return cand["content"]["parts"][0]["text"]
+        except (KeyError, IndexError, TypeError):
+            raise AIError(f"Gemini: no text {str(cand)[:200]}", "AI-ul n-a dat niciun răspuns. Mai încearcă o dată.")
 
 
 # ---------------- prompts ----------------

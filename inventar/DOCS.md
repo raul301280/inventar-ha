@@ -433,10 +433,14 @@ adrese; „De când” limitează mailurile vechi (de exemplu doar din ultimii 5
   **Outlook, Hotmail:** nu primesc parola în aplicații ca asta; trimiți de acolo
   actele mai departe, pe altă adresă, sau le pui cu „PDF din mail”.
 - **Cât durează:** mailurile întreabă doar AI-ul de rezervă (al doilea AI Task din
-  Home Assistant), când există, de cel mult 30 de ori pe zi, câte 12 mailuri o
-  dată; cu un singur AI, de 8 ori pe zi, ca să rămână loc pentru Jarvis și poze.
+  Home Assistant), când există, de cel mult 30 de ori pe zi, câte cel mult 12
+  mailuri o dată; cu un singur AI, de 8 ori pe zi, ca să rămână loc pentru Jarvis
+  și poze. Când răspunsul AI-ului nu încape (Google îl taie), aceleași mailuri
+  merg din nou, câte jumătate, fără să se piardă vreunul; un mail prea lung chiar
+  și singur se mai încearcă de două ori, apoi așteaptă cu „Verifică acum”.
   Când AI-ul spune că și-a atins limita, citirea așteaptă o oră, sau până a doua
-  zi dimineață. Prima trecere printr-o căsuță mare poate dura câteva zile.
+  zi dimineață. Prima trecere printr-o căsuță mare poate dura câteva zile. La
+  „Acte și dosare” fiecare adresă are rândul ei: cât a citit sau ce nu merge.
 - **Spațiu:** când pe discul Home Assistant-ului rămân mai puțin de 1,5 GB
   liberi, nu mai aduce acte noi până se face loc.
 
