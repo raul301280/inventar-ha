@@ -9,10 +9,13 @@ import subprocess
 import tempfile
 import datetime as dt
 import html as html_mod
+import imaplib
 import io
 import json
 import os
 import re
+import shutil
+import ssl
 import time
 import unicodedata
 import uuid
@@ -31,6 +34,7 @@ from PIL import Image, ImageOps
 from . import ai as ai_mod
 from . import already as already_mod
 from . import kinds as kinds_mod
+from . import mail as mail_mod
 from . import phone
 from . import printer as printer_mod
 from . import reminders as rem_mod
@@ -103,7 +107,7 @@ async def lifespan(_app):
     tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
              asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop()), asyncio.create_task(trash_loop()),
              asyncio.create_task(tags_mod.loop(on_tag, on_action)), asyncio.create_task(app_path()),
-             asyncio.create_task(drops_loop())]
+             asyncio.create_task(drops_loop()), asyncio.create_task(mail_loop())]
     med_forms_once()
     changed()
     yield
@@ -187,8 +191,9 @@ def shared_with(pid: str) -> set:
 
 
 def scope(pid: str = ""):
-    """What one person sees: everyone's places (Comun), their own, and the places of people who share theirs.
-    pid '' = only what everybody sees (Jarvis, the label sheet of nobody in particular)."""
+    """What one person sees: everyone's places (Comun), their own, and the places of people who share theirs, except
+    their private places (1.7.0: the acts from their mail). pid '' = only what everybody sees (Jarvis, the label sheet
+    of nobody in particular)."""
     locs = db.locations()
     by_id = {l["id"]: l for l in locs}
     shared = shared_with(pid)
@@ -205,6 +210,8 @@ def scope(pid: str = ""):
     ok = set()
     for l in locs:
         l["space"] = owner(l["id"])
+        if l["space"] and l["space"] != pid and is_private(l["id"], by_id):   # 1.7.0: the acts from someone's mail
+            continue
         if not l["space"] or l["space"] == pid or l["space"] in shared:
             ok.add(l["id"])
     items = [i for i in db.items() if not i["location_id"] or i["location_id"] in ok]
@@ -261,7 +268,7 @@ def snapshot(pid: str = ""):
     path = lambda i: db.path_of(i, by_id) if i else ""
     cond = lambda i: db.conditions_of(i, by_id)
     shared = shared_with(pid)
-    trash = [t for t in db.trash() if not t["space"] or t["space"] == pid or t["space"] in shared]
+    trash = [t for t in db.trash() if trash_seen(t, pid, shared)]
     return {"locations": locs, "items": items, "ai": ai.available, "t": time.time(), "trash": trash, "trash_days": TRASH_DAYS,
             "favorites": db.favorites(pid), "shop_list": _shop["name"], "qr_pre": qr_data(""),
             "seasons": seasons_mod.state(dt.date.today(), _cal_events),
@@ -270,6 +277,7 @@ def snapshot(pid: str = ""):
             "profiles": [{"id": p["id"], "name": p["name"], "share": bool(p["share"]),
                           "hide_from": sorted(hidden_from(p))} for p in db.profiles()], "me": pid, "v": ASSET_V,
             "next_codes": db.next_codes(), "scans": scans_seen(locs), "drop": drop_view(pid),
+            "mail": [mail_public(a) for a in db.mail_accounts(pid)] if pid else [],
             "ver": _slug.get("ver") or ""}
 
 
@@ -545,13 +553,14 @@ async def restock_check(iids):
 # ---------------- 1.5: the bin ----------------
 
 def space_of(lid) -> str:
-    """Whose place it is in ('' = Comun): the first place above it that belongs to someone."""
+    """Whose place it is in ('' = Comun): the first place above it that belongs to someone; with „#” after it when
+    the place is private (1.7.0): then only that person sees it in the bin."""
     by_id = {l["id"]: l for l in db.locations()}
-    seen = set()
+    seen, start = set(), lid
     while lid and lid in by_id and lid not in seen:
         seen.add(lid)
         if by_id[lid].get("profile"):
-            return by_id[lid]["profile"]
+            return by_id[lid]["profile"] + ("#" if is_private(start, by_id) else "")
         lid = by_id[lid]["parent_id"]
     return ""
 
@@ -563,7 +572,7 @@ def unlink_photos(files):
 
 def visible_trash(pid):
     shared = shared_with(pid)
-    return {t["key"]: t for t in db.trash() if not t["space"] or t["space"] == pid or t["space"] in shared}
+    return {t["key"]: t for t in db.trash() if trash_seen(t, pid, shared)}
 
 
 async def trash_loop():
@@ -1218,7 +1227,8 @@ async def read_scan(batch: str):
             return
         db.scan_set(batch, status="reading", err="")
         changed()
-        locs, items, by_id, path, cond, site = ctx()
+        sp = space_of(sc["place"]) if sc["place"] else ""   # 1.7.0: PDFs in someone's digital part: their folders
+        locs, items, by_id, path, cond, site = ctx(sp[:-1] if sp.endswith("#") else "")
         info = folders_info(locs, items, by_id)
         here = folder_of(sc["place"], by_id) if sc["place"] else None
         mode = sc["mode"]
@@ -1353,6 +1363,10 @@ async def read_files(batch, acts, docs, info, cars, by_id):
         scan_doc(it, doc, info, here, "" if here else "sort", car_ids)
         new = db.item(it["id"])
         to = (new.get("extra") or {}).get("to")
+        root = virtual_root(it.get("location_id"), by_id) if it.get("location_id") else None
+        if here is None and root and isinstance(to, str) and to.startswith("new:"):   # 1.7.0: digital: the folder is made
+            to = mail_folder(root, to[4:], binder_names(all_info, by_id))
+            info[to] = {"id": to, "name": to, "path": "", "n": 0, "from": [], "types": [], "full": False, "next": None}
         if here is None and isinstance(to, int) and to in info and not info[to]["full"]:   # a folder with room: there now
             x = dict(new["extra"])
             x.pop("to", None)
@@ -1393,6 +1407,18 @@ async def api_act_file(request: Request, data: str = Form(...), file: UploadFile
             raise HTTPException(400, "Pot pune aici doar PDF-uri și poze.")
     scan = clean_scan(d.get("scan"))
     place = int(d["location_id"]) if str(d.get("location_id") or "").isdigit() else None
+    pid = viewer(request)
+    if place is None and pid:   # 1.7.0: not in a binder on the shelf, but in the person's digital part (only theirs)
+        place = mail_root(pid)
+    sha = hashlib.sha256(raw).hexdigest()
+    dup = same_file(sha, pid)
+    if dup:   # 1.7.0: already in the app (it came by itself from the mail, or was put in before): shown, not added again
+        if scan:
+            sc = db.scan_page(scan["b"], scan["i"], scan["n"], dup, place, "pdf", by=who(request))
+            if sc and sc["got"] >= sc["n"] and sc["status"] == "":
+                later(read_scan(scan["b"]))
+        changed()
+        return {"id": dup, "dup": True}
     title = " ".join(re.sub(r"\.(pdf|jpe?g|png|heic|webp)$", "", str(d.get("filename") or ""), flags=re.I).replace("_", " ").split())[:80]
     item = clean_item({"client_id": cid or None, "name": PAGE_NAME, "kind": "act", "qty": 1, "location_id": place, "tags": "",
                        "description": f"Venit pe mail: {title}" if title and pdf else "", "extra": {"digital": True}})
@@ -1406,6 +1432,7 @@ async def api_act_file(request: Request, data: str = Form(...), file: UploadFile
             print("pdf pages:", ai_mod.one_line(e), flush=True)
             pages = []
     iid = db.save_item(item, by=who(request))
+    db.add_mail_file(sha, iid)
     for pg in pages:
         big, small = save_photo(pg, 2400)
         db.add_photo(iid, big, small)
@@ -1600,7 +1627,8 @@ def print_view(request: Request, ids: str = ""):
             continue
         files = act_photo_files(it)
         f = PHOTOS / Path(it["file"]).name if it.get("file") else None
-        if f and f.exists() and pdf_count(f) > len(files):   # a long PDF has pictures of its first 30 pages only
+        if f and f.exists() and ((it.get("extra") or {}).get("mail") or pdf_count(f) > len(files)):
+            # a long PDF has pictures of its first 30 pages only; 1.7.0: an act from mail has one small picture
             pdfs.append((it["name"], f.name))
         elif not files:
             none.append(it["name"])
@@ -1703,6 +1731,691 @@ def api_scan_seen(batch: str):
     db.scan_set(batch, seen=1)
     changed()
     return {"ok": True}
+
+
+# ---------------- 1.7.0: the acts that come by mail, added by themselves ----------------
+
+MAIL_ROOT = "Acte din mail"      # each person's place for them: only in the app, and only theirs
+MAIL_AI_DAY = 30                 # questions to the AI a day for the mails, when there is a backup AI (they go only to it)
+MAIL_AI_DAY_ALONE = 8            # with one AI only: Jarvis and the photos use the same daily limit of the free Gemini
+MAIL_BATCH = 12                  # mails in one question
+MAIL_LOTS = 3                    # questions in one go; then the other mailbox and the rest of the app get their turn
+MAIL_EVERY = 15 * 60             # how often a mailbox is looked at for new mails
+MAIL_SOON = 90                   # while old mails are left and the AI has room today, the next lot comes after this
+MAIL_HEADERS = 3000              # mails looked at in one go (only who sent them and the subject)
+MAIL_WINDOW = 5000               # old mails are searched this many numbers at a time
+MAIL_BIG = 40_000_000            # a mail bigger than this is not downloaded
+MAIL_FREE = 1_500_000_000        # with less free space on the disk, no new acts from mail
+MAIL_TRIES = 3
+MAIL_IMAGES = 4                  # first pages of scanned PDFs (no text in them) shown to the AI in one question
+MAIL_LEARNED = 300               # senders remembered as „sends acts”
+DOC_FOLDERS = {"factura": "Facturi", "bon": "Facturi", "contract": "Contracte", "asigurare": "Asigurări", "banca": "Bancă",
+               "taxe": "Taxe", "salariu": "Salariu și pensie", "medical": "Sănătate", "oficial": "Acte oficiale",
+               "garantie": "Garanții", "scrisoare": "Scrisori", "talon": "Mașini", "carte": "Mașini"}
+FOLDER_NAMES = ("Facturi", "Contracte", "Asigurări", "Bancă", "Taxe", "Salariu și pensie", "Sănătate", "Mașini", "Casă",
+                "Acte oficiale", "Garanții", "Scrisori")
+MAIL_CONN_ERRORS = (OSError, ssl.SSLError, imaplib.IMAP4.error, EOFError)
+_mail_wake = asyncio.Event()
+_mail_busy: set = set()
+
+
+def is_private(lid, by_id) -> bool:
+    """1.7.0: inside a place only its owner sees, whoever they share their places with (their acts from mail)."""
+    x, n = by_id.get(lid), 0
+    while x and n < 40:
+        if (x.get("extra") or {}).get("private"):
+            return True
+        x, n = by_id.get(x.get("parent_id")), n + 1
+    return False
+
+
+def trash_seen(t, pid, shared) -> bool:
+    """Whether pid sees a bin entry: everyone's, theirs, of those who share with them; one from a private place
+    (its space ends in „#”) only its owner."""
+    s = t.get("space") or ""
+    if s.endswith("#"):
+        return s[:-1] == pid
+    return not s or s == pid or s in shared
+
+
+def same_file(sha: str, pid: str):
+    """1.7.0: an act this person sees that already has this PDF (put in by hand, or come from mail), or None."""
+    ids = db.mail_files(sha)
+    if not ids:
+        return None
+    seen = {i["id"] for i in scope(pid)[1]}
+    return next((i for i in ids if i in seen), None)
+
+
+def mail_root(pid: str) -> int:
+    """The person's place for the acts from their mail, made the first time: only in the app, and only theirs."""
+    for l in db.locations():
+        if l.get("profile") == pid and not l.get("parent_id") and (l.get("extra") or {}).get("mail"):
+            return l["id"]
+    return db.save_location({"parent_id": None, "kind": "zone", "name": MAIL_ROOT, "profile": pid,
+                             "extra": {"virtual": True, "private": True, "mail": True}})
+
+
+def mail_folder(root: int, name: str, binders=()) -> int:
+    """A folder of the digital part, by its name (capitals and diacritics do not matter), made when it is missing.
+    A name like one of his paper binders gets the binder's spelling."""
+    name = " ".join(str(name or "").split())[:36] or "Altele"
+    name = name[:1].upper() + name[1:]   # „contracte casă” → „Contracte casă”
+    want = _fold(name)
+    name = next((b for b in binders if _fold(b) == want), name)
+    by_id = {l["id"]: l for l in db.locations()}
+    for l in by_id.values():
+        if l["kind"] == "folder" and virtual_root(l["id"], by_id) == root and _fold(l["name"]) == want:
+            return l["id"]
+    return db.save_location({"parent_id": root, "kind": "folder", "name": name})
+
+
+def binder_names(info, by_id) -> list:
+    """The names of his paper binders (the folders that are not only in the app), without „2”, „3” of a series."""
+    out = []
+    for f in info.values():
+        if virtual_root(f["id"], by_id) is None:
+            n = re.sub(r"\s+\d+$", "", f["name"]).strip()
+            if n and n not in out:
+                out.append(n)
+    return sorted(out, key=str.lower)[:40]
+
+
+def mail_day_cap() -> int:
+    return MAIL_AI_DAY if ai.has_spare else MAIL_AI_DAY_ALONE
+
+
+def mail_budget() -> int:
+    """How many more questions the mails may ask the AI today."""
+    d = db.setting("mail_ai", {}) or {}
+    if time.time() < (d.get("stop_until") or 0):
+        return 0
+    used = d.get("n", 0) if d.get("d") == dt.date.today().isoformat() else 0
+    return max(0, mail_day_cap() - used)
+
+
+def mail_spent(n=1):
+    d = db.setting("mail_ai", {}) or {}
+    today = dt.date.today().isoformat()
+    if d.get("d") != today:
+        d["d"], d["n"] = today, 0
+    d["n"] = d.get("n", 0) + n
+    db.set_setting("mail_ai", d)
+
+
+def mail_quota(detail: str):
+    """The AI said its limit is reached. A limit per minute passes in an hour; a daily one, or the second time in a
+    day, waits until tomorrow morning."""
+    d = db.setting("mail_ai", {}) or {}
+    today = dt.date.today().isoformat()
+    hits = d.get("hits", 0) + 1 if d.get("hits_d") == today else 1
+    d.update(hits=hits, hits_d=today)
+    d["stop_until"] = next_morning() if hits >= 2 or re.search(r"(?i)per.?day|daily", detail) else time.time() + 3600
+    db.set_setting("mail_ai", d)
+
+
+def next_morning() -> float:
+    """09:30 here: the free Gemini counts its daily requests anew at midnight in California, 09:00 in Germany."""
+    now = dt.datetime.now()
+    t = now.replace(hour=9, minute=30, second=0, microsecond=0)
+    return (t if t > now else t + dt.timedelta(days=1)).timestamp()
+
+
+def mail_progress(st) -> int:
+    """How far the first reading of the old mails got, in %."""
+    fs = list((st.get("folders") or {}).values())
+    if not fs:
+        return 0
+    if all(f.get("done") for f in fs):
+        return 100
+    top = sum(max(0, f.get("top") or 0) for f in fs)
+    got = sum(max(0, (f.get("top") or 0) - (f.get("lo") or 0) + 1) if not f.get("done") else max(0, f.get("top") or 0) for f in fs)
+    return max(0, min(99, round(100 * got / top))) if top else 0
+
+
+def mail_public(a: dict) -> dict:
+    """A mailbox as a page sees it: never its password."""
+    st = a.get("state") or {}
+    c = db.mail_counts(a["id"])
+    wait = st.get("wait", "")
+    if wait == "ai" and mail_budget() > 0:
+        wait = ""
+    return {"id": a["id"], "address": a["address"], "host": a["host"], "port": a["port"],
+            "user": a["user"] if a["user"] != a["address"] else "", "since": a.get("since") or "", "enabled": bool(a["enabled"]),
+            "provider": mail_mod.provider(a["address"]), "last": st.get("last"), "next": st.get("next"),
+            "error": st.get("error", ""), "auth": bool(st.get("auth")), "wait": wait, "busy": a["id"] in _mail_busy,
+            "seen": st.get("seen", 0), "acts": c.get("act", 0), "none": c.get("none", 0), "todo": c.get("cand", 0),
+            "err": c.get("err", 0), "made": st.get("made", 0), "progress": mail_progress(st),
+            "done": bool(st.get("folders")) and all(f.get("done") for f in st["folders"].values())}
+
+
+def mail_head(m: dict) -> list:
+    when = dt.datetime.fromtimestamp(m["date"]).strftime("%d.%m.%Y, %H:%M") if m.get("date") else ""
+    who_ = f"{m['from_name']} <{m['from']}>" if m.get("from_name") and m.get("from") else (m.get("from") or m.get("from_name") or "")
+    return [("De la:", who_), ("Data:", when), ("Subiect:", m.get("subject") or "(fără subiect)")]
+
+
+# ---- reading a mailbox (these run in a thread: imaplib waits for the server) ----
+
+def mail_headers_scan(conn, a, folder, uidv, uids, gmail, st) -> int:
+    """Looks at these mails by their headers; those that may be acts are remembered, to be read. Returns how many."""
+    learned = set(st.get("learned") or [])
+    for i in range(0, len(uids), 250):
+        rows = []
+        for h in mail_mod.headers(conn, uids[i:i + 250], gmail):
+            verdict, why = mail_mod.rule(h, learned)
+            st["seen"] = st.get("seen", 0) + 1
+            if verdict == "cand":
+                rows.append({"mkey": mail_mod.key_of(h, folder, uidv), "folder": folder, "uidv": uidv, "uid": h["uid"],
+                             "date": h["date"], "sender": h["from"][:200], "subject": h["subject"][:300], "size": h["size"], "why": why})
+        if rows:
+            db.mail_add(a["id"], rows)
+    return len(uids)
+
+
+def mail_list(conn, a, st, gmail):
+    """What may be an act: the new mails since the last look (the oldest of them first), then the old ones, the newest
+    first, MAIL_HEADERS at a time, until all were looked at. Only their headers are read."""
+    fst = st.setdefault("folders", {})
+    names = mail_mod.folders(conn, gmail)
+    for gone in [f for f in fst if f not in names]:
+        fst.pop(gone)
+    budget = MAIL_HEADERS
+    for f in names:
+        try:
+            uidv, uidnext = mail_mod.examine(conn, f)
+        except mail_mod.MailError as e:
+            if e.gone:
+                continue
+            raise
+        s = fst.get(f)
+        if not s or s.get("v") != uidv:   # first look, or the server numbered its mails anew: all of them again
+            top = uidnext - 1 if uidnext else max(mail_mod.search(conn, gmail, "", 1) or [0])
+            s = fst[f] = {"v": uidv, "top": top, "hi": top, "lo": top + 1, "done": top <= 0}
+        new = mail_mod.search(conn, gmail, a.get("since") or "", s["hi"] + 1)
+        if new:
+            take = new[:max(budget, 300)]
+            budget -= mail_headers_scan(conn, a, f, uidv, take, gmail, st)
+            s["hi"] = take[-1]
+        while not s["done"] and budget > 0:
+            hi = s["lo"] - 1
+            if hi < 1:
+                s["done"] = True
+                break
+            lo = max(1, hi - MAIL_WINDOW + 1)
+            old = mail_mod.search(conn, gmail, a.get("since") or "", lo, hi)
+            take = old[::-1][:budget]
+            if take:
+                budget -= mail_headers_scan(conn, a, f, uidv, take, gmail, st)
+            s["lo"] = take[-1] if len(take) < len(old) else lo
+            if s["lo"] <= 1:
+                s["done"] = True
+
+
+def mail_fetch(conn, row, cur):
+    """A whole mail (bytes), "moved" when it is not where it was, None when it is gone."""
+    if cur.get("folder") != row["folder"]:
+        try:
+            cur["uidv"] = mail_mod.examine(conn, row["folder"])[0]
+        except mail_mod.MailError as e:
+            if e.gone:
+                return "moved"
+            raise
+        cur["folder"] = row["folder"]
+    if cur["uidv"] != row["uidv"]:
+        return "moved"
+    return mail_mod.fetch_raw(conn, row["uid"])
+
+
+def mail_prepare(raw: bytes) -> dict:
+    """A mail ready for the AI: its text, and for each PDF its first pages as text (a scanned one: a picture)."""
+    m = mail_mod.parse(raw)
+    for att in m["atts"]:
+        att["sha"] = hashlib.sha256(att["data"]).hexdigest()
+        if att["kind"] == "pdf":
+            att["text"], att["pages"], att["locked"] = mail_mod.pdf_info(att["data"])
+            if len(att["text"]) < 60 and not att["locked"]:
+                att["preview"] = mail_mod.pdf_preview(att["data"])
+    return m
+
+
+def mail_block(k: int, m: dict, images: list) -> str:
+    """One mail, as the AI reads it."""
+    when = dt.datetime.fromtimestamp(m["date"]).date().isoformat() if m.get("date") else ""
+    lines = [f"--- Mailul {k} ---", f"De la: {m['from_name']} <{m['from']}>".replace(" <>", ""), f"Data: {when}",
+             f"Subiect: {m['subject'] or '(fără subiect)'}"]
+    if m["atts"]:
+        lines.append("Atașamente:")
+        for i, att in enumerate(m["atts"], 1):
+            if att["kind"] == "image":
+                lines.append(f"[{i}] {att['name']} (o poză)")
+                continue
+            what = "PDF cu parolă" if att.get("locked") else f"PDF, {att.get('pages') or '?'} pagini"
+            text = short_text(att.get("text") or "", 900)
+            if not text and att.get("preview") and len(images) < MAIL_IMAGES:
+                images.append(ai_jpeg(att["preview"], 1024))
+                lines.append(f"[{i}] {att['name']} ({what}, fără text: prima lui pagină e poza {len(images)})")
+            else:
+                lines.append(f"[{i}] {att['name']} ({what})" + (f": „{text}”" if text else ""))
+    if m["others"]:
+        lines.append("Alte fișiere: " + ", ".join(m["others"]))
+    lines.append("Text:")
+    lines.append(short_text(m["text"], 1500) if m["text"] else "(fără text)")
+    return "\n".join(lines)
+
+
+def mail_prompt(a: dict, mails: list) -> tuple:
+    pid = a["profile"]
+    root = mail_root(pid)
+    locs, items, by_id = scope(pid)
+    all_info = folders_info(locs, items, by_id)
+    info = info_near(all_info, root, by_id)
+    binders = binder_names(all_info, by_id)
+    cars = [l for l in locs if l["kind"] == "car"]
+    doctypes = "/".join(o[0] for o in next(f for f in kinds_mod.KINDS["act"]["fields"] if f["k"] == "doctype")["options"])
+    if info:
+        folders = ("Dosarele digitale de acum (doar în aplicație) și ce e în ele:\n" + folder_lines(info) + "\n"
+                   "Alege dosarul în care ar sta actul, după cine l-a trimis și ce fel de act e, ca actele care sunt deja acolo: "
+                   "\"folder\" = id-ul lui. Dacă niciunul nu se potrivește, \"folder\": null și \"new_folder\" = numele unui dosar nou.\n")
+    else:
+        folders = "\"folder\": null; \"new_folder\" = numele dosarului în care ar merge.\n"
+    folders += ("Un dosar nou are un nume scurt și general, după felul actului, nu după firmă: " + ", ".join(FOLDER_NAMES)
+                + (f". Omul are bibliorafturi de hârtie cu numele: {', '.join(binders)}; când unul se potrivește, folosește exact "
+                   "numele lui" if binders else "") + ".\n")
+    images = []
+    blocks = [mail_block(k, m, images) for k, (_, m) in enumerate(mails, 1)]
+    pics = (f"Pozele ({len(images)}) sunt primele pagini ale unor PDF-uri scanate, fără text; la fiecare scrie care e.\n"
+            if images else "")
+    return ai_mod.MAIL.format(n=len(mails), pics=pics, doctypes=doctypes, car=car_lines(cars), folders=folders,
+                              mails="\n\n".join(blocks)), images
+
+
+def mail_act(a: dict, row: dict, m: dict, att, doc: dict, gmail: bool):
+    """One act from a mail: the PDF sent (or the picture of the paper), else the mail's text made into a small PDF. It
+    goes in the folder the AI chose, in the person's digital part (made when missing), marked „De verificat”.
+    Returns (the act, whether it is new): a PDF already in the app is not added again, its act is returned."""
+    if att is not None:
+        dup = same_file(att["sha"], a["profile"])
+        if dup:
+            return dup, False
+    file, prev = "", None
+    if att is not None and att["kind"] == "pdf":
+        file = uuid.uuid4().hex + ".pdf"
+        (PHOTOS / file).write_bytes(att["data"])
+        prev = att.get("preview") or mail_mod.pdf_preview(att["data"])
+    elif att is not None:
+        prev = att["data"]
+    else:
+        pdf, prev = mail_mod.mail_pdf(mail_head(m), m["text"])
+        file = uuid.uuid4().hex + ".pdf"
+        (PHOTOS / file).write_bytes(pdf)
+    if prev is None:   # a PDF locked with a password, or damaged: a picture of the mail shows what it is
+        prev = mail_mod.mail_pdf(mail_head(m), m["text"])[1]
+    try:
+        big, small = save_photo(prev, 2000 if att is not None and att["kind"] == "image" else 1200)
+    except Exception as e:   # a picture that cannot be opened: the mail's text instead
+        print("mail act picture:", ai_mod.one_line(e), flush=True)
+        big, small = save_photo(mail_mod.mail_pdf(mail_head(m), m["text"])[1], 1200)
+    pid = a["profile"]
+    root = mail_root(pid)
+    when = dt.datetime.fromtimestamp(m.get("date") or row.get("date") or time.time()).date().isoformat()
+    extra = {"digital": True, "review": True,
+             "mail": {"acc": a["id"], "addr": a["address"], "from": m["from_name"] or m["from"], "subj": m["subject"], "date": when,
+                      "link": mail_mod.gmail_link(a["address"], m["msgid"]) if gmail else "",
+                      "file": att["name"] if att is not None else ""}}
+    iid = db.save_item(clean_item({"name": PAGE_NAME, "kind": "act", "qty": 1, "location_id": root, "tags": "", "description": "",
+                                   "extra": extra, "file": file}), by="Mail")
+    db.add_photo(iid, big, small)
+    if att is not None:
+        db.add_mail_file(att["sha"], iid)
+    locs, items, by_id = scope(pid)
+    all_info = folders_info(locs, items, by_id)
+    info = info_near(all_info, root, by_id)
+    scan_doc(db.item(iid), doc if isinstance(doc, dict) else {}, info, None, "sort", {l["id"] for l in locs if l["kind"] == "car"})
+    it = db.item(iid)
+    x = dict(it.get("extra") or {})
+    to = x.pop("to", None)
+    if isinstance(to, int) and to in info:
+        dest = to
+    else:
+        name = to[4:] if isinstance(to, str) and to.startswith("new:") else DOC_FOLDERS.get(x.get("doctype") or "", "Altele")
+        dest = mail_folder(root, name, binder_names(all_info, by_id))
+    upd = {"id": iid, "location_id": dest, "extra": x}
+    if it["name"] == PAGE_NAME:   # the AI gave no name: the mail's subject
+        upd["name"] = short_text(m["subject"], 100) or "Act din mail"
+    db.save_item(upd, by="Mail")
+    return iid, True
+
+
+def mail_apply(a: dict, mails: list, res, gmail: bool, st: dict) -> int:
+    """The AI's answer: the acts made, the other mails marked as not acts. Returns how many acts were made."""
+    rows = (res.get("mails") if isinstance(res, dict) else res) or []
+    answers = {}
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and str(r.get("m") or "").isdigit():
+            answers[int(r["m"])] = r
+    made = 0
+    for k, (row, m) in enumerate(mails, 1):
+        ans = answers.get(k)
+        if ans is None:   # left out by the AI: asked again next time
+            t = row["tries"] + 1
+            db.mail_set(a["id"], row["mkey"], tries=t, status="err" if t >= MAIL_TRIES else "cand", why="AI-ul nu l-a citit")
+            continue
+        if ans.get("act") is not True and str(ans.get("act")).lower() != "true":
+            db.mail_set(a["id"], row["mkey"], status="none", why="nu e act")
+            continue
+        docs = [d for d in ans.get("docs") or [] if isinstance(d, dict)][:6]
+        if not docs:   # an act, but which file was not said: the first PDF, else the text of the mail
+            docs = [{"file": next((i for i, t in enumerate(m["atts"], 1) if t["kind"] == "pdf"), 0)}]
+        acts, used, new = [], set(), 0
+        for d in docs:
+            fi = int(d["file"]) if str(d.get("file") or "").isdigit() else 0
+            att = m["atts"][fi - 1] if 1 <= fi <= len(m["atts"]) else None
+            if (att["sha"] if att else "text") in used:
+                continue
+            used.add(att["sha"] if att else "text")
+            try:
+                iid, fresh = mail_act(a, row, m, att, d, gmail)
+            except Exception as e:   # one act that cannot be made is no reason to lose the others
+                print("mail act error:", a["id"], ai_mod.one_line(e), flush=True)
+                continue
+            if iid and iid not in acts:
+                acts.append(iid)
+                new += fresh
+        if not acts:
+            t = row["tries"] + 1
+            db.mail_set(a["id"], row["mkey"], tries=t, status="err" if t >= MAIL_TRIES else "cand", why="actul n-a putut fi făcut")
+            continue
+        db.mail_set(a["id"], row["mkey"], status="act", acts=acts, why="")
+        made += new   # an act already in the app (the same PDF again) is not counted twice
+        dom = mail_mod.base_domain(mail_mod.domain(m["from"]))
+        learned = st.setdefault("learned", [])
+        if dom and mail_mod.domain(m["from"]) not in mail_mod.PERSONAL and dom not in learned:
+            learned.append(dom)
+            del learned[:-MAIL_LEARNED]
+    st["made"] = st.get("made", 0) + made
+    return made
+
+
+async def mail_read(conn, a: dict, st: dict, gmail: bool) -> int:
+    """The mails that may be acts, read by the AI a lot at a time, as many lots as today's share allows."""
+    await ai._targets()   # whether there is a backup AI decides how much the mails may use
+    made, cur = 0, {}
+    for _ in range(MAIL_LOTS):
+        if mail_budget() <= 0:
+            st["wait"] = "ai"
+            break
+        todo = db.mail_todo(a["id"], MAIL_BATCH, MAIL_TRIES)
+        if not todo:
+            break
+        mails = []
+        for r in todo:
+            if (r.get("size") or 0) > MAIL_BIG:
+                db.mail_set(a["id"], r["mkey"], status="none", why="mail prea mare (peste 40 MB)")
+                continue
+            raw = await asyncio.to_thread(mail_fetch, conn, r, cur)
+            if raw == "moved":   # it is read again from where it is now, at the next look
+                db.mail_delete(a["id"], r["mkey"])
+                continue
+            if not raw:
+                db.mail_set(a["id"], r["mkey"], status="none", why="nu mai e în căsuță")
+                continue
+            try:
+                mails.append((r, await asyncio.to_thread(mail_prepare, raw)))
+            except Exception as e:
+                print("mail parse error:", a["id"], r["mkey"], ai_mod.one_line(e), flush=True)
+                db.mail_set(a["id"], r["mkey"], status="err", why="mailul n-a putut fi citit", tries=MAIL_TRIES)
+        if not mails:
+            continue
+        prompt, images = await asyncio.to_thread(mail_prompt, a, mails)
+        try:
+            res = await ai.ask(prompt, images, spare=True)
+        except ai_mod.AIBusy as e:
+            mail_spent()
+            print("mail AI busy:", a["id"], ai_mod.one_line(e), flush=True)
+            if "limita de cereri" in e.human or re.search(r"(?i)per.?day|daily", str(e)):   # the AI's own limit
+                mail_quota(str(e))
+                st["wait"] = "ai"
+            else:   # overloaded for now
+                st["wait"] = "busy"
+                st["next"] = time.time() + 20 * 60
+            break
+        except (ai_mod.AIError, httpx.HTTPError) as e:
+            mail_spent()
+            print("mail AI error:", a["id"], ai_mod.one_line(e), flush=True)
+            for r, _ in mails:
+                t = r["tries"] + 1
+                db.mail_set(a["id"], r["mkey"], tries=t, status="err" if t >= MAIL_TRIES else "cand",
+                            why=getattr(e, "human", "") or "AI-ul n-a putut răspunde")
+            continue
+        mail_spent()
+        n = await asyncio.to_thread(mail_apply, a, mails, res, gmail, st)
+        if n:
+            made += n
+            changed()
+    return made
+
+
+async def mail_sync(aid: int):
+    """One look at a mailbox: what is new, a part of the old mails, and the AI reads those that may be acts."""
+    a = db.mail_account(aid)
+    if not a or aid in _mail_busy:
+        return
+    _mail_busy.add(aid)
+    st = dict(a.get("state") or {})
+    st.pop("wait", None)
+    conn = None
+    try:
+        if shutil.disk_usage(DATA).free < MAIL_FREE:
+            st.update(wait="disk", next=time.time() + 3600)
+            return
+        try:
+            conn = await asyncio.to_thread(mail_mod.connect, a["host"], a["port"], a["user"], a["secret"])
+            gmail = mail_mod.is_gmail(conn)
+            st["gmail"] = gmail
+            await asyncio.to_thread(mail_list, conn, a, st, gmail)
+            await mail_read(conn, a, st, gmail)
+            st.pop("error", None)
+            st.pop("auth", None)
+        except mail_mod.MailError as e:
+            print("mail:", aid, ai_mod.one_line(e), flush=True)
+            st.update(error=e.human, auth=e.auth, next=time.time() + (6 * 3600 if e.auth else 30 * 60))
+            return
+        except MAIL_CONN_ERRORS as e:
+            print("mail connection:", aid, repr(e)[:300], flush=True)
+            st.update(error="Legătura cu serverul de mail s-a rupt. Mai încerc peste o jumătate de oră.", auth=False,
+                      next=time.time() + 30 * 60)
+            return
+        st["last"] = time.time()
+        left = db.mail_counts(aid).get("cand", 0) or not all(f.get("done") for f in (st.get("folders") or {}).values())
+        if st.get("wait") == "busy":
+            pass
+        elif left and st.get("wait") == "ai":
+            st["next"] = max(time.time() + MAIL_EVERY, (db.setting("mail_ai", {}) or {}).get("stop_until") or 0)
+        else:
+            st["next"] = time.time() + (MAIL_SOON if left else MAIL_EVERY)
+    except Exception as e:   # never stop the loop, and never forget how far it got
+        print("mail sync error:", aid, ai_mod.one_line(e), flush=True)
+        st.update(error="Ceva n-a mers la citirea mailurilor. Mai încerc peste o jumătate de oră.", next=time.time() + 30 * 60)
+    finally:
+        if conn is not None:
+            await asyncio.to_thread(mail_mod.close, conn)
+        if db.mail_account(aid):
+            db.save_mail_account({"id": aid, "state": st})
+        _mail_busy.discard(aid)
+
+
+async def mail_loop():
+    """1.7.0: each mailbox is read by itself: the old mails a lot at a time, as much as the AI allows in a day, and the
+    new ones every quarter of an hour. Nothing in the mailbox changes: it is only read."""
+    await asyncio.sleep(float(os.environ.get("MAIL_START", "20")))
+    while True:
+        try:
+            for a in db.mail_accounts():
+                if a["enabled"] and time.time() >= ((a.get("state") or {}).get("next") or 0):
+                    await mail_sync(a["id"])
+        except Exception as e:
+            print("mail loop error:", ai_mod.one_line(e), flush=True)
+        _mail_wake.clear()
+        try:
+            await asyncio.wait_for(_mail_wake.wait(), 60)
+        except asyncio.TimeoutError:
+            pass
+
+
+def mail_owned(request: Request, aid: int) -> dict:
+    a = db.mail_account(aid)
+    if not a or a["profile"] != viewer(request):
+        raise HTTPException(404, "Adresa asta nu e la tine.")
+    return a
+
+
+def mail_test(host, port, user, password):
+    conn = mail_mod.connect(host, port, user, password)
+    try:
+        mail_mod.folders(conn, mail_mod.is_gmail(conn))
+    finally:
+        mail_mod.close(conn)
+
+
+def clean_since(v) -> str:
+    d = kinds_mod._date(v)
+    return d if d and d <= dt.date.today().isoformat() else ""
+
+
+@app.get("/api/mail")
+def api_mail(request: Request):
+    pid = viewer(request)
+    review = sum(1 for i in scope(pid)[1] if i.get("kind") == "act" and (i.get("extra") or {}).get("review")) if pid else 0
+    return {"me": pid, "accounts": [mail_public(a) for a in db.mail_accounts(pid)] if pid else [], "review": review,
+            "ai": {"day": mail_day_cap(), "left": mail_budget(), "spare": ai.has_spare}}
+
+
+@app.post("/api/mail/accounts")
+async def api_mail_add(request: Request):
+    """A mailbox whose acts come by themselves. The login is tried first; the password stays in Home Assistant."""
+    pid = viewer(request)
+    if not pid:
+        raise HTTPException(403, "Deschide aplicația cu contul tău din Home Assistant: actele din mail sunt doar ale tale.")
+    d = await request.json()
+    address = " ".join(str(d.get("address") or "").split()).lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[a-z]{2,}", address):
+        raise HTTPException(400, "Scrie adresa de mail întreagă, de exemplu nume@gmail.com.")
+    prov = mail_mod.provider(address)
+    if prov in mail_mod.NO_PASSWORD:
+        raise HTTPException(400, "Outlook și Hotmail nu mai primesc parola în aplicații ca asta (cer logarea Microsoft). "
+                                 "Poți trimite de acolo actele mai departe, pe adresa de Gmail, sau le pui cu „PDF din mail”.")
+    password = str(d.get("password") or "")
+    if prov == "gmail":
+        password = password.replace(" ", "")   # Google shows the app password in four groups
+    password = password.strip()
+    if not password:
+        raise HTTPException(400, "Scrie parola (la Gmail: parola de aplicație).")
+    host = " ".join(str(d.get("host") or "").split()).lower() or mail_mod.guess_host(address)
+    if not re.fullmatch(r"[a-z0-9.-]+", host or ""):
+        raise HTTPException(400, "Serverul de mail nu e bun.")
+    try:
+        port = int(d.get("port") or 993)
+    except (TypeError, ValueError):
+        port = 993
+    user = " ".join(str(d.get("user") or "").split()) or address
+    try:
+        await asyncio.to_thread(mail_test, host, port, user, password)
+    except mail_mod.MailError as e:
+        print("mail add:", ai_mod.one_line(e), flush=True)
+        raise HTTPException(400, e.human)
+    except MAIL_CONN_ERRORS as e:
+        print("mail add:", repr(e)[:300], flush=True)
+        raise HTTPException(400, "Nu ajung la serverul de mail acum. Verifică adresa serverului sau mai încearcă o dată.")
+    old = next((a for a in db.mail_accounts(pid) if a["address"] == address), None)
+    if old:   # the same address again: a new password
+        aid = db.save_mail_account({"id": old["id"], "host": host, "port": port, "user": user, "secret": password, "enabled": 1,
+                                    "state": {**(old.get("state") or {}), "error": "", "auth": False, "next": 0}})
+    else:
+        aid = db.save_mail_account({"profile": pid, "address": address, "host": host, "port": port, "user": user,
+                                    "secret": password, "since": clean_since(d.get("since")), "enabled": 1, "state": {}})
+        mail_root(pid)
+    _mail_wake.set()
+    changed()
+    return mail_public(db.mail_account(aid))
+
+
+@app.patch("/api/mail/accounts/{aid}")
+async def api_mail_patch(aid: int, request: Request):
+    a = mail_owned(request, aid)
+    d = await request.json()
+    upd = {"id": aid}
+    st = dict(a.get("state") or {})
+    if "password" in d:
+        password = str(d.get("password") or "")
+        if mail_mod.provider(a["address"]) == "gmail":
+            password = password.replace(" ", "")
+        password = password.strip()
+        try:
+            await asyncio.to_thread(mail_test, a["host"], a["port"], a["user"], password)
+        except mail_mod.MailError as e:
+            raise HTTPException(400, e.human)
+        except MAIL_CONN_ERRORS:
+            raise HTTPException(400, "Nu ajung la serverul de mail acum. Mai încearcă o dată.")
+        upd["secret"] = password
+        st.update(error="", auth=False, next=0)
+    if "since" in d:
+        since = clean_since(d.get("since"))
+        if since != (a.get("since") or ""):
+            if aid in _mail_busy:
+                raise HTTPException(409, "Tocmai citesc mailurile de la adresa asta. Mai încearcă peste un minut.")
+            upd["since"] = since
+            st.update(folders={}, next=0)   # looked at again from the newest mail, with the new date
+    if "enabled" in d:
+        upd["enabled"] = 1 if d["enabled"] else 0
+        if d["enabled"]:
+            st["next"] = 0
+    upd["state"] = st
+    if aid in _mail_busy and set(upd) - {"id", "enabled", "state"}:
+        raise HTTPException(409, "Tocmai citesc mailurile de la adresa asta. Mai încearcă peste un minut.")
+    if aid in _mail_busy:   # only on or off: the look in progress writes its own state when it ends
+        upd.pop("state")
+    db.save_mail_account(upd)
+    _mail_wake.set()
+    return mail_public(db.mail_account(aid))
+
+
+@app.delete("/api/mail/accounts/{aid}")
+def api_mail_delete(aid: int, request: Request):
+    """The address is no longer read; the acts it brought stay."""
+    mail_owned(request, aid)
+    if aid in _mail_busy:
+        raise HTTPException(409, "Tocmai citesc mailurile de la adresa asta. Mai încearcă peste un minut.")
+    db.delete_mail_account(aid)
+    changed()
+    return {"ok": True}
+
+
+@app.post("/api/mail/accounts/{aid}/run")
+def api_mail_run(aid: int, request: Request):
+    """„Verifică acum”: a look right away; the mails that could not be read get three more tries."""
+    a = mail_owned(request, aid)
+    db.mail_retry_errors(aid)
+    if aid not in _mail_busy:
+        db.save_mail_account({"id": aid, "state": {**(a.get("state") or {}), "next": 0}})
+    _mail_wake.set()
+    return mail_public(db.mail_account(aid))
+
+
+@app.post("/api/mail/reviewed")
+async def api_mail_reviewed(request: Request):
+    """„E bine” / „Toate sunt bune”: these acts came from mail and he looked at them."""
+    d = await request.json()
+    ids = {int(x) for x in d.get("ids") or [] if str(x).isdigit()}
+    n = 0
+    for it in scope(viewer(request))[1]:
+        x = it.get("extra") or {}
+        if it["id"] in ids and it.get("kind") == "act" and x.get("review"):
+            db.save_item({"id": it["id"], "extra": {k: v for k, v in x.items() if k != "review"}}, by=who(request))
+            n += 1
+    if n:
+        changed()
+    return {"ok": True, "n": n}
 
 
 @app.post("/api/items/{iid}/join")

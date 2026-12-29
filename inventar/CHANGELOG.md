@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.7.0
+
+- **Actele din mail vin singure:** în Setări › Acte din mail pui o dată adresa de
+  mail (Gmail, GMX, WEB.DE, T-Online, Yahoo, iCloud sau alt mail cu IMAP).
+  Aplicația citește singură căsuța: întâi ce e nou, apoi mailurile vechi, de la
+  cele mai noi spre cele mai vechi. Ia doar actele (facturi, bonuri, contracte,
+  asigurări, bancă, taxe, scrisori de la firme sau de la stat) și sare reclamele,
+  newsletterele, mailurile trimise, spamul și mailurile de la familie și
+  prieteni. Mailurile noi le vede la fiecare sfert de oră.
+- **Fiecare act la locul lui:** actul merge într-un dosar al părții digitale
+  („Acte din mail”), după cine l-a trimis și ce fel de act e. Un dosar care
+  lipsește îl face singur; dacă ai un biblioraft de hârtie cu același nume, îi ia
+  numele. PDF-ul se păstrează așa cum a venit; un mail fără atașament devine el
+  însuși actul, ca PDF. Condițiile generale (AGB) și formularele nu se păstrează.
+  Același PDF venit de două ori (sau pus deja de tine) e un singur act.
+- **De verificat:** fiecare act venit singur stă pe lista „De verificat”, la
+  „Acte și dosare”: „E bine”, „Mută” (în alt dosar) sau „Șterge” (în coș; în mail
+  rămâne), sau „Toate sunt bune”. Pe pagina actului scrie de unde a venit; de la
+  Gmail, „Deschide mailul în Gmail” îl deschide.
+- **Căsuța de mail nu se schimbă:** aplicația doar citește. Nu șterge, nu mută și
+  nu marchează nimic ca citit.
+- **Doar ale tale:** actele din mailul tău le vezi doar tu, nici ceilalți din
+  familie, nici Jarvis. Parola se scrie o dată în aplicație și stă doar în Home
+  Assistant; nu se mai arată nicăieri. Gmail cere o „parolă de aplicație” (pașii
+  sunt în aplicație); la GMX și WEB.DE trebuie pornit întâi accesul IMAP.
+- **AI-ul are loc și pentru restul:** mailurile întreabă doar AI-ul de rezervă,
+  când există, și de cel mult 30 de ori pe zi (8, când e unul singur), câte 12
+  mailuri o dată. Când AI-ul spune că și-a atins limita, citirea așteaptă o oră,
+  sau până a doua zi dimineață. Așa că prima trecere printr-o căsuță mare poate
+  dura câteva zile.
+- **PDF din mail, pus de tine:** de la „Acte și dosare” merge tot în partea ta
+  digitală, în dosarul potrivit.
+
 ## 1.6.0
 
 - **Cinci aspecte:** în Setări › Aspect alegi Modern 3D, Clasic, Neon, Matrix sau

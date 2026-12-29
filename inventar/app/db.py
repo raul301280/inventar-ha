@@ -118,6 +118,41 @@ CREATE TABLE IF NOT EXISTS scan_pages (
     item_id  INTEGER NOT NULL,                -- an act of its own until the AI puts it with the act it belongs to
     PRIMARY KEY (batch, idx)
 );
+CREATE TABLE IF NOT EXISTS mail_accounts (    -- 1.7.0: a mailbox whose acts the app adds by itself (it only reads)
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    profile  TEXT NOT NULL,                   -- whose acts they are: only this person sees them
+    address  TEXT NOT NULL,
+    host     TEXT NOT NULL,
+    port     INTEGER NOT NULL DEFAULT 993,
+    user     TEXT NOT NULL,
+    secret   TEXT NOT NULL,                   -- the app password; never sent to a phone or a page
+    since    TEXT DEFAULT '',                 -- YYYY-MM-DD: older mails are not read ('' = all)
+    enabled  INTEGER NOT NULL DEFAULT 1,
+    state    TEXT DEFAULT '',                 -- JSON: how far each folder was read, the last check, the last error
+    created  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mail_msgs (        -- the mails that may be acts, each one once (others are only counted)
+    acc      INTEGER NOT NULL,
+    mkey     TEXT NOT NULL,                   -- the same mail in two folders has the same key
+    folder   TEXT DEFAULT '',
+    uidv     INTEGER,
+    uid      INTEGER,
+    date     REAL,
+    sender   TEXT DEFAULT '',
+    subject  TEXT DEFAULT '',
+    size     INTEGER,
+    status   TEXT NOT NULL DEFAULT 'cand',    -- cand (to be read) | act | none (not an act) | err (could not be read)
+    why      TEXT DEFAULT '',
+    tries    INTEGER NOT NULL DEFAULT 0,
+    acts     TEXT DEFAULT '',                 -- JSON: the acts made from it
+    at       REAL NOT NULL,
+    PRIMARY KEY (acc, mkey)
+);
+CREATE TABLE IF NOT EXISTS mail_files (       -- 1.7.0: the PDFs already in the app, by their content: not added twice
+    sha      TEXT NOT NULL,
+    item_id  INTEGER NOT NULL,
+    PRIMARY KEY (sha, item_id)
+);
 """
 
 
@@ -830,6 +865,102 @@ class DB:
         with self.conn() as c:
             c.execute("INSERT OR REPLACE INTO barcodes(code,name,brand,image,source,info,link,at) VALUES(?,?,?,?,?,?,?,?)",
                       (code, name, brand, image, source, info, link, time.time()))
+
+    # ---------- 1.7.0: acts from mail ----------
+    MAIL_COLS = ("profile", "address", "host", "port", "user", "secret", "since", "enabled", "state")
+
+    def mail_accounts(self, profile=None):
+        with self.conn() as c:
+            q = (c.execute("SELECT * FROM mail_accounts WHERE profile=? ORDER BY id", (profile,)) if profile is not None
+                 else c.execute("SELECT * FROM mail_accounts ORDER BY id"))
+            out = []
+            for r in q:
+                d = dict(r)
+                try:
+                    d["state"] = json.loads(d.get("state") or "{}")
+                except ValueError:
+                    d["state"] = {}
+                out.append(d)
+            return out
+
+    def mail_account(self, aid):
+        return next((a for a in self.mail_accounts() if a["id"] == aid), None)
+
+    def save_mail_account(self, data: dict):
+        vals = {k: data[k] for k in self.MAIL_COLS if k in data}
+        if isinstance(vals.get("state"), dict):
+            vals["state"] = json.dumps(vals["state"], ensure_ascii=False)
+        with self.conn() as c:
+            if data.get("id"):
+                if vals:
+                    c.execute(f"UPDATE mail_accounts SET {','.join(f'{k}=?' for k in vals)} WHERE id=?", (*vals.values(), data["id"]))
+                return data["id"]
+            vals["created"] = time.time()
+            return c.execute(f"INSERT INTO mail_accounts({','.join(vals)}) VALUES({','.join('?' for _ in vals)})",
+                             tuple(vals.values())).lastrowid
+
+    def delete_mail_account(self, aid):
+        """The account and what it remembers of its mails; the acts it made stay."""
+        with self.conn() as c:
+            c.execute("DELETE FROM mail_msgs WHERE acc=?", (aid,))
+            c.execute("DELETE FROM mail_accounts WHERE id=?", (aid,))
+
+    def mail_seen(self, acc, keys) -> set:
+        keys = list(keys)
+        out = set()
+        with self.conn() as c:
+            for i in range(0, len(keys), 400):
+                part = keys[i:i + 400]
+                out |= {r[0] for r in c.execute(f"SELECT mkey FROM mail_msgs WHERE acc=? AND mkey IN ({','.join('?' for _ in part)})",
+                                                (acc, *part))}
+        return out
+
+    def mail_add(self, acc, rows):
+        """New mails that may be acts. A mail already known keeps what it has; one still to be read gets where it is now
+        (the server numbered its mails anew)."""
+        now = time.time()
+        with self.conn() as c:
+            c.executemany("INSERT INTO mail_msgs(acc,mkey,folder,uidv,uid,date,sender,subject,size,status,why,at) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,'cand',?,?) ON CONFLICT(acc,mkey) DO UPDATE SET folder=excluded.folder, "
+                          "uidv=excluded.uidv, uid=excluded.uid WHERE mail_msgs.status='cand'",
+                          [(acc, r["mkey"], r["folder"], r["uidv"], r["uid"], r["date"], r["sender"], r["subject"], r["size"],
+                            r["why"], now) for r in rows])
+
+    def mail_delete(self, acc, mkey):
+        with self.conn() as c:
+            c.execute("DELETE FROM mail_msgs WHERE acc=? AND mkey=?", (acc, mkey))
+
+    def mail_todo(self, acc, n, tries=3):
+        """The mails still to be read by the AI, the newest first."""
+        with self.conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM mail_msgs WHERE acc=? AND status='cand' AND tries<? "
+                                               "ORDER BY date DESC LIMIT ?", (acc, tries, n))]
+
+    def mail_set(self, acc, mkey, **kv):
+        if "acts" in kv and not isinstance(kv["acts"], str):
+            kv["acts"] = json.dumps(kv["acts"])
+        kv["at"] = time.time()
+        with self.conn() as c:
+            c.execute(f"UPDATE mail_msgs SET {','.join(f'{k}=?' for k in kv)} WHERE acc=? AND mkey=?", (*kv.values(), acc, mkey))
+
+    def mail_counts(self, acc) -> dict:
+        with self.conn() as c:
+            return {r[0]: r[1] for r in c.execute("SELECT status, COUNT(*) FROM mail_msgs WHERE acc=? GROUP BY status", (acc,))}
+
+    def mail_retry_errors(self, acc):
+        """„Încearcă iar”: the mails that could not be read get three more tries."""
+        with self.conn() as c:
+            c.execute("UPDATE mail_msgs SET status='cand', tries=0 WHERE acc=? AND status='err'", (acc,))
+
+    def mail_files(self, sha) -> list:
+        """The acts that already have this PDF (not in the bin)."""
+        with self.conn() as c:
+            return [r[0] for r in c.execute("SELECT f.item_id FROM mail_files f JOIN items i ON i.id=f.item_id "
+                                            "WHERE f.sha=? AND i.deleted IS NULL ORDER BY f.item_id", (sha,))]
+
+    def add_mail_file(self, sha, item_id):
+        with self.conn() as c:
+            c.execute("INSERT OR IGNORE INTO mail_files(sha,item_id) VALUES(?,?)", (sha, item_id))
 
     # ---------- settings & reminders already sent ----------
     def setting(self, key, default=None):

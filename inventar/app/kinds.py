@@ -318,6 +318,10 @@ KINDS = {
             {"k": "to", "label": "De pus în dosarul", "type": "ref", "ai": False},
             # 1.5.9: it came by mail: only its PDF is kept, in the app; there is no paper of it in the folder
             {"k": "digital", "label": "Doar în aplicație (PDF din mail, fără hârtie)", "type": "check", "ai": False},
+            # 1.7.0: it came from a mailbox by itself: which account, who sent it, the subject, when, a link to the mail
+            {"k": "mail", "label": "Din mail", "type": "obj", "ai": False},
+            # 1.7.0: added by the app, not looked over yet (the list „De verificat”); gone once he says it is right
+            {"k": "review", "label": "De verificat (venit singur din mail)", "type": "check", "ai": False, "hide": True},
         ],
     },
     # not a thing on a shelf: a job for a car (a problem to fix, an idea for later), with its text and photos.
@@ -675,10 +679,38 @@ def clean(kind, extra):
             v = clean_packs(v)
         elif t in ("car", "ref"):   # the id of a car, or of another item (a temporary id until it syncs)
             v = int(v) if str(v).isdigit() else str(v)[:40]
+        elif t == "obj":   # 1.7.0: a few words about where it came from (the mail)
+            v = clean_obj(v)
+            if not v:
+                continue
         else:
             v = clean_length(v) if f["k"] == "length" else str(v).strip()[:120]
         out[f["k"]] = v
     return kind, out
+
+
+OBJ_KEYS = {"acc": 0, "addr": 200, "from": 200, "subj": 300, "date": 20, "link": 700, "file": 160}
+
+
+def clean_obj(v) -> dict:
+    """1.7.0: where a mail act came from: short texts under known keys only (the mail account's id as a number)."""
+    if not isinstance(v, dict):
+        return {}
+    out = {}
+    for k, n in OBJ_KEYS.items():
+        x = v.get(k)
+        if x in (None, ""):
+            continue
+        if k == "acc":
+            if str(x).isdigit():
+                out[k] = int(x)
+            continue
+        x = " ".join(str(x).split())[:n]
+        if k == "link" and not x.startswith("https://"):
+            continue
+        if x:
+            out[k] = x
+    return out
 
 
 def words(item) -> str:
@@ -691,7 +723,10 @@ def words(item) -> str:
         parts.append(KINDS[kind]["label"])
         for f in KINDS[kind]["fields"]:
             v = x.get(f["k"])
-            if v in (None, "", False) or f.get("type") in ("car", "ref", "date", "number", "packs"):
+            if v in (None, "", False) or f.get("type") in ("car", "ref", "date", "number", "packs") or f.get("hide"):
+                continue
+            if f.get("type") == "obj":   # 1.7.0: who sent the mail and its subject can be searched
+                parts += [str(v.get(k)) for k in ("from", "subj") if isinstance(v, dict) and v.get(k)]
                 continue
             if f.get("type") == "select":   # its label and, 1.5.8, the other words for it („cornier”, „Spax”, „ethernet”)
                 o = next((o for o in f["options"] if o[0] == v), None)

@@ -364,8 +364,9 @@ exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne ai
   „Facturi 2”, iar paginile celor două dosare se trimit una la alta.
 - **Dosar mutat:** „Mută” pe pagina dosarului (de exemplu în Keller, într-o
   cutie). Locul de unde a plecat spune 90 de zile „Mutate de aici: … → …”.
-- **PDF din mail:** „PDF din mail” la „Acte și dosare” sau în „⋯ Mai mult” al
-  unui dosar: alegi PDF-urile salvate din mail (sau poze), unul sau mai multe.
+- **PDF din mail:** „PDF din mail” la „Acte și dosare” (merge în partea ta
+  digitală, „Acte din mail”) sau în „⋯ Mai mult” al unui dosar (merge în dosarul
+  acela): alegi PDF-urile salvate din mail (sau poze), unul sau mai multe.
   PDF-ul se păstrează („Deschide PDF-ul”), paginile lui devin pozele actului, iar
   AI-ul îl pune singur în dosarul lui. Actul e marcat „doar în aplicație”, fără
   hârtie, și așa îl spune și Jarvis. Un PDF cu parolă se păstrează, dar nu se
@@ -388,6 +389,48 @@ exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne ai
 
 „Acte și dosare” are căutare, filtre și lista „Se pot arunca”. Pozele și
 PDF-urile actelor rămân pe Home Assistant-ul tău.
+
+### Acte din mail, adăugate singure
+
+În **Setări › Acte din mail** pui o dată adresa de mail și parola. Aplicația
+încearcă întâi logarea; dacă nu merge, îți spune de ce. Apoi citește singură
+căsuța: întâi ce e nou, apoi mailurile vechi, de la cele mai noi spre cele mai
+vechi, și pe urmă mailurile noi, la fiecare sfert de oră. Poți pune mai multe
+adrese; „De când” limitează mailurile vechi (de exemplu doar din ultimii 5 ani).
+
+- **Ce ia:** doar actele: facturi și bonuri, contracte, asigurări, bancă, taxe,
+  salariu, scrisori de la firme sau de la stat, confirmări de comandă cu sumă.
+  Sare reclamele, newsletterele, mailurile trimise, schițele, spamul, coșul și
+  mailurile de la familie și prieteni (de la adrese Gmail, GMX, WEB.DE… se uită
+  doar la cele care au în subiect cuvinte de act, ca „Rechnung” sau „Vertrag”).
+- **Unde le pune:** în partea ta digitală, „Acte din mail”, fiecare în dosarul
+  lui (Facturi, Contracte, Asigurări, Bancă, Taxe…). Un dosar care lipsește îl
+  face singur, cu numele biblioraftului tău de hârtie când se potrivește. Ce a
+  citit AI-ul (de la cine, data, suma, numărul, cât se păstrează) e pe act, ca la
+  hârtiile răsfoite.
+- **Ce păstrează:** PDF-ul așa cum a venit (sau poza bonului), plus o poză a
+  primei pagini. Un mail fără atașament devine el însuși actul, ca PDF de o
+  pagină A4. Un PDF cu parolă se păstrează, dar nu se poate citi.
+- **De verificat:** fiecare act venit singur stă pe lista „De verificat”, la
+  „Acte și dosare”. „E bine” îl scoate de pe listă, „Mută” îl duce în alt dosar,
+  „Șterge” îl pune în coș (în mail rămâne). Până te uiți, stau unde le-a pus
+  aplicația.
+- **Căsuța de mail nu se schimbă:** aplicația doar citește: nu șterge, nu mută,
+  nu marchează nimic ca citit. Dacă scoți adresa, actele aduse rămân.
+- **Doar ale tale:** le vezi doar tu, nici ceilalți din familie, nici Jarvis.
+  Parola stă doar în Home Assistant; aplicația n-o mai arată nicăieri.
+- **Gmail:** cere o „parolă de aplicație” (myaccount.google.com/apppasswords),
+  care se poate face doar cu verificarea în doi pași pornită. **GMX, WEB.DE:**
+  întâi pornești accesul IMAP (E-Mail › Einstellungen › POP3/IMAP Abruf).
+  **Outlook, Hotmail:** nu primesc parola în aplicații ca asta; trimiți de acolo
+  actele mai departe, pe altă adresă, sau le pui cu „PDF din mail”.
+- **Cât durează:** mailurile întreabă doar AI-ul de rezervă (al doilea AI Task din
+  Home Assistant), când există, de cel mult 30 de ori pe zi, câte 12 mailuri o
+  dată; cu un singur AI, de 8 ori pe zi, ca să rămână loc pentru Jarvis și poze.
+  Când AI-ul spune că și-a atins limita, citirea așteaptă o oră, sau până a doua
+  zi dimineață. Prima trecere printr-o căsuță mare poate dura câteva zile.
+- **Spațiu:** când pe discul Home Assistant-ului rămân mai puțin de 1,5 GB
+  liberi, nu mai aduce acte noi până se face loc.
 
 ## Tipuri de obiecte
 
@@ -664,3 +707,5 @@ jos pe pagina de setări a aplicației.
 Aplicația răspunde doar prin Home Assistant (cu contul tău) și prin adresa
 Tailscale (doar dispozitivele din rețeaua ta Tailscale). Nu deschide niciun
 port în rețeaua de acasă.
+Pentru „Acte din mail” se conectează ea la serverul tău de mail (IMAP, criptat,
+cu certificatul verificat) și doar citește.

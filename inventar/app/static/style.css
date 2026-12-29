@@ -650,3 +650,9 @@ input.bad{border-color:var(--warn)!important;box-shadow:0 0 0 2px color-mix(in s
 .drop-qty .chip:disabled{opacity:.4;cursor:default}
 .drop-btns{display:flex;flex-wrap:wrap;gap:8px}
 .drop-btns .btn{flex:1 1 40%}
+
+/* 1.7.0: the acts from mail waiting to be looked at */
+.rv{display:flex;flex-direction:column;gap:6px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.rv .chips{padding:0 4px}
+/* 1.7.0: a paper (an act) shows the top of its page, where it says what it is and from whom */
+.thumb.doc,.big-photo.doc{object-position:top}

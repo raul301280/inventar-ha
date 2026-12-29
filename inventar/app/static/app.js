@@ -177,7 +177,7 @@ function useSnapshot(s) {
   if (s.qr_pre != null) self.invQrPre = s.qr_pre;   // what the QR on a label holds before the code (print.js)
   Object.assign(S, { locations: s.locations, items: s.items, ai: s.ai, seasons: s.seasons, reminders: s.reminders || [],
     kinds: s.kinds || {}, conditions: s.conditions || S.conditions, people: s.people || [], profiles: s.profiles || [], meProfile: s.me || '',
-    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '', nextCodes: s.next_codes || {}, scans: s.scans || [], drop: s.drop || null, ver: s.ver || S.ver || '' });
+    trash: s.trash || [], trashDays: s.trash_days || 30, favs: s.favorites || [], shopList: s.shop_list || '', nextCodes: s.next_codes || {}, scans: s.scans || [], drop: s.drop || null, mail: s.mail || [], ver: s.ver || S.ver || '' });
 }
 // pages that open in a new tab (labels, insurance list, table) can't send the header: they get ?p=
 function pageUrl(path, q = {}) {
@@ -708,6 +708,7 @@ Object.assign(I, {
   swap: svg('<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/>'),
   table: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M3 15h18M9.5 9.5V20"/>'),
   cart: svg('<path d="M3 4h2.2l2.3 10.5h10.3L20 7.5H6.3"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/>'),
+  mail: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 6.5L12 13l8.5-6.5"/>'),
   copy: svg('<rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V5a1.5 1.5 0 0 0-1.5-1.5H5A1.5 1.5 0 0 0 3.5 5v9A1.5 1.5 0 0 0 5 15.5h3.5"/>'),
 });
 // A thing without a photo gets a drawing of what it is (a wine bottle for wine, a battery for batteries…),
@@ -797,7 +798,7 @@ function iconKey(it) {
   return find(it.name) || (it.kind === 'sport' && SPORT_ICON[it.extra?.activity]) || KIND_ICON[it.kind] || find([it.tags, it.description, it.set_name].join(' ')) || '';
 }
 function itemThumb(it) {
-  const t = thumbSrc(it) || (it.grp ? thumbSrc(twinsOf(it).find(x => thumbSrc(x)) || {}) : ''); if (t) return `<img class="thumb" src="${esc(t)}" alt="" loading="lazy">`;
+  const t = thumbSrc(it) || (it.grp ? thumbSrc(twinsOf(it).find(x => thumbSrc(x)) || {}) : ''); if (t) return `<img class="thumb${it.kind === 'act' ? ' doc' : ''}" src="${esc(t)}" alt="" loading="lazy">`;
   const k = iconKey(it), ic = ITEM_ICONS[k];
   return ic ? `<div class="thumb ic" style="--ic:${ic[0]}" data-ic="${k}">${ico(ic[1])}</div>` : `<div class="thumb">${I.box}</div>`;
 }
@@ -1043,7 +1044,7 @@ function kindFields(kind, x, scope, o) {
       return cs.length ? `<label class="f">${esc(f.label)}<select ${a}><option value="">—</option>${cs.map(c => `<option value="${esc(c.id)}" ${String(v) === String(c.id) ? 'selected' : ''}>${esc(carName(c))}</option>`).join('')}</select></label>`
         : `<div class="muted small" style="align-self:center">Adaugă mașina la „Mașini și roți”, ca s-o poți alege aici.</div>`;
     }
-    if (f.type === 'ref' || f.type === 'packs') return '';   // a link kept by the app (the invoice of a job), the boxes of a medicine: not typed here
+    if (f.type === 'ref' || f.type === 'packs' || f.type === 'obj' || f.hide) return '';   // a link kept by the app (the invoice of a job), the boxes of a medicine, 1.7.0 where a mail act came from: not typed here
     if (f.type === 'select') return `<label class="f${WIDE_SEL[kind]?.includes(f.k) ? ' wide' : ''}">${esc(f.label)}<select ${a}><option value=""></option>${f.options.map(([o, l]) => `<option value="${esc(o)}" ${v === o ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
     if (f.type === 'check') return `<label class="chk"><input type="checkbox" ${a} ${v ? 'checked' : ''}><span>${esc(f.label)}</span></label>`;
     const type = f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text';
@@ -1916,20 +1917,188 @@ function vDocs(sub) {
   let list = sub === 'vechi' ? old : docs.filter(d => !f || d.extra?.doctype === f);
   if (q && sub !== 'vechi') list = list.filter(d => norm([d.name, d.description, d.tags, d.note, d.extra?.from, d.extra?.ref, d.extra?.date].join(' ')).includes(q));
   list.sort((a, b) => String(b.extra?.date || '').localeCompare(String(a.extra?.date || '')) || b.created - a.created);
-  const folders = S.locations.filter(l => l.kind === 'folder'), types = [...new Set(docs.map(d => d.extra?.doctype).filter(Boolean))];
+  const shown = S.docAll || q ? list : list.slice(0, 60);
+  const folders = S.locations.filter(l => l.kind === 'folder' && !virtualOf(l)), digital = S.locations.filter(l => l.kind === 'folder' && virtualOf(l)).sort((a, b) => a.name.localeCompare(b.name, 'ro'));
+  const types = [...new Set(docs.map(d => d.extra?.doctype).filter(Boolean))];
   const unread = docs.filter(d => PLACEHOLDER.test(d.name)).length;
   return `<div class="row">${backBtn(sub ? '#acte' : '#')}<h2 class="grow">${sub === 'vechi' ? 'Acte care se pot arunca' : 'Acte și dosare'}</h2>${statusPill()}</div>
     ${sub === 'vechi' ? '<div class="muted small">Au trecut de timpul cât trebuie păstrate (regulile din Germania pentru persoane private). Uită-te peste ele întâi; ce are date personale merge la tocător.</div>'
     : `<div class="adds docs four"><button class="btn pri" data-act="doc-new">${I.layers}<span>Hârtii noi</span></button><button class="btn" data-act="doc-scan">${I.doc}<span>Răsfoiește</span></button><button class="btn" data-act="doc-pdf">${I.doc}<span>PDF din mail</span></button><button class="btn" data-act="doc-folder">${I.folder}<span>Dosar nou</span></button></div>
       <div class="muted small">Hârtii noi: îți spun în ce dosar merge fiecare. Răsfoiește: un dosar întreg, foaie cu foaie. PDF din mail: rămâne doar în aplicație. Dosar nou: îi scrii numele, alegi unde stă și îi tipărești eticheta.</div>
-      ${scansBanner(null)}
+      ${mailBanner()}${scansBanner(null)}
       <div class="search">${I.search}<input id="docq" type="search" placeholder="Caută: Telekom, chirie, 2024…" value="${esc(S.docQ || '')}" autocomplete="off" aria-label="Caută în acte"></div>
       ${types.length ? `<div class="chips"><button class="chip ${!f ? 'on' : ''}" data-act="doc-f" data-id="">Toate (${docs.length})</button>${types.map(t => `<button class="chip ${f === t ? 'on' : ''}" data-act="doc-f" data-id="${esc(t)}">${esc(cap(optLabel('act', 'doctype', t)))}</button>`).join('')}</div>` : ''}
       ${old.length ? `<a class="btn" href="#acte/vechi">Se pot arunca: ${old.length}</a>` : ''}
       ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}`}
-    <div class="cards">${list.map(it => itemCard(it)).join('')}</div>${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar cu „Dosar nou”. Apoi „Răsfoiește”: îl fotografiezi foaie cu foaie, iar AI-ul împarte paginile pe acte și citește de la cine e fiecare, data, suma și cât se păstrează.'}</div>`}
+    <div class="cards">${shown.map(it => itemCard(it)).join('')}</div>${list.length > shown.length ? `<button class="btn" data-act="doc-all">Arată toate (${list.length})</button>` : ''}${list.length ? '' : `<div class="muted">${docs.length ? 'Nimic găsit.' : 'Niciun act încă. Fă întâi un dosar cu „Dosar nou”. Apoi „Răsfoiește”: îl fotografiezi foaie cu foaie, iar AI-ul împarte paginile pe acte și citește de la cine e fiecare, data, suma și cât se păstrează.'}</div>`}
     ${sub === 'vechi' ? '' : `<div class="row"><div class="label grow">Dosare${folders.length ? ` <span class="muted small">${folders.length}</span>` : ''}</div><button class="chip" data-act="doc-folder">${I.plus} Dosar nou</button></div>
-      <div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}`}`;
+      <div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}
+      ${digital.length ? `<div class="label">Dosare digitale <span class="muted small">${digital.length} · doar în aplicație, nu pe raft</span></div><div class="cards">${digital.map(l => locCard(l, null, { path: false })).join('')}</div>` : ''}`}`;
+}
+// ---------------- 1.7.0: the acts that come from mail by themselves ----------------
+// The app reads the person's mailbox itself (it only reads: nothing is deleted, moved or marked as read), takes the
+// acts out of it (invoices, contracts, insurance, bank, letters) and puts each one in a folder of their digital part,
+// which only they see. A mail without a file is itself the act. Each new act waits on „De verificat”.
+const MAIL_DOMAINS = { gmail: ['gmail.com', 'googlemail.com'], gmx: ['gmx.de', 'gmx.net', 'gmx.at', 'gmx.ch', 'gmx.com', 'gmx.eu'], webde: ['web.de'],
+  yahoo: ['yahoo.com', 'yahoo.de', 'yahoo.ro', 'yahoo.co.uk', 'ymail.com', 'rocketmail.com'], outlook: ['outlook.com', 'outlook.de', 'hotmail.com', 'hotmail.de', 'live.com', 'live.de', 'msn.com'],
+  tonline: ['t-online.de', 'magenta.de'], icloud: ['icloud.com', 'me.com', 'mac.com'] };
+const mailProv = addr => { const d = String(addr || '').split('@')[1]?.trim().toLowerCase() || ''; return Object.keys(MAIL_DOMAINS).find(k => MAIL_DOMAINS[k].includes(d)) || ''; };
+const MAIL_HELP = {
+  gmail: { name: 'Gmail', steps: ['Gmail cere o „parolă de aplicație”, nu parola contului. O poți face doar dacă la contul Google e pornită „Verificarea în doi pași”.',
+    'Deschide pagina de mai jos, logat cu adresa asta de Gmail.', 'Scrie un nume, de exemplu „Inventar”, și apasă „Creează”.',
+    'Google îți arată 16 litere în patru grupuri: le copiezi aici, la „Parola de aplicație”. Spațiile nu contează.'],
+    link: ['https://myaccount.google.com/apppasswords', 'Deschide parolele de aplicație Google'] },
+  gmx: { name: 'GMX', steps: ['Pe gmx.net, în căsuța ta: E-Mail › Einstellungen › „POP3/IMAP Abruf”.', 'Bifează „POP3 und IMAP Zugriff erlauben” și apasă „Speichern”.',
+    'Aici scrii parola ta de GMX (dacă ai pornită verificarea în doi pași: o parolă de aplicație făcută acolo).'] },
+  webde: { name: 'WEB.DE', steps: ['Pe web.de, în căsuța ta: E-Mail › Einstellungen › „POP3/IMAP Abruf”.', 'Bifează „POP3 und IMAP Zugriff erlauben” și apasă „Speichern”.',
+    'Aici scrii parola ta de WEB.DE (dacă ai pornită verificarea în doi pași: o parolă de aplicație făcută acolo).'] },
+  yahoo: { name: 'Yahoo', steps: ['Yahoo cere o parolă de aplicație: în contul Yahoo, la Securitatea contului › „Generează parola aplicației”.', 'Copiezi aici parola pe care ți-o dă.'] },
+  icloud: { name: 'iCloud', steps: ['Apple cere o parolă de aplicație: pe account.apple.com, la Conectare și securitate › Parole pentru aplicații.', 'Copiezi aici parola pe care ți-o dă.'] },
+  tonline: { name: 'T-Online', steps: ['La T-Online scrii „parola de e-mail”, nu parola de login Telekom. O faci în E-Mail Center › Einstellungen › Passwörter.'] },
+  outlook: { name: 'Outlook', no: true, steps: ['Outlook și Hotmail nu mai primesc parola în aplicații ca asta (cer logarea Microsoft). Poți trimite actele de acolo mai departe, pe adresa de Gmail, sau le pui cu „PDF din mail”.'] },
+  '': { name: '', steps: ['Scrie parola de la mail. Dacă ai pornită verificarea în doi pași, fă la furnizorul tău o parolă de aplicație și scrie-o pe aceea.',
+    'Dacă nu merge, la „Mai mult” scrii serverul IMAP (îl găsești în ajutorul furnizorului, la „IMAP”).'] } };
+const MAIL_SINCE = () => { const y = new Date().getFullYear(); return [['', 'Toate mailurile, și cele vechi'], [`${y - 10}-01-01`, `Din ${y - 10} încoace`], [`${y - 5}-01-01`, `Din ${y - 5} încoace`],
+  [`${y - 2}-01-01`, `Din ${y - 2} încoace`], [`${y}-01-01`, `Din ${y}`], [todayIso(), 'Doar mailurile de azi încolo']]; };
+let mailTimer = null;
+const mailAccs = () => S.mailInfo?.accounts || S.mail || [];
+const mailAcc = id => mailAccs().find(a => String(a.id) === String(id));
+async function loadMail() {
+  if (!S.online) return;
+  try { S.mailInfo = await api('api/mail'); S.mail = S.mailInfo.accounts; if (location.hash === '#mail') bgRender(); } catch { }
+}
+const mailReview = () => S.items.filter(i => i.kind === 'act' && i.extra?.review);
+function mailState(a) {
+  if (a.error) return `<span style="color:var(--danger)">${esc(a.error)}</span>`;
+  if (!a.enabled) return 'Oprită de tine: n-o mai citesc până o pornești.';
+  if (a.busy) return 'Citesc acum…';
+  if (a.wait === 'disk') return 'Oprit: pe discul Home Assistant-ului au rămas mai puțin de 1,5 GB liberi.';
+  if (a.wait === 'busy') return 'AI-ul e aglomerat acum: mai încerc peste 20 de minute.';
+  const old = a.done ? '' : a.progress ? `Trec prin mailurile vechi: ${a.progress}% din căsuță.` : 'Încep cu mailurile vechi, de la cele mai noi spre cele mai vechi.';
+  const todo = a.todo ? ` Mai am de citit ${nr(a.todo, 'mail care poate fi act', 'mailuri care pot fi acte')}.` : '';
+  const wait = a.wait === 'ai' && (a.todo || !a.done) ? ' Pe azi am folosit cât AI am voie pentru mailuri: continui mâine dimineață.' : '';
+  return (old || (a.todo ? '' : 'La zi: mailurile noi le văd la fiecare sfert de oră.')) + todo + wait;
+}
+function mailCard(a) {
+  const nums = [a.made ? nr(a.made, 'act adus', 'acte aduse') : '', a.seen ? `${Number(a.seen).toLocaleString('ro-RO')} mailuri văzute` : '', a.last ? 'ultima dată ' + atText(a.last) : ''].filter(Boolean).join(' · ');
+  return `<div class="card col" style="cursor:default;align-items:stretch;gap:6px">
+    <div class="row" style="gap:8px">${I.mail}<b class="grow ln">${esc(a.address)}</b></div>
+    <div class="small">${mailState(a)}</div>${nums ? `<div class="muted small">${esc(nums)}</div>` : ''}
+    ${a.since ? `<div class="muted small">Doar mailurile din ${esc(fmtDate(a.since))} încoace.</div>` : ''}
+    <div class="chips"><button class="chip" data-act="mail-run" data-id="${esc(a.id)}">Verifică acum</button>
+      <button class="chip ${a.auth ? 'on' : ''}" data-act="mail-pass" data-id="${esc(a.id)}">Parolă nouă</button>
+      <button class="chip" data-act="mail-since" data-id="${esc(a.id)}">De când</button>
+      <button class="chip" data-act="mail-on" data-id="${esc(a.id)}">${a.enabled ? 'Oprește' : 'Pornește'}</button>
+      <button class="chip" data-act="mail-del" data-id="${esc(a.id)}">${I.trash} Scoate</button></div></div>`;
+}
+const MAIL_HOSTS = { gmail: 'imap.gmail.com', gmx: 'imap.gmx.net', webde: 'imap.web.de', yahoo: 'imap.mail.yahoo.com', tonline: 'secureimap.t-online.de', icloud: 'imap.mail.me.com' };
+const guessHost = addr => MAIL_HOSTS[mailProv(addr)] || (String(addr || '').includes('@') ? 'imap.' + String(addr).split('@')[1].trim().toLowerCase() : '');
+function mailForm(f, n) {
+  const prov = mailProv(f.address), h = MAIL_HELP[prov] || MAIL_HELP[''];
+  return `<details class="f" data-d="mail-add${n ? '-more' : ''}" ${n ? '' : 'open'}><summary class="label" style="cursor:pointer">${n ? 'Încă o adresă' : 'Pune adresa de mail'}</summary>
+    <div class="col" style="margin-top:8px">
+    <label class="f">Adresa de mail<input id="m-addr" type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(f.address || '')}" placeholder="nume@gmail.com"></label>
+    <div class="pg-mis small"><b>${h.name ? esc(h.name) + ': ' : ''}${h.no ? 'nu merge' : 'ce faci întâi'}</b><ol style="margin:0;padding-left:20px">${h.steps.map(t => `<li>${esc(t)}</li>`).join('')}</ol>
+      ${h.link ? `<a class="chip" href="${esc(h.link[0])}" target="_blank" rel="noopener noreferrer" style="align-self:flex-start;text-decoration:none">${esc(h.link[1])}</a>` : ''}</div>
+    ${h.no ? '' : `<label class="f">${prov === 'gmail' ? 'Parola de aplicație (16 litere)' : 'Parola'}<input id="m-pass" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+    <label class="f">De când<select id="m-since">${MAIL_SINCE().map(([v, t]) => `<option value="${esc(v)}" ${(f.since || '') === v ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+    <details class="f" data-d="mail-more"><summary class="small" style="cursor:pointer">Mai mult: serverul, utilizatorul</summary><div class="kf" style="margin-top:6px">
+      <label class="f">Serverul IMAP<input id="m-host" value="${esc(f.host || '')}" placeholder="${esc(guessHost(f.address) || 'imap.exemplu.de')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label class="f">Portul<input id="m-port" type="number" inputmode="numeric" value="${esc(f.port || '')}" placeholder="993"></label>
+      <label class="f">Utilizatorul, dacă nu e adresa<input id="m-user" value="${esc(f.user || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div></details>
+    <button type="button" class="btn pri" data-act="mail-add">${I.plus} Pune adresa</button>`}</div></details>`;
+}
+function vMail() {
+  const me = S.ingress ? S.meProfile : S.profile, accs = mailAccs(), rev = mailReview().length;
+  return `<div class="row">${backBtn('#settings')}<h2 class="grow">Acte din mail</h2>${statusPill()}</div>
+    <div class="muted small">Aplicația citește singură căsuța de mail și pune actele (facturi, contracte, asigurări, bancă, scrisori de la firme sau de la stat) în partea digitală, fiecare în dosarul lui. Sare reclamele, newsletterele și mailurile de la familie și prieteni. Un mail fără atașament devine el însuși actul, ca PDF. În căsuța de mail nu schimbă nimic: nu șterge, nu mută, nu marchează ca citit.</div>
+    ${rev ? `<a class="btn pri" href="#acte/mail">${I.check} De verificat: ${nr(rev, 'act', 'acte')}</a>` : ''}
+    ${me ? '' : '<div class="pg-mis small">Alege întâi cine ești, în Setări › Cine ești: actele din mail sunt doar ale tale.</div>'}
+    ${accs.map(mailCard).join('')}
+    ${me ? mailForm(S.mailForm || {}, accs.length) : ''}
+    <div class="muted small">${I.lock} Doar tu vezi actele din mailul tău: nici ceilalți din familie, nici Jarvis. Parola stă doar în Home Assistant-ul tău; nu se mai arată nicăieri.</div>
+    ${S.mailInfo && !S.mailInfo.ai?.spare ? '<div class="muted small">AI-ul are o singură variantă în Home Assistant, așa că mailurile iau puțin din el pe zi (ca Jarvis să aibă loc): prima trecere merge mai încet.</div>' : ''}`;
+}
+const readMailForm = () => ({ address: ($('#m-addr')?.value || '').trim(), since: $('#m-since')?.value || '', host: ($('#m-host')?.value || '').trim(),
+  port: ($('#m-port')?.value || '').trim(), user: ($('#m-user')?.value || '').trim() });
+// the help changes with the address (Gmail, GMX…); what was typed stays, the password too
+document.addEventListener('change', e => {
+  if (e.target.id !== 'm-addr' || location.hash !== '#mail') return;
+  const pw = $('#m-pass')?.value || ''; S.mailForm = readMailForm(); render();
+  const p = $('#m-pass'); if (p) { p.value = pw; if (!pw) p.focus(); }
+});
+async function mailAdd(btn) {
+  const f = readMailForm(), pw = $('#m-pass')?.value || '';
+  if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/i.test(f.address)) return toast('Scrie adresa de mail întreagă, de exemplu nume@gmail.com.');
+  if (!pw.trim()) return toast(mailProv(f.address) === 'gmail' ? 'Scrie parola de aplicație de la Google (16 litere).' : 'Scrie parola.');
+  if (!S.online) return toast('Merge doar cu semnal: încerc logarea la mail.');
+  btn.disabled = true; const t = toast('Încerc să mă loghez la mail…', 90000);
+  try {
+    const a = await api('api/mail/accounts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...f, password: pw }) });
+    t.remove(); S.mailForm = {}; await loadSnapshot(); await loadMail(); render();
+    info('Gata, logarea merge', `Încep să citesc mailurile de la ${a.address}: întâi ce e nou, apoi cele vechi, de la cele mai noi spre cele mai vechi. Actele găsite apar la „Acte și dosare”, cu lista „De verificat”. Prima trecere poate dura câteva zile.`);
+  } catch (e) { t.remove(); toast(e.message, 10000); }
+  finally { btn.disabled = false; }
+}
+async function mailCall(id, path, method, body, ok) {
+  if (!S.online) return toast('Merge doar cu semnal.');
+  try {
+    await api(`api/mail/accounts/${encodeURIComponent(id)}${path ? '/' + path : ''}`, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) });
+    await loadMail(); if (method === 'DELETE') await loadSnapshot(); render(); if (ok) toast(ok, 4000);
+  } catch (e) { toast(e.message, 8000); }
+}
+// a new password: typed in a field that hides it, sent only to Home Assistant
+function askSecret(a) {
+  return new Promise(res => {
+    const ov = document.createElement('div'); ov.className = 'voice ask'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-modal', 'true');
+    ov.innerHTML = `<form class="v-box"><label class="f"><b class="ask-q">Parola nouă pentru ${esc(a.address)}</b><input name="v" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+      <div class="ask-text">${a.provider === 'gmail' ? 'La Gmail: o parolă de aplicație nouă (myaccount.google.com/apppasswords).' : 'Parola de la mail (sau parola de aplicație).'}</div>
+      <div class="grid2"><button type="button" class="btn" data-c="no">Renunță</button><button class="btn pri">Încearcă</button></div></form>`;
+    const end = v => { ov.remove(); off(); res(v); };
+    const off = onLeave(() => end(null));
+    ov.querySelector('form').onsubmit = e => { e.preventDefault(); end(ov.querySelector('input').value || null); };
+    ov.addEventListener('click', e => { if (e.target === ov || e.target.closest('[data-c=no]')) end(null); });
+    document.body.append(ov); ov.querySelector('input').focus();
+  });
+}
+// on „Acte și dosare”: what waits to be looked at, and how the reading goes
+function mailBanner() {
+  const accs = S.mail || [], rev = mailReview().length;
+  if (!accs.length) return `<a class="sugg" href="#mail" style="text-decoration:none;color:inherit"><b>${I.mail} Acte din mail, adăugate singure</b><span class="small">Pui adresa de mail o dată, iar aplicația ia singură facturile, contractele și scrisorile din ea, fiecare în dosarul lui.</span></a>`;
+  const busy = accs.find(a => !a.done && a.enabled && !a.error), bad = accs.find(a => a.error);
+  return `<div class="sugg"><b>${I.mail} Acte din mail</b>${rev ? `<a class="btn pri" href="#acte/mail">${I.check} De verificat: ${nr(rev, 'act', 'acte')}</a>` : ''}
+    <span class="small">${bad ? `<span style="color:var(--danger)">${esc(bad.address)}: ${esc(bad.error)}</span>` : busy ? `Trec prin mailurile vechi (${esc(busy.address)}): ${busy.progress || 0}%.` : 'La zi.'} <a href="#mail">Setări</a></span></div>`;
+}
+const mailNote = it => { const m = it.extra?.mail; return m ? [m.subj ? `„${m.subj}”` : '', m.from ? 'de la ' + m.from : '', m.date ? fmtDate(m.date) : ''].filter(Boolean).join(' · ') : ''; };
+function vReview() {
+  const list = mailReview().sort((a, b) => String(b.extra?.mail?.date || '').localeCompare(String(a.extra?.mail?.date || '')) || b.created - a.created);
+  const shown = S.reviewAll ? list : list.slice(0, 60);
+  return `<div class="row">${backBtn('#acte')}<h2 class="grow">De verificat</h2>${statusPill()}</div>
+    <div class="muted small">Actele venite singure din mail. Uită-te la nume și la dosar: „E bine” îl scoate de pe listă, „Mută” îl duce în alt dosar, „Șterge” îl pune în coș (în mail rămâne). Când ai timp; până atunci stau unde le-a pus aplicația.</div>
+    ${list.length > 1 ? `<button class="btn" data-act="mr-all">${I.check} Toate sunt bune (${list.length})</button>` : ''}
+    <div class="col" style="gap:10px">${shown.map(it => `<div class="rv">${itemCard(it)}${mailNote(it) ? `<div class="muted small ln" style="padding:0 6px">${I.mail} ${esc(mailNote(it))}</div>` : ''}
+      <div class="chips"><button class="chip on" data-act="mr-ok" data-id="${esc(it.id)}">${I.check} E bine</button><button class="chip" data-act="mr-move" data-id="${esc(it.id)}">${I.move} Mută</button><button class="chip" data-act="mr-del" data-id="${esc(it.id)}">${I.trash} Șterge</button></div></div>`).join('')}</div>
+    ${list.length > shown.length ? `<button class="btn" data-act="mr-more">Arată toate (${list.length})</button>` : ''}
+    ${list.length ? '' : `<div class="muted">Nimic de verificat.${(S.mail || []).length ? '' : ' Actele vin singure după ce pui adresa de mail, în Setări › Acte din mail.'}</div>`}`;
+}
+async function reviewAll() {
+  const ids = mailReview().map(i => i.id).filter(i => !String(i).startsWith('tmp-'));
+  if (!ids.length) return;
+  if (!S.online) return toast('Merge doar cu semnal.');
+  if (!await sure(`Toate cele ${ids.length} acte sunt bune?`, 'Da, toate', { text: 'Le scot de pe lista „De verificat”. Rămân în dosarele în care sunt.' })) return;
+  try {
+    const r = await api('api/mail/reviewed', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    await loadSnapshot(); render(); toast(`Gata: ${nr(r.n, 'act verificat', 'acte verificate')}`);
+  } catch (e) { toast(e.message); }
+}
+// on the page of an act that came from mail: where from, the mail itself, and „E bine” while it waits to be looked at
+function mailBlock(it) {
+  const m = it.extra?.mail; if (!m) return '';
+  return `<div class="pg-mis small" style="background:var(--card2, var(--warnbg))"><b>${I.mail} Venit singur din mail${m.addr ? ': ' + esc(m.addr) : ''}</b>
+    <span>${esc([m.from ? 'De la ' + m.from : '', m.date ? fmtDate(m.date) : ''].filter(Boolean).join(', '))}${m.subj ? `<br>„${esc(m.subj)}”` : ''}</span>
+    <span class="muted">${m.file ? 'Atașamentul: ' + esc(m.file) : 'Mailul n-avea atașament: actul e chiar textul lui, ca PDF.'}</span>
+    ${it.extra?.review ? `<div class="row pg-acts"><span class="grow">De verificat: sunt bune numele și dosarul?</span><button class="chip on" data-act="mr-ok" data-id="${esc(it.id)}">${I.check} E bine</button><button class="chip" data-act="mr-move" data-id="${esc(it.id)}">${I.move} Mută</button></div>` : ''}</div>
+    ${m.link ? `<a class="btn" href="${esc(m.link)}" target="_blank" rel="noopener noreferrer">${I.mail}<span>Deschide mailul în Gmail</span></a>` : ''}`;
 }
 // things by condition: spare parts, missing something, to repair, broken
 function vStates() {
@@ -2309,7 +2478,7 @@ function gallery(it) {
   const cur = Math.min(S.galIdx?.[it.id] || 0, Math.max(0, list.length - 1)), sel = list[cur];
   const src = p => p.url || 'photos/' + p.file, small = p => p.url || 'photos/' + (p.thumb || p.file);
   const real = !String(it.id).startsWith('tmp-');
-  return `<div class="gal">${sel ? `<img class="big-photo" data-pv="${esc(it.id)}" src="${esc(src(sel))}" alt="Poza ${cur + 1} din ${list.length}" title="Atinge ca s-o vezi mare">` : ''}
+  return `<div class="gal">${sel ? `<img class="big-photo${it.kind === 'act' ? ' doc' : ''}" data-pv="${esc(it.id)}" src="${esc(src(sel))}" alt="Poza ${cur + 1} din ${list.length}" title="Atinge ca s-o vezi mare">` : ''}
     ${list.length > 1 ? `<div class="gal-row">${list.map((p, i) => `<button class="gal-t ${i === cur ? 'on' : ''}" data-act="gal" data-id="${esc(it.id)}" data-i="${i}" aria-label="Poza ${i + 1}"><img src="${esc(small(p))}" alt=""></button>`).join('')}</div>` : ''}
     <div class="row" style="flex-wrap:wrap;gap:8px"><button class="chip" data-act="i-photo" data-id="${esc(it.id)}">${list.length ? '+ Încă o poză' : '+ Poză'}</button>
     ${sel && sel.id > 0 && real ? `<button class="chip" data-act="i-photo-main" data-id="${esc(it.id)}" data-pid="${sel.id}">Fă-o principală</button>` : ''}
@@ -2373,7 +2542,7 @@ function vItem(id) {
 function actBlock(it) {
   const filed = isDocPlace(loc(it.location_id)), d = hasTo(it) ? toLine(it, filed ? '' : 'sort') : null;
   const go = d && !filed ? `<button class="chip" data-act="pg-go" data-id="${esc(it.id)}">${it.extra?.digital ? 'Pune-l acolo' : 'L-am pus acolo'}</button>` : '';
-  return `${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}
+  return `${mailBlock(it)}${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}
     ${(it.file || it.photo) && !String(it.id).startsWith('tmp-') ? `<button class="btn" data-act="pr-act" data-id="${esc(it.id)}">${I.print}<span>Tipărește</span></button>` : ''}
     ${d ? `<div class="pg-mis"><div class="small">${d.html}</div><div class="row pg-acts">${go}${d.btns}</div></div>` : ''}`;
 }
@@ -3947,6 +4116,7 @@ function vSettings() {
     <div class="grid2"><a class="btn" href="${esc(pageUrl('labels'))}" target="_blank">Etichete pe foi A4</a><a class="btn" href="${esc(pageUrl('insurance'))}" target="_blank">Listă pentru asigurare</a>
       <a class="btn" href="${esc(pageUrl('export.csv'))}" download>Tabel pentru Excel</a><a class="btn" href="#notify">Mementouri pe telefon</a></div>
     <a class="btn" href="#predare">${I.pin} Lucruri lăsate de alții${dropWaiting().length ? ` (${dropWaiting().length} de pus la loc)` : ''}</a>
+    <a class="btn" href="#mail">${I.mail} Acte din mail${(S.mail || []).length ? ` (${nr(S.mail.length, 'adresă', 'adrese')})` : ''}</a>
     ${qrSettings(seg)}
     ${standalone() || onTailnet() ? '' : '<a class="btn" href="#phone">Pe telefon, și fără semnal</a>'}
     <div class="muted small" style="text-align:center">Inventar${S.ver ? ' ' + esc(S.ver) : ''}</div>`;
@@ -3977,7 +4147,7 @@ async function saveQr(mode) {
 // A form with unsaved changes is not redrawn by updates from the background (sync, signal coming and going):
 // they would put back the saved values over what was just typed or chosen. The next own action redraws it.
 let dirty = null;
-const FORM_VIEW = /^#(item\/|new$|car-edit\/|notify$|place\/|product\/|task\/)/;
+const FORM_VIEW = /^#(item\/|new$|car-edit\/|notify$|place\/|product\/|task\/|mail$)/;
 ['input', 'change'].forEach(ev => document.addEventListener(ev, e => {
   if (e.target.matches?.('input,select,textarea') && e.target.closest('#view') && FORM_VIEW.test(location.hash)) dirty = location.hash;
 }, true));
@@ -3988,6 +4158,7 @@ function render() {
   dirty = null;
   const h = location.hash; let html;
   if (h === '#phone' && !phoneTimer) phoneTimer = setInterval(() => { if (location.hash === '#phone') loadPhone(); else { clearInterval(phoneTimer); phoneTimer = null; } }, 4000);
+  if (h === '#mail' && !mailTimer) { loadMail(); mailTimer = setInterval(() => { if (location.hash === '#mail') loadMail(); else { clearInterval(mailTimer); mailTimer = null; } }, 6000); }
   if (h.startsWith('#cod/')) { const c = decodeURIComponent(h.slice(5)); history.replaceState(null, '', '#'); routeSeen = ''; openRoute('/cod/' + c); html = vHome(); }
   else if (h.startsWith('#loc/')) html = vLoc(decodeURIComponent(h.slice(5)));
   else if (h.startsWith('#item/')) html = vItem(decodeURIComponent(h.slice(6)));
@@ -4013,6 +4184,8 @@ function render() {
   else if (h.startsWith('#front/')) html = vFront(decodeURIComponent(h.slice(7)));
   else if (h.startsWith('#task/')) { const [c, t] = h.slice(6).split('/'); html = vTask(decodeURIComponent(c), t === 'idee' ? 'idee' : 'problema'); }
   else if (h === '#acte' || h === '#acte/vechi') html = vDocs(h === '#acte/vechi' ? 'vechi' : '');
+  else if (h === '#acte/mail') html = vReview();
+  else if (h === '#mail') html = vMail();
   else if (h.startsWith('#pagini/')) html = vPages(decodeURIComponent(h.slice(8)));
   else if (h === '#stari') html = vStates();
   else if (h === '#doclink') html = vDocLink();
@@ -5419,7 +5592,7 @@ async function saveItemForm(id, kind) {
     kind: k, extra: { ...refsOf(itemOf(id), k), ...readKind('i'), facts: $('#view [data-fact]') ? readFacts() : itemOf(id)?.extra?.facts }, ...readCommon('i') } });
 }
 // the fields of a kind that the form does not show (the invoice linked to a job), as they are now
-const refsOf = (it, k) => Object.fromEntries((S.kinds[k]?.fields || []).filter(f => (f.type === 'ref' || f.type === 'packs') && it?.extra?.[f.k] != null).map(f => [f.k, it.extra[f.k]]));
+const refsOf = (it, k) => Object.fromEntries((S.kinds[k]?.fields || []).filter(f => (f.type === 'ref' || f.type === 'packs' || f.type === 'obj') && it?.extra?.[f.k] != null).map(f => [f.k, it.extra[f.k]]));
 async function tripDone(k, id) {
   if (k === 'item') { const it = S.items.find(x => String(x.id) === String(id)); if (!it) return; await enqueue({ t: 'patch', id, data: { location_id: it.trip_to, trip_to: null, out_note: '' } }); toast(`${it.name}: mutat în ${pathOf(it.location_id)}`); }
   else { const l = loc(id); if (!l) return; await enqueue({ t: 'loc', data: { id: l.id, parent_id: l.trip_to, trip_to: null } }); toast(`${l.code || l.name}: mutată în ${pathOf(l.parent_id)}`); }
@@ -5762,11 +5935,32 @@ document.addEventListener('click', async e => {
     case 'add-place': { const k = el.dataset.k;
       if (k === 'cupboard' || k === 'shelf') newPlace(S.site, '', null, '#places', k); else placeNew(k); break; }
     case 'p-spot': { const p = S.pending; if (!p?.target) break; const t = await askSpot(p.target); if (S.pending === p) { p.target = t; render(); } break; }
-    case 'doc-scan': { const fs = S.locations.filter(l => l.kind === 'folder').map(l => String(l.id));
+    case 'doc-scan': { const fs = S.locations.filter(l => l.kind === 'folder' && !virtualOf(l)).map(l => String(l.id));
       if (!fs.length) { folderNew({ why: 'Ca să răsfoiești, fă întâi dosarul.' }); break; }
       const lid = await pickPlace({ title: 'Ce dosar răsfoiești?', prefer: fs }); if (lid == null) break;
       location.hash = '#loc/' + lid; scanPages(lid, ''); break; }
     case 'doc-pdf': pdfAdd(null); break;
+    case 'doc-all': S.docAll = true; render(); break;
+    case 'mr-more': S.reviewAll = true; render(); break;
+    case 'mr-ok': { const it = itemOf(id); if (!it) break; const x = { ...(it.extra || {}) }; delete x.review;
+      await enqueue({ t: 'patch', id: it.id, data: { extra: x } }); toast('Bun: l-am scos de pe lista „De verificat”'); break; }
+    case 'mr-move': { const it = itemOf(id); if (!it) break;
+      const fs = S.locations.filter(l => l.kind === 'folder' && virtualOf(l)).map(l => String(l.id));
+      const lid = await pickPlace({ title: 'În ce dosar îl pui?', prefer: fs, containersOnly: true }); if (lid == null) break;
+      const x = { ...(it.extra || {}) }; delete x.review; delete x.to;
+      await enqueue({ t: 'patch', id: it.id, data: { location_id: lid, extra: x } }); toast(`Mutat în „${placeTitle(loc(lid))}”`); break; }
+    case 'mr-del': { const it = itemOf(id); if (!it) break; await delItem(it, 'Șters din aplicație (în mail rămâne). Stă 30 de zile în coș.'); break; }
+    case 'mr-all': await reviewAll(); break;
+    case 'mail-add': await mailAdd(el); break;
+    case 'mail-run': await mailCall(id, 'run', 'POST', null, 'Mă uit acum în căsuță.'); break;
+    case 'mail-on': { const a = mailAcc(id); if (a) await mailCall(id, '', 'PATCH', { enabled: !a.enabled }, a.enabled ? 'Oprit: nu mai citesc adresa asta până o pornești.' : 'Pornit.'); break; }
+    case 'mail-pass': { const a = mailAcc(id); if (!a) break; const pw = await askSecret(a); if (pw) await mailCall(id, '', 'PATCH', { password: pw }, 'Parola merge. Continui de unde rămăsesem.'); break; }
+    case 'mail-since': { const a = mailAcc(id); if (!a) break;
+      const v = await choose('De când citesc mailurile?', MAIL_SINCE().map(([v, t]) => [v || 'all', t]), 'Cu o dată nouă mă uit iar prin toată căsuța. Actele aduse deja rămân și nu vin de două ori.'); if (v == null) break;
+      await mailCall(id, '', 'PATCH', { since: v === 'all' ? '' : v }, 'Bun. Mă uit iar prin căsuță, cu data nouă.'); break; }
+    case 'mail-del': { const a = mailAcc(id); if (!a) break;
+      if (!await sure(`Nu mai citesc ${a.address}?`, 'Da, scoate-o', { text: 'Actele aduse până acum rămân în aplicație. În căsuța de mail nu se schimbă nimic.', danger: true })) break;
+      await mailCall(id, '', 'DELETE', null, 'Scoasă. Actele aduse rămân.'); break; }
     case 'pg-retry': { el.disabled = true; try { await api(`api/scans/${encodeURIComponent(id)}/read`, { method: 'POST' }); await loadSnapshot(); } catch (e) { toast(e.message); } render(); break; }
     case 'pg-done': {
       const sc = (S.scans || []).find(x => x.b === id); if (sc) sc.seen = true;

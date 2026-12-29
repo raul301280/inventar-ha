@@ -131,6 +131,11 @@ class AI:
     def available(self):
         return bool(self.gemini_key) if self.backend == "gemini" else bool(HA_TOKEN)
 
+    @property
+    def has_spare(self):
+        """1.7.0: whether there is a backup AI for the work that can wait (known after the first question)."""
+        return self.backend == "gemini" or bool(self._others)
+
     async def _targets(self):
         """The AI from the options first, then the backups: the other AI tasks of Home Assistant (e.g. a second
         Google AI Task with another model) or, with an API key, other Gemini models."""
@@ -149,15 +154,19 @@ class AI:
                 pass
         return [self.entity] + self._others
 
-    async def ask(self, prompt: str, images: list[bytes]):
+    async def ask(self, prompt: str, images: list[bytes], spare: bool = False):
         """The model's answer as JSON. When the AI is busy (or Home Assistant is restarting) it waits a little and
         tries again, then tries the backups, before it gives up. An answer that is not JSON is asked for once more.
-        An AI that cannot answer at all (a model no longer offered, no access, no credit) hands over to the next one."""
+        An AI that cannot answer at all (a model no longer offered, no access, no credit) hands over to the next one.
+        1.7.0, spare: work that can wait (the acts from mail) goes only to the backups, when there are any, so that it
+        never uses up the main AI's daily limit, which Jarvis and the photos need."""
         busy, failed, tries = None, [], 0
         targets = await self._targets()
+        if spare and len(targets) > 1:
+            targets = targets[1:]
         for n, target in enumerate(targets):
             unusable = False
-            for wait in TRIES if n == 0 else TRIES[:2]:
+            for wait in TRIES if n == 0 and not spare else TRIES[:2]:
                 if wait:
                     await asyncio.sleep(wait)
                 tries += 1
@@ -271,9 +280,18 @@ def boxes_context(locations, items, path_of, conditions_of=None, only_site=None,
         if it["location_id"] and not it.get("out_note") and it.get("kind") != "lucrare":   # a car job is not a thing
             by_loc.setdefault(it["location_id"], []).append(f"#{it['id']} {it['name']}" if with_ids else it["name"])
     locs = {l["id"]: l for l in locations}
+
+    def virtual(l):   # 1.7.0: a place only in the app (the acts from mail): nothing can be put in it
+        n = 0
+        while l and n < 40:
+            if (l.get("extra") or {}).get("virtual"):
+                return True
+            l, n = locs.get(l.get("parent_id")), n + 1
+        return False
+
     lines = []
     for l in locations:
-        if l["kind"] == "site":
+        if l["kind"] == "site" or virtual(l):
             continue
         if only_site and site_of and (site_of(l["id"]) or {}).get("id") != only_site:
             continue
@@ -621,6 +639,32 @@ Pentru prima pagină a fiecărui act scrie în "doc" ce e actul, citit de pe toa
 Ce nu se vede clar lași gol; nu inventa.
 Răspunde DOAR cu JSON:
 {{"pages": [{{"p": 1, "new": true, "blank": false, "dup": false, "doc": {{"name": "", "doctype": "", "from": "", "date": "", "amount": null, "ref": "", "keep": "", "expires": "", "cancel_by": "", "description": "", "tags": [], "car": null, "folder": null, "new_folder": ""}}}}, {{"p": 2, "new": false}}]}}"""
+
+# 1.7.0: mails read from the person's own mailbox: which of them are acts to keep, what each act is, where it goes
+MAIL = """Ești arhivarul casei. Mai jos sunt {n} mailuri din căsuța de mail a cuiva, cu textul lor și cu începutul atașamentelor PDF.
+Omul vrea să păstreze în aplicație ACTELE care îi vin pe mail, cum ar păstra hârtiile într-un biblioraft; restul nu-l interesează.
+Act = ce s-ar păstra pe hârtie: factură sau bon (și de la magazine online, cu suma), contract, schimbarea sau rezilierea unui contract, asigurare (poliță, scrisoare de la asigurare), bancă și credite (extras de cont, scrisori despre cont, card sau credit, cu sume), taxe și impozite (Finanzamt, ELSTER, Kfz-Steuer), salariu, pensie, Krankenkasse, medical (facturi, rezultate), scrisori de la firme sau de la stat (Rundfunkbeitrag, primărie, Jobcenter, Ausländerbehörde), garanție, confirmarea unei comenzi sau a unei rezervări, cu suma plătită.
+Nu e act: reclame, oferte, reduceri, newslettere, sondaje, „coletul e pe drum”, coduri de logare, resetarea parolei, alerte de securitate, notificări de la rețele sociale, invitații în calendar, mailuri de la familie sau prieteni, conversații.
+Un mail care doar anunță o factură („Ihre Rechnung ist online”) e act dacă scrie în el datele ei (suma, luna sau numărul); altfel nu.
+{pics}La fiecare mail:
+- "act": true dacă e în el cel puțin un act; false altfel (și nimic altceva la el);
+- "docs": actele din el, câte unul pe rând. "file": numărul atașamentului care e actul (1, 2…), sau 0 când actul e chiar textul mailului (n-are atașament, sau atașamentul e altceva). Condițiile generale (AGB), formularele de retragere (Widerruf), broșurile și logourile NU sunt acte. Două facturi în două PDF-uri sunt două acte;
+- la fiecare act:
+  - "name": scurt, cum l-ar căuta omul: ce e, de la cine, luna și anul („Factură Telekom noiembrie 2026”, „Poliță Allianz 2027”, „Scrisoare Finanzamt martie 2025”);
+  - "doctype": {doctypes};
+  - "from": firma sau instituția (Telekom, Finanzamt, Allianz), nu adresa de mail;
+  - "date": data actului (dacă nu scrie, a mailului), YYYY-MM-DD; "amount": suma de plată sau totalul, în €, ca număr, sau null;
+  - "ref": numărul facturii, al contractului sau de client, sau "";
+  - "keep": cât se păstrează în Germania: 2 (bonuri, garanții, facturi de la meșteri), 3 (extrase, chirie, utilități), 4 (taxe, salariu, medicale), 10 (credite, renovări mari, pensie), "mereu" (certificate, diplome, acte de proprietate, moștenire);
+  - "expires": până când e valabil (contract, asigurare), YYYY-MM-DD, sau ""; "cancel_by": până când trebuie reziliat sau prelungit, dacă scrie, sau "";
+  - "description": o propoziție despre ce e;
+  - "tags": 4-8 cuvinte de căutare, în română și germană;
+{car}{folders}Nu copia date personale (nume de persoane, adrese, IBAN, numere de asigurare, parole, coduri) în nume, descriere sau cuvinte.
+Ce nu e clar lași gol; nu inventa.
+Răspunde DOAR cu JSON, cu câte un rând pentru fiecare mail, în ordine:
+{{"mails": [{{"m": 1, "act": true, "docs": [{{"file": 1, "name": "", "doctype": "", "from": "", "date": "", "amount": null, "ref": "", "keep": "", "expires": "", "cancel_by": "", "description": "", "tags": [], "car": null, "folder": null, "new_folder": ""}}]}}, {{"m": 2, "act": false}}]}}
+
+{mails}"""
 
 # 1.5.10: several photos of the same thing, and what is read on its label or rating plate
 LABEL_FACTS = ('Ce citești clar pe o etichetă sau pe plăcuța cu date și nu are câmp la tipul lui (model, număr de serie, putere, '
