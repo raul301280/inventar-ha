@@ -1340,8 +1340,15 @@ async def read_files(batch, acts, docs, info, cars, by_id):
             continue
         here = folder_of(it["location_id"], by_id) if it.get("location_id") else None
         info = info_near(all_info, it.get("location_id"), by_id)   # 1.5.17
+        root = virtual_root(it.get("location_id"), by_id) if it.get("location_id") else None
         where = "Sunt paginile unui singur act venit pe mail (un PDF); scrie \"doc\" doar la poza 1, celelalte sunt \"new\": false."
-        if here:
+        if here is None and root and info:   # 1.7.1: the digital part has its folders: one of them, never a new one
+            rule = ("Dosarele părții digitale (doar în aplicație) și ce e în ele:\n" + folder_lines(info) + "\n"
+                    "Alege OBLIGATORIU unul dintre ele: \"folder\" = id-ul lui, după numele dosarului chiar dacă e gol "
+                    "(orice asigurare → Asigurări; mașina, auto, finanțarea sau service-ul mașinii → Mașină; programe, "
+                    "abonamente, cumpărături → Facturi; impozite, ELSTER, Finanzamt → Impozite). Nu inventa dosare: dacă "
+                    "nu se potrivește niciunul, alege dosarul „Altele”. \"new_folder\": null.\n")
+        elif here:
             where += f" E pus în dosarul „{by_id[here]['name']}”."
             others = folder_lines(info, skip=here)
             rule = ("Celelalte dosare și ce e în ele:\n" + others + "\n"
@@ -1363,9 +1370,8 @@ async def read_files(batch, acts, docs, info, cars, by_id):
         scan_doc(it, doc, info, here, "" if here else "sort", car_ids)
         new = db.item(it["id"])
         to = (new.get("extra") or {}).get("to")
-        root = virtual_root(it.get("location_id"), by_id) if it.get("location_id") else None
         if here is None and root and isinstance(to, str) and to.startswith("new:"):   # 1.7.0: digital: the folder is made
-            to = mail_folder(root, to[4:], binder_names(all_info, by_id))
+            to = near_folder(to[4:], info) or mail_folder(root, to[4:], binder_names(all_info, by_id))   # 1.7.1: one he has first
             info[to] = {"id": to, "name": to, "path": "", "n": 0, "from": [], "types": [], "full": False, "next": None}
         if here is None and isinstance(to, int) and to in info and not info[to]["full"]:   # a folder with room: there now
             x = dict(new["extra"])
@@ -1794,6 +1800,41 @@ def mail_root(pid: str) -> int:
             return l["id"]
     return db.save_location({"parent_id": None, "kind": "zone", "name": MAIL_ROOT, "profile": pid,
                              "extra": {"virtual": True, "private": True, "mail": True}})
+
+
+FOLDER_WORDS = {   # 1.7.1: a folder the AI would make, and the one he already has for it
+    "masin": ["auto", "kfz", "pkw", "fahrzeug", "masin", "vehicul", "leasing", "zeilinger", "zeitler", "tuv", "itp"],
+    "asigur": ["asigur", "versicher", "huk", "allianz", "police"],
+    "banc": ["banc", "bank", "konto", "cont ", "credit", "kredit", "finant", "sparkasse", "paypal"],
+    "factur": ["factur", "rechnung", "software", "abonament", "abo", "cumpar", "comand", "bestell", "amazon", "steam"],
+    "contract": ["contract", "vertrag", "kundig"],
+    "impozit": ["impozit", "steuer", "elster", "finanzamt", "anaf", "taxe"],
+    "salari": ["salari", "lohn", "gehalt", "fluturas", "adeverinta de venit"],
+    "medical": ["medic", "arzt", "kranken", "spital", "reteta", "aok", "tk "],
+    "garant": ["garant", "gewahr", "warranty"],
+    "locuint": ["locuint", "wohnung", "miete", "chirie", "nebenkost", "strom", "gas", "utilit", "casa"],
+    "scoal": ["scoal", "schule", "school", "ausbild", "universit", "curs"],
+}
+
+
+def near_folder(name: str, info: dict):
+    """1.7.1: the folder of the digital part that a new name means: „Asigurări Auto” → Asigurări, „Mașini” → Mașină,
+    „Software” → Facturi, otherwise „Altele”. None when the part has no folders yet."""
+    if not info:
+        return None
+    want = _fold(name)
+    folders = sorted(info.values(), key=lambda f: f["n"], reverse=True)
+    for f in folders:   # the same name, or one in the other („Asigurări auto” has „Asigurări”)
+        fn = re.sub(r"\s*\(.*?\)|\s+\d+$", "", _fold(f["name"])).strip()
+        if fn and (fn in want or want in fn or fn[:5] == want[:5]):
+            return series_end(f["id"], info)
+    for stem, words in FOLDER_WORDS.items():
+        if any(w in want + " " for w in words):
+            f = next((f for f in folders if _fold(f["name"]).startswith(stem)), None)
+            if f:
+                return series_end(f["id"], info)
+    f = next((f for f in folders if _fold(f["name"]).startswith("altele")), None)
+    return series_end(f["id"], info) if f else None
 
 
 def mail_folder(root: int, name: str, binders=()) -> int:

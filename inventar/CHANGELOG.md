@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.1
+
+- **Actele din mail în dosarele tale:** când partea digitală are deja dosare,
+  AI-ul alege doar dintre ele (și unul gol, după nume), nu mai inventează
+  dosare noi. Un nume nou pe care tot l-ar da merge în dosarul care îl
+  cuprinde: „Asigurări Auto” în Asigurări, „Mașini” sau „Auto” în Mașină,
+  „Software” în Facturi, altfel în „Altele”.
+
 ## 1.7.0
 
 - **Actele din mail vin singure:** în Setări › Acte din mail pui o dată adresa de
