@@ -192,8 +192,8 @@ def shared_with(pid: str) -> set:
 
 def scope(pid: str = ""):
     """What one person sees: everyone's places (Comun), their own, and the places of people who share theirs, except
-    their private places (1.7.0: the acts from their mail). pid '' = only what everybody sees (Jarvis, the label sheet
-    of nobody in particular)."""
+    their private places (1.7.0: the acts from their mail) and the acts from their mail wherever they are (1.7.3), unless
+    they let them be seen. pid '' = only what everybody sees (Jarvis, the label sheet of nobody in particular)."""
     locs = db.locations()
     by_id = {l["id"]: l for l in locs}
     shared = shared_with(pid)
@@ -214,8 +214,41 @@ def scope(pid: str = ""):
             continue
         if not l["space"] or l["space"] == pid or l["space"] in shared:
             ok.add(l["id"])
-    items = [i for i in db.items() if not i["location_id"] or i["location_id"] in ok]
+    # 1.7.3: an act that came from someone's mail, wherever it was put: only theirs, unless they let those who see their
+    # places see them too (Setări › Acte din mail); never Jarvis
+    accs = {a["id"]: a["profile"] for a in db.mail_accounts()}
+    opened = {o for o in shared if mail_shared(o)} if pid else set()
+
+    def hidden(i):
+        if not is_mail_act(i):
+            return False
+        o = mail_owner(i, accs, by_id[i["location_id"]]["space"] if i["location_id"] in by_id else "")
+        return not o or (o != pid and o not in opened)
+
+    items = [i for i in db.items() if (not i["location_id"] or i["location_id"] in ok) and not hidden(i)]
     return [l for l in locs if l["id"] in ok], items, by_id
+
+
+def is_mail_act(it) -> bool:
+    """1.7.3: an act brought by the mail reading (Setări › Acte din mail)."""
+    return it.get("kind") == "act" and isinstance((it.get("extra") or {}).get("mail"), dict)
+
+
+def mail_shared(pid: str) -> bool:
+    """1.7.3: whether the person lets those who see their places see the acts from their mail too (Setări › Acte din
+    mail). Off at first: only theirs."""
+    return bool(pid) and bool(db.setting("mail_share:" + pid))
+
+
+def mail_owner(it, accs=None, place: str = "") -> str:
+    """1.7.3: whose mailbox an act came from: kept on it (extra.mail.who); for one brought before 1.7.3, the person of
+    its address; else whose place it is in. '' = nobody known."""
+    m = (it.get("extra") or {}).get("mail") or {}
+    if m.get("who"):
+        return m["who"]
+    if accs is None:
+        accs = {a["id"]: a["profile"] for a in db.mail_accounts()}
+    return accs.get(m.get("acc")) or place
 
 
 def save_photo(raw: bytes, side: int = 1600) -> tuple[str, str]:
@@ -552,17 +585,23 @@ async def restock_check(iids):
 
 # ---------------- 1.5: the bin ----------------
 
-def space_of(lid) -> str:
+def space_of(lid, it=None) -> str:
     """Whose place it is in ('' = Comun): the first place above it that belongs to someone; with „#” after it when
-    the place is private (1.7.0): then only that person sees it in the bin."""
+    the place is private (1.7.0), or when it is an act from their mail that only they see (1.7.3, it = the act, or the
+    person whose acts from mail are in a place deleted with them): then only that person sees it in the bin."""
     by_id = {l["id"]: l for l in db.locations()}
-    seen, start = set(), lid
+    seen, start, p = set(), lid, ""
     while lid and lid in by_id and lid not in seen:
         seen.add(lid)
         if by_id[lid].get("profile"):
-            return by_id[lid]["profile"] + ("#" if is_private(start, by_id) else "")
+            p = by_id[lid]["profile"]
+            break
         lid = by_id[lid]["parent_id"]
-    return ""
+    private = bool(p) and is_private(start, by_id)
+    o = mail_owner(it, place=p) if isinstance(it, dict) and is_mail_act(it) else (it if isinstance(it, str) else "")
+    if o:   # 1.7.3: an act from mail (or a place with such acts in it): whose mailbox it came from
+        return o + ("#" if private or not mail_shared(o) else "")
+    return p + ("#" if private else "")
 
 
 def unlink_photos(files):
@@ -879,7 +918,18 @@ def api_delete_location(lid: int, request: Request, contents: str = "none", key:
     l = db.location(lid)
     key = re.sub(r"[^\w-]", "", key)[:64] or uuid.uuid4().hex
     title = f"{l.get('code') or ''} {l['name']}".strip() if l["kind"] == "box" else l["name"]
-    db.delete_location(lid, contents, by=who(request), key=key, title=title, space=space_of(lid))
+    under, kids = {lid}, {}
+    for x in db.locations():
+        kids.setdefault(x.get("parent_id"), []).append(x["id"])
+    todo = [lid]
+    while todo and contents == "all":   # with everything inside
+        for k in kids.get(todo.pop(), []):
+            if k not in under:
+                under.add(k)
+                todo.append(k)
+    held = next((mail_owner(i) for i in db.items() if i.get("location_id") in under and is_mail_act(i)), None)
+    # 1.7.3: acts from someone's mail go with it: the bin entry is theirs, as the acts were
+    db.delete_location(lid, contents, by=who(request), key=key, title=title, space=space_of(lid, held or None))
     changed()
     return {**snapshot(pid), "key": key}
 
@@ -1183,7 +1233,31 @@ def info_near(info, lid, by_id):
     mail, not the binders on the shelf), or only the real binders for a paper photographed. So a PDF from mail never
     lands in a binder, nor in somebody else's mail."""
     root = virtual_root(lid, by_id) if lid else None
-    return {k: v for k, v in info.items() if virtual_root(k, by_id) == root}
+    if root is None:
+        return {k: v for k, v in info.items() if virtual_root(k, by_id) is None}
+    part = digital_part(lid, by_id)   # 1.7.3: a person's part, also when several stand in one place only in the app
+    return {k: v for k, v in info.items() if virtual_root(k, by_id) is not None and is_under(k, part, by_id)}
+
+
+def digital_part(lid, by_id):
+    """1.7.3: the part of the digital world something is in: itself, or the first place above it, that is not a folder
+    (a person's „Acte” with their folders, also when the parts of several people stand in one place only in the app)."""
+    x, n = by_id.get(lid), 0
+    while x and n < 40:
+        if x.get("kind") != "folder":
+            return x["id"]
+        x, n = by_id.get(x.get("parent_id")), n + 1
+    return None
+
+
+def is_under(lid, top, by_id) -> bool:
+    """1.7.3: whether lid is top or is somewhere inside it."""
+    x, n = by_id.get(lid), 0
+    while x and n < 40:
+        if x["id"] == top:
+            return True
+        x, n = by_id.get(x.get("parent_id")), n + 1
+    return False
 
 
 def folder_lines(info, skip=None):
@@ -1341,6 +1415,7 @@ async def read_files(batch, acts, docs, info, cars, by_id):
         here = folder_of(it["location_id"], by_id) if it.get("location_id") else None
         info = info_near(all_info, it.get("location_id"), by_id)   # 1.5.17
         root = virtual_root(it.get("location_id"), by_id) if it.get("location_id") else None
+        part = digital_part(it["location_id"], by_id) if root else None   # 1.7.3: the person's part of it
         where = "Sunt paginile unui singur act venit pe mail (un PDF); scrie \"doc\" doar la poza 1, celelalte sunt \"new\": false."
         if here is None and root and info:   # 1.7.1: the digital part has its folders: one of them, never a new one
             rule = ("Dosarele părții digitale (doar în aplicație) și ce e în ele:\n" + folder_lines(info) + "\n"
@@ -1371,10 +1446,13 @@ async def read_files(batch, acts, docs, info, cars, by_id):
         new = db.item(it["id"])
         to = (new.get("extra") or {}).get("to")
         if here is None and root and isinstance(to, str) and to.startswith("new:"):   # 1.7.0: digital: the folder is made
-            mine = {f["id"]: {"id": f["id"], "name": f["name"], "n": 0, "next": None} for f in db.locations()
-                    if f["kind"] == "folder" and virtual_root(f["id"], {l["id"]: l for l in db.locations()}) == root}
-            to = near_folder(to[4:], info or mine) or mail_folder(root, to[4:], binder_names(all_info, by_id))   # 1.7.1: one he has first
-            info[to] = {"id": to, "name": to, "path": "", "n": 0, "from": [], "types": [], "full": False, "next": None}
+            now = {l["id"]: l for l in db.locations()}
+            mine = {f["id"]: {"id": f["id"], "name": f["name"], "n": 0, "next": None} for f in now.values()
+                    if f["kind"] == "folder" and is_under(f["id"], part, now)}
+            to = (near_folder(to[4:], info or mine, (new.get("extra") or {}).get("from"))   # 1.7.1: one he has first
+                  or mail_folder(part, to[4:], binder_names(all_info, by_id)))
+            if to not in info:   # 1.7.3: only a folder just made is new here
+                info[to] = {"id": to, "name": to, "path": "", "n": 0, "from": [], "types": [], "full": False, "next": None}
         if here is None and isinstance(to, int) and to in info and not info[to]["full"]:   # a folder with room: there now
             x = dict(new["extra"])
             x.pop("to", None)
@@ -1796,16 +1874,37 @@ def same_file(sha: str, pid: str):
 
 
 def mail_root(pid: str) -> int:
-    """The person's place for the acts from their mail, made the first time: only in the app, and only theirs."""
-    for l in db.locations():
-        if l.get("profile") == pid and not l.get("parent_id") and (l.get("extra") or {}).get("mail"):
-            return l["id"]
+    """The person's place for the acts from their mail: their digital part (1.7.3: the one they already have, only in
+    the app, so the acts go in their own folders: one with folders, theirs before one of everybody, named after them
+    when each person has one, with the most folders, made by them before the „Acte din mail” the app made), else one
+    made the first time: only in the app, and only theirs."""
+    locs = db.locations()
+    by_id = {l["id"]: l for l in locs}
+
+    def whose(l):
+        seen = set()
+        while l and l["id"] not in seen:
+            seen.add(l["id"])
+            if l.get("profile"):
+                return l["profile"]
+            l = by_id.get(l.get("parent_id"))
+        return ""
+
+    parts = [l for l in locs if l["kind"] != "folder" and virtual_root(l["id"], by_id) is not None and whose(l) in (pid, "")]
+    if parts:
+        n = Counter(digital_part(f["id"], by_id) for f in locs if f["kind"] == "folder" and virtual_root(f["id"], by_id))
+        me = next((_fold(p["name"]).split()[0] for p in db.profiles() if p["id"] == pid and _fold(p["name"]).split()), "")
+        own = lambda l: not (by_id[virtual_root(l["id"], by_id)].get("extra") or {}).get("mail")   # not made by the app
+        named = lambda l: len(me) > 2 and re.search(r"\b" + re.escape(me) + r"\b", _fold(l["name"])) is not None
+        best = max(parts, key=lambda l: (own(l) and n[l["id"]] > 0, whose(l) == pid, named(l), n[l["id"]], own(l), -l["id"]))
+        if n[best["id"]] or whose(best) == pid:
+            return best["id"]
     return db.save_location({"parent_id": None, "kind": "zone", "name": MAIL_ROOT, "profile": pid,
                              "extra": {"virtual": True, "private": True, "mail": True}})
 
 
 FOLDER_WORDS = {   # 1.7.1: a folder the AI would make, and the one he already has for it
-    "masin": ["auto", "kfz", "pkw", "fahrzeug", "masin", "vehicul", "leasing", "zeilinger", "zeitler", "tuv", "itp"],
+    "masin": ["auto", "kfz", "pkw", "fahrzeug", "masin", "vehicul", "leasing", "tuv", "itp"],
     "asigur": ["asigur", "versicher", "huk", "allianz", "police"],
     "banc": ["banc", "bank", "konto", "cont ", "credit", "kredit", "finant", "sparkasse", "paypal"],
     "factur": ["factur", "rechnung", "software", "abonament", "abo", "cumpar", "comand", "bestell", "amazon", "steam"],
@@ -1819,24 +1918,49 @@ FOLDER_WORDS = {   # 1.7.1: a folder the AI would make, and the one he already h
 }
 
 
-def near_folder(name: str, info: dict):
+def near_folder(name: str, info: dict, sender: str = "", last: bool = True):
     """1.7.1: the folder of the digital part that a new name means: „Asigurări Auto” → Asigurări, „Mașini” → Mașină,
-    „Software” → Facturi, otherwise „Altele”. None when the part has no folders yet."""
+    „Software” → Facturi; 1.7.3: else the one where the acts of the same sender already are; otherwise „Altele”
+    (last=False: None). None when the part has no folders yet."""
     if not info:
         return None
     want = _fold(name)
-    folders = sorted(info.values(), key=lambda f: f["n"], reverse=True)
-    for f in folders:   # the same name, or one in the other („Asigurări auto” has „Asigurări”)
+    folders = sorted(info.values(), key=lambda f: f.get("n") or 0, reverse=True)
+    for f in folders if want else []:   # the same name, or one in the other („Asigurări auto” has „Asigurări”)
         fn = re.sub(r"\s*\(.*?\)|\s+\d+$", "", _fold(f["name"])).strip()
-        if fn and (fn in want or want in fn or fn[:5] == want[:5]):
+        if fn and (fn in want or (len(want) > 2 and want in fn) or fn[:5] == want[:5]):
             return series_end(f["id"], info)
-    for stem, words in FOLDER_WORDS.items():
+    for stem, words in FOLDER_WORDS.items() if want else []:
         if any(w in want + " " for w in words):
             f = next((f for f in folders if _fold(f["name"]).startswith(stem)), None)
             if f:
                 return series_end(f["id"], info)
+    who = _fold(sender)
+    if len(who) > 2:   # 1.7.3: where his acts from the same sender are
+        for f in folders:
+            if any(_fold(k) == who or (len(who) > 4 and (who in _fold(k) or _fold(k) in who)) for k, _ in f.get("from") or []):
+                return series_end(f["id"], info)
+    if not last:
+        return None
     f = next((f for f in folders if _fold(f["name"]).startswith("altele")), None)
     return series_end(f["id"], info) if f else None
+
+
+def digital_dest(root: int, info: dict, to, x: dict, binders=()) -> int:
+    """1.7.3: the folder of a person's digital part for an act from their mail. The folder the AI chose; otherwise, when
+    the part has its folders, one of them, as for the PDFs put there by hand (1.7.1): the one the new name means, where
+    the acts of the same sender are, the one for its kind, „Altele”. A folder is made only when none fits and there is
+    no „Altele” (a part that is only beginning)."""
+    if isinstance(to, int) and to in info:
+        return to
+    name = to[4:] if isinstance(to, str) and to.startswith("new:") else ""
+    kind = DOC_FOLDERS.get(x.get("doctype") or "", "Altele")
+    if info:
+        f = ((near_folder(name, info, last=False) if name else None) or near_folder("", info, x.get("from"), last=False)
+             or near_folder(kind, info, last=False) or near_folder("", info))
+        if f:
+            return f
+    return mail_folder(root, name or kind, binders)
 
 
 def mail_folder(root: int, name: str, binders=()) -> int:
@@ -1848,7 +1972,7 @@ def mail_folder(root: int, name: str, binders=()) -> int:
     name = next((b for b in binders if _fold(b) == want), name)
     by_id = {l["id"]: l for l in db.locations()}
     for l in by_id.values():
-        if l["kind"] == "folder" and virtual_root(l["id"], by_id) == root and _fold(l["name"]) == want:
+        if l["kind"] == "folder" and is_under(l["id"], root, by_id) and _fold(l["name"]) == want:
             return l["id"]
     return db.save_location({"parent_id": root, "kind": "folder", "name": name})
 
@@ -2056,15 +2180,16 @@ def mail_prompt(a: dict, mails: list) -> tuple:
     binders = binder_names(all_info, by_id)
     cars = [l for l in locs if l["kind"] == "car"]
     doctypes = "/".join(o[0] for o in next(f for f in kinds_mod.KINDS["act"]["fields"] if f["k"] == "doctype")["options"])
-    if info:
-        folders = ("Dosarele digitale de acum (doar în aplicație) și ce e în ele:\n" + folder_lines(info) + "\n"
-                   "Alege dosarul în care ar sta actul, după cine l-a trimis și ce fel de act e, ca actele care sunt deja acolo: "
-                   "\"folder\" = id-ul lui. Dacă niciunul nu se potrivește, \"folder\": null și \"new_folder\" = numele unui dosar nou.\n")
+    if info:   # 1.7.3: as for the PDFs put there by hand (1.7.1): one of the folders the part has, never a new one
+        folders = ("Dosarele părții digitale (doar în aplicație) și ce e în ele:\n" + folder_lines(info) + "\n"
+                   "Alege OBLIGATORIU unul dintre ele: \"folder\" = id-ul lui, după cine a trimis actul și ce fel de act e, ca "
+                   "actele care sunt deja acolo, sau după numele dosarului, chiar dacă e gol. Nu inventa dosare: dacă nu se "
+                   "potrivește niciunul, alege dosarul „Altele”, dacă există. \"new_folder\": \"\".\n")
     else:
-        folders = "\"folder\": null; \"new_folder\" = numele dosarului în care ar merge.\n"
-    folders += ("Un dosar nou are un nume scurt și general, după felul actului, nu după firmă: " + ", ".join(FOLDER_NAMES)
-                + (f". Omul are bibliorafturi de hârtie cu numele: {', '.join(binders)}; când unul se potrivește, folosește exact "
-                   "numele lui" if binders else "") + ".\n")
+        folders = ("\"folder\": null; \"new_folder\" = numele dosarului în care ar merge: un nume scurt și general, după "
+                   "felul actului, nu după firmă: " + ", ".join(FOLDER_NAMES)
+                   + (f". Omul are bibliorafturi de hârtie cu numele: {', '.join(binders)}; când unul se potrivește, folosește "
+                      "exact numele lui" if binders else "") + ".\n")
     images = []
     blocks = [mail_block(k, m, images) for k, (_, m) in enumerate(mails, 1)]
     pics = (f"Pozele ({len(images)}) sunt primele pagini ale unor PDF-uri scanate, fără text; la fiecare scrie care e.\n"
@@ -2103,7 +2228,7 @@ def mail_act(a: dict, row: dict, m: dict, att, doc: dict, gmail: bool):
     root = mail_root(pid)
     when = dt.datetime.fromtimestamp(m.get("date") or row.get("date") or time.time()).date().isoformat()
     extra = {"digital": True, "review": True,
-             "mail": {"acc": a["id"], "addr": a["address"], "from": m["from_name"] or m["from"], "subj": m["subject"], "date": when,
+             "mail": {"acc": a["id"], "who": pid, "addr": a["address"], "from": m["from_name"] or m["from"], "subj": m["subject"], "date": when,
                       "link": mail_mod.gmail_link(a["address"], m["msgid"]) if gmail else "",
                       "file": att["name"] if att is not None else ""}}
     iid = db.save_item(clean_item({"name": PAGE_NAME, "kind": "act", "qty": 1, "location_id": root, "tags": "", "description": "",
@@ -2118,11 +2243,7 @@ def mail_act(a: dict, row: dict, m: dict, att, doc: dict, gmail: bool):
     it = db.item(iid)
     x = dict(it.get("extra") or {})
     to = x.pop("to", None)
-    if isinstance(to, int) and to in info:
-        dest = to
-    else:
-        name = to[4:] if isinstance(to, str) and to.startswith("new:") else DOC_FOLDERS.get(x.get("doctype") or "", "Altele")
-        dest = mail_folder(root, name, binder_names(all_info, by_id))
+    dest = digital_dest(root, info, to, x, binder_names(all_info, by_id))   # 1.7.3: in the folders the part has
     upd = {"id": iid, "location_id": dest, "extra": x}
     if it["name"] == PAGE_NAME:   # the AI gave no name: the mail's subject
         upd["name"] = short_text(m["subject"], 100) or "Act din mail"
@@ -2331,7 +2452,19 @@ def api_mail(request: Request):
     pid = viewer(request)
     review = sum(1 for i in scope(pid)[1] if i.get("kind") == "act" and (i.get("extra") or {}).get("review")) if pid else 0
     return {"me": pid, "accounts": [mail_public(a) for a in db.mail_accounts(pid)] if pid else [], "review": review,
-            "ai": {"day": mail_day_cap(), "left": mail_budget(), "spare": ai.has_spare}}
+            "share": mail_shared(pid), "ai": {"day": mail_day_cap(), "left": mail_budget(), "spare": ai.has_spare}}
+
+
+@app.post("/api/mail/share")
+async def api_mail_share(request: Request):
+    """1.7.3: whether those who see the person's places see the acts from their mail too (never Jarvis)."""
+    pid = viewer(request)
+    if not pid:
+        raise HTTPException(403, "Deschide aplicația cu contul tău din Home Assistant: actele din mail sunt doar ale tale.")
+    d = await request.json()
+    db.set_setting("mail_share:" + pid, bool(d.get("share")))
+    changed()
+    return {"share": mail_shared(pid)}
 
 
 @app.post("/api/mail/accounts")
@@ -2426,9 +2559,13 @@ async def api_mail_patch(aid: int, request: Request):
 @app.delete("/api/mail/accounts/{aid}")
 def api_mail_delete(aid: int, request: Request):
     """The address is no longer read; the acts it brought stay."""
-    mail_owned(request, aid)
+    a = mail_owned(request, aid)
     if aid in _mail_busy:
         raise HTTPException(409, "Tocmai citesc mailurile de la adresa asta. Mai încearcă peste un minut.")
+    for it in db.items():   # 1.7.3: its acts stay whose they were, wherever they were put
+        m = (it.get("extra") or {}).get("mail")
+        if is_mail_act(it) and m.get("acc") == aid and not m.get("who"):
+            db.save_item({"id": it["id"], "extra": {**it["extra"], "mail": {**m, "who": a["profile"]}}}, by="Mail")
     db.delete_mail_account(aid)
     changed()
     return {"ok": True}
@@ -2504,6 +2641,8 @@ async def api_patch_item(iid: int, request: Request):
     d["id"] = iid
     old = db.item(iid)
     clean_item(d, old)
+    if old and is_mail_act(old) and isinstance(d.get("extra"), dict):   # 1.7.3: where it came from (whose mail) stays
+        d["extra"]["mail"] = old["extra"]["mail"]
     db.save_item(d, by=who(request))
     if old and d.get("learn") and d.get("location_id") and old["location_id"] != d["location_id"]:
         # a move right after filing is a correction of where it should go
@@ -2536,7 +2675,7 @@ async def api_delete_item(iid: int, request: Request, key: str = "", why: str = 
     it = db.item(iid)
     if it:
         db.delete_item(iid, by=who(request), key=re.sub(r"[^\w-]", "", key)[:64] or None, title=it["name"],
-                       space=space_of(it.get("location_id")), trash=why not in ("merge", "undo"))
+                       space=space_of(it.get("location_id"), it), trash=why not in ("merge", "undo"))
         later(restock_check([iid]))
         changed()
     return {"ok": True}
@@ -3421,7 +3560,7 @@ def drop_put(it: dict, lid: int, how: str = "apart", like_id=None, by: str = "")
             upd["out_note"] = ""
         if len(upd) > 1:
             db.save_item(upd, by=by)
-        db.delete_item(it["id"], by=by, title=it["name"], space=space_of(it.get("location_id")), trash=how == "back")
+        db.delete_item(it["id"], by=by, title=it["name"], space=space_of(it.get("location_id"), it), trash=how == "back")
         later(restock_check([like["id"]]))
         return like["id"]
     db.save_item({"id": it["id"], "location_id": lid, "out_note": ""}, by=by)

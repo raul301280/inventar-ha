@@ -2016,7 +2016,8 @@ function vMail() {
     ${me ? '' : '<div class="pg-mis small">Alege întâi cine ești, în Setări › Cine ești: actele din mail sunt doar ale tale.</div>'}
     ${accs.map(mailCard).join('')}
     ${me ? mailForm(S.mailForm || {}, accs.length) : ''}
-    <div class="muted small">${I.lock} Doar tu vezi actele din mailul tău: nici ceilalți din familie, nici Jarvis. Parola stă doar în Home Assistant-ul tău; nu se mai arată nicăieri.</div>
+    ${me ? `<label class="chk"><input type="checkbox" data-act="mail-share" ${S.mailInfo?.share ? 'checked' : ''}><span>Le văd și cei care îmi văd locurile</span></label>` : ''}
+    <div class="muted small">${I.lock} ${S.mailInfo?.share ? 'Actele din mailul tău le văd și cei care îți văd locurile (Setări › „Familia vede și locurile mele”, fără cei de la „Cine NU le vede”). Jarvis nu le spune.' : 'Doar tu vezi actele din mailul tău, chiar și în dosarele pe care le vede familia: nici ceilalți, nici Jarvis.'} Parola stă doar în Home Assistant-ul tău; nu se mai arată nicăieri.</div>
     ${S.mailInfo && !S.mailInfo.ai?.spare ? '<div class="muted small">AI-ul are o singură variantă în Home Assistant, așa că mailurile iau puțin din el pe zi (ca Jarvis să aibă loc): prima trecere merge mai încet.</div>' : ''}`;
 }
 const readMailForm = () => ({ address: ($('#m-addr')?.value || '').trim(), since: $('#m-since')?.value || '', host: ($('#m-host')?.value || '').trim(),
@@ -5576,6 +5577,11 @@ document.addEventListener('change', e => {
   if (t.id === 'pf-parent' && S.placeDraft) { readPlaceForm(); render(); }
   if (a === 'fe-kind' && S.front) { const f = S.front.cols[+t.dataset.c]?.[+t.dataset.r]; if (f) { feRead(); f.kind = t.value; render(); } }
   if (t.dataset.fe && S.front) render();   // the drawing shows the new number
+  if (a === 'mail-share') {   // 1.7.3: the acts from my mail, seen also by those who see my places
+    api('api/mail/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ share: t.checked }) })
+      .then(async () => { await loadMail(); await loadSnapshot(); render(); toast(t.checked ? 'Actele din mail le văd acum și cei care îți văd locurile' : 'Actele din mail le vezi doar tu'); })
+      .catch(err => { t.checked = !t.checked; toast(err.status ? err.message : 'Merge doar cu semnal'); });
+  }
   if (a === 'share') {
     api('api/profiles/share', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ share: t.checked }) })
       .then(s => { useSnapshot(s); toast(t.checked ? 'Familia vede acum și locurile tale' : 'Locurile tale le vezi doar tu'); render(); })

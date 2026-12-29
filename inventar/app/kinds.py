@@ -689,7 +689,7 @@ def clean(kind, extra):
     return kind, out
 
 
-OBJ_KEYS = {"acc": 0, "addr": 200, "from": 200, "subj": 300, "date": 20, "link": 700, "file": 160}
+OBJ_KEYS = {"acc": 0, "who": 64, "addr": 200, "from": 200, "subj": 300, "date": 20, "link": 700, "file": 160}
 
 
 def clean_obj(v) -> dict:

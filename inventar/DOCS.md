@@ -365,7 +365,7 @@ exemplu un extras de bancă între facturi) are „Mută-l” și „Rămâne ai
 - **Dosar mutat:** „Mută” pe pagina dosarului (de exemplu în Keller, într-o
   cutie). Locul de unde a plecat spune 90 de zile „Mutate de aici: … → …”.
 - **PDF din mail:** „PDF din mail” la „Acte și dosare” (merge în partea ta
-  digitală, „Acte din mail”) sau în „⋯ Mai mult” al unui dosar (merge în dosarul
+  digitală, în dosarele ei) sau în „⋯ Mai mult” al unui dosar (merge în dosarul
   acela): alegi PDF-urile salvate din mail (sau poze), unul sau mai multe.
   PDF-ul se păstrează („Deschide PDF-ul”), paginile lui devin pozele actului, iar
   AI-ul îl pune singur în dosarul lui. Actul e marcat „doar în aplicație”, fără
@@ -403,9 +403,14 @@ adrese; „De când” limitează mailurile vechi (de exemplu doar din ultimii 5
   Sare reclamele, newsletterele, mailurile trimise, schițele, spamul, coșul și
   mailurile de la familie și prieteni (de la adrese Gmail, GMX, WEB.DE… se uită
   doar la cele care au în subiect cuvinte de act, ca „Rechnung” sau „Vertrag”).
-- **Unde le pune:** în partea ta digitală, „Acte din mail”, fiecare în dosarul
-  lui (Facturi, Contracte, Asigurări, Bancă, Taxe…). Un dosar care lipsește îl
-  face singur, cu numele biblioraftului tău de hârtie când se potrivește. Ce a
+- **Unde le pune:** în partea ta digitală (locul tău „doar în aplicație”; dacă
+  ai câte o parte pentru fiecare om, cea cu numele tău; dacă nu ai niciuna, o
+  face, „Acte din mail”), fiecare în dosarul lui. Când partea
+  digitală are deja dosare, alege doar dintre ele: un nume nou merge în dosarul
+  care îl cuprinde („Asigurări auto” în Asigurări), apoi unde sunt actele de la
+  același expeditor, apoi în „Altele”. Dosare noi face doar cât timp nu are
+  niciunul (Facturi, Contracte, Asigurări…), cu numele biblioraftului tău de
+  hârtie când se potrivește. Ce a
   citit AI-ul (de la cine, data, suma, numărul, cât se păstrează) e pe act, ca la
   hârtiile răsfoite.
 - **Ce păstrează:** PDF-ul așa cum a venit (sau poza bonului), plus o poză a
@@ -417,7 +422,10 @@ adrese; „De când” limitează mailurile vechi (de exemplu doar din ultimii 5
   aplicația.
 - **Căsuța de mail nu se schimbă:** aplicația doar citește: nu șterge, nu mută,
   nu marchează nimic ca citit. Dacă scoți adresa, actele aduse rămân.
-- **Doar ale tale:** le vezi doar tu, nici ceilalți din familie, nici Jarvis.
+- **Doar ale tale:** le vezi doar tu, și în dosarele pe care le vede familia,
+  oriunde le muți și după ce scoți adresa; nici ceilalți, nici Jarvis. Dacă vrei să le vadă și cei care îți văd locurile,
+  bifezi „Le văd și cei care îmi văd locurile” în Setări › Acte din mail (Jarvis
+  tot nu le spune).
   Parola stă doar în Home Assistant; aplicația n-o mai arată nicăieri.
 - **Gmail:** cere o „parolă de aplicație” (myaccount.google.com/apppasswords),
   care se poate face doar cu verificarea în doi pași pornită. **GMX, WEB.DE:**

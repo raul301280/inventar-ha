@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.3
+
+- **Mailurile aduse singure merg în dosarele tale:** actele din mail ajung în
+  partea ta digitală de acum, nu într-un loc nou și nici în „Acte din mail” făcut
+  de aplicație înainte. Dacă ai câte o parte pentru fiecare om, merg în cea cu
+  numele tău. Aleg doar dintre dosarele ei, ca PDF-urile puse de mână: un nume
+  nou merge în dosarul care îl cuprinde, apoi unde sunt actele de la același
+  expeditor, apoi în „Altele”. Dosare noi se fac doar cât timp partea ta nu are
+  niciunul.
+- **Partea fiecăruia:** și un PDF pus de mână vede doar dosarele părții în care
+  îl pui, nu și pe ale celorlalți din același loc digital.
+- **Tot doar ale tale:** actele aduse din mail le vezi doar tu, și în dosarele pe
+  care le vede familia, oriunde le muți (și într-un biblioraft comun), și după ce
+  scoți adresa. În coș le vezi tot doar tu. În Setări › Acte din mail poți bifa
+  „Le văd și cei care îmi văd locurile”. Jarvis nu le spune.
+- **După expeditor:** un PDF nou de la cineva de la care ai deja acte merge lângă
+  ele, când AI-ul nu știe dosarul.
+
 ## 1.7.2
 
 - **Actele din mail:** dosarele părții digitale se văd la citire și când locurile
