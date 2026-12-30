@@ -234,6 +234,7 @@ let flushing = false, flushMore = false;
 async function flush() {
   if (flushing) { flushMore = true; return; }   // added while sending: send it right after
   flushing = true; flushMore = false;
+  let dups = 0;
   try {
     const idmap = (await idb.get('idmap')) || {};
     const fix = v => (typeof v === 'string' && v.startsWith('tmp-') && idmap[v]) ? idmap[v] : v;
@@ -253,6 +254,7 @@ async function flush() {
       } else if (op.t === 'file') {   // 1.5.9: a PDF from mail
         const fd = new FormData(); fd.append('data', JSON.stringify(d)); fd.append('file', op.blob, d.filename || 'act.pdf');
         const r = await api('api/acts/file', { method: 'POST', body: fd }); idmap['tmp-' + d.client_id] = r.id;
+        if (r.dup) dups += 1;   // 1.7.7: the same act was already in the app (the same file, or the same words in another one)
       } else if (op.t === 'patch') {
         const id = fix(op.id); if (String(id).startsWith('tmp-')) continue;
         await api('api/items/' + id, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(d) });
@@ -302,6 +304,7 @@ async function flush() {
     if (m && idmap[m[2]] && (m[1] === 'loc' || m[1] === 'front')) location.hash = `#${m[1]}/${idmap[m[2]]}`;
     else if (m && m[1] === 'item') { const it = S.items.find(i => 'tmp-' + i.client_id === m[2]); if (it) location.hash = '#item/' + it.id; }
     bgRender();
+    if (dups) toast(dups === 1 ? 'Un act îl aveai deja (același conținut): nu l-am pus a doua oară.' : `${nr(dups, 'act', 'acte')} le aveai deja (același conținut): nu le-am pus a doua oară.`, 6000);
   } catch (e) { console.error('flush', e); if (!e.status) setOnline(false); else toast('Sincronizare: ' + e.message); }
   finally {
     flushing = false; S.queue = (await idb.qAll()).length;
@@ -1709,13 +1712,8 @@ function selectActs(lid) {
       if (c === 'del') {
         if (!await sure(ids.length === 1 ? 'Ștergi actul ales?' : `Ștergi ${ids.length} acte?`, 'Șterge', { danger: true, text: BIN_TEXT })) return;
         end(null);
-        const keys = [];
-        for (const x of ids) { const it = itemOf(x); if (!it) continue; const key = binKey(); keys.push({ key, copy: JSON.parse(JSON.stringify(it)) }); await enqueue({ t: 'del', id: it.id, key }, () => { }); }
-        render();
-        toastAction(keys.length === 1 ? 'Șters. Stă 30 de zile în coșul de gunoi.' : `Șterse: ${keys.length}. Stau 30 de zile în coșul de gunoi.`, 'Anulează', async () => {
-          for (const k of keys) await enqueue({ t: 'undo', key: k.key, copy: k.copy });
-          toast('Puse la loc');
-        });
+        const its = ids.map(itemOf).filter(Boolean);
+        await delMany(its, its.length === 1 ? `Șters: „${shortName(its[0].name)}”. Stă 30 de zile în coșul de gunoi.` : `Șterse: ${its.length}. Stau 30 de zile în coșul de gunoi.`);
       }
     });
     document.body.append(ov); count();
@@ -1974,7 +1972,7 @@ function vDocs(sub) {
   return `<div class="row">${backBtn(sub ? '#acte' : '#')}<h2 class="grow">Acte și dosare</h2>${statusPill()}</div>
     <div class="adds docs four"><button class="btn pri" data-act="doc-new">${I.layers}<span>Hârtii noi</span></button><button class="btn" data-act="doc-scan">${I.doc}<span>Răsfoiește</span></button><button class="btn" data-act="doc-pdf">${I.doc}<span>PDF din mail</span></button><button class="btn" data-act="doc-folder">${I.folder}<span>Dosar nou</span></button></div>
       <div class="muted small">Hârtii noi: îți spun în ce dosar merge fiecare. Răsfoiește: un dosar întreg, foaie cu foaie. PDF din mail: rămâne doar în aplicație. Dosar nou: îi scrii numele, alegi unde stă și îi tipărești eticheta.</div>
-      ${mailBanner()}${scansBanner(null)}
+      ${mailBanner()}${scansBanner(null)}${dupBanner()}
       <div class="search">${I.search}<input id="docq" type="search" placeholder="Caută: Telekom, chirie, 2024…" value="${esc(S.docQ || '')}" autocomplete="off" aria-label="Caută în acte"></div>
       ${types.length ? `<div class="chips"><button class="chip ${!f ? 'on' : ''}" data-act="doc-f" data-id="">Toate (${docs.length})</button>${types.map(t => `<button class="chip ${f === t ? 'on' : ''}" data-act="doc-f" data-id="${esc(t)}">${esc(cap(optLabel('act', 'doctype', t)))}</button>`).join('')}</div>` : ''}
       ${unread ? `<div class="muted small">${unread} încă necitite de AI.</div>` : ''}
@@ -1984,6 +1982,80 @@ function vDocs(sub) {
       <div class="cards">${folders.map(l => locCard(l)).join('')}</div>${folders.length ? '' : '<div class="muted small">Niciun dosar încă.</div>'}
       ${digital.length ? `<div class="label">Dosare digitale <span class="muted small">${digital.length} · doar în aplicație, nu pe raft</span></div><div class="cards">${digital.map(l => locCard(l, null, { path: false })).join('')}</div>` : ''}`;
 }
+// ---------------- 1.7.7: the same act put in more than once ----------------
+// The server reads what each act holds (its words page by page, the pictures in it) and says which ones are the same.
+// The name and the sender do not count: two acts from the same sender with other data inside are two acts. Nothing is
+// deleted by itself: the person chooses which one stays; the others go to the bin.
+const DUP_WHY = { file: 'Același fișier.', text: 'Același text, pagină cu pagină.', pics: 'Aceleași pagini scanate, aceleași poze.',
+  textpics: 'Același text, dar cu alte poze în el (o semnătură, o ștampilă?): uită-te la ele.',
+  data: 'N-au text de comparat (sunt scanate), dar AI-ul a citit pe ele același expeditor, aceeași dată și același număr sau sumă: uită-te la ele.' };
+let dupTimer = null;
+async function loadDupes(force) {
+  if (!S.online || S.dupLoading) return;
+  if (!force && S.dupes && Date.now() - S.dupes.at < (S.dupes.busy ? 5000 : 90000)) return;
+  S.dupLoading = true;
+  const before = JSON.stringify(S.dupes?.groups || null);
+  try { S.dupes = { ...(await api('api/acts/dupes')), at: Date.now() }; }
+  catch (e) { if (!S.dupes) S.dupes = { groups: [], busy: false, at: Date.now(), error: e.message }; }
+  finally { S.dupLoading = false; }
+  if (/^#(acte|item\/)/.test(location.hash) && (JSON.stringify(S.dupes.groups) !== before || location.hash.startsWith('#acte/dubluri'))) bgRender();
+}
+// while the server still reads acts, „Acte la fel” asks again now and then
+function dupPoll() {
+  if (dupTimer) return;
+  dupTimer = setTimeout(() => { dupTimer = null; if (location.hash.startsWith('#acte/dubluri')) loadDupes(true); }, 5000);
+}
+// the groups as they are now: an act deleted meanwhile is left out, a group of one is no group
+const dupGroups = () => (S.dupes?.groups || []).map(g => ({ ...g, ids: g.ids.filter(x => itemOf(x)) })).filter(g => g.ids.length > 1);
+const dupOf = id => dupGroups().find(g => g.ids.some(x => String(x) === String(id)));
+function dupBanner() {
+  loadDupes();
+  const gs = dupGroups(), n = gs.reduce((s, g) => s + g.ids.length - 1, 0);
+  if (!gs.length) return '';
+  return `<a class="sugg" href="#acte/dubluri" style="text-decoration:none;color:inherit"><b>${I.layers} Acte puse de mai multe ori: ${nr(gs.length, 'act', 'acte')}</b>
+    <span class="small">${nr(n, 'copie în plus', 'copii în plus')}. Le-am comparat după ce scrie în ele, nu după nume sau expeditor. Alegi tu ce păstrezi.</span></a>`;
+}
+function vDupes(focus) {
+  loadDupes();
+  const d = S.dupes, all = dupGroups();
+  const list = focus ? all.filter(g => g.ids.some(x => String(x) === String(focus))) : all;
+  const sureGs = all.filter(g => g.sure), extra = sureGs.reduce((s, g) => s + g.ids.length - 1, 0);
+  if (d?.busy) dupPoll();
+  return `<div class="row">${backBtn(focus && itemOf(focus) ? '#item/' + esc(focus) : '#acte')}<h2 class="grow">Acte la fel</h2>${statusPill()}</div>
+    <div class="muted small">Actele puse de mai multe ori. Le compar după ce scrie în ele, pagină cu pagină, nu după nume sau după cine le-a trimis: două acte de la același expeditor, cu alte date înăuntru, rămân amândouă. „Păstrez acesta” le pune pe celelalte în coș (stau 30 de zile, le poți pune la loc). „Nu sunt la fel” nu mi le mai arată.</div>
+    ${d?.busy ? `<div class="muted small">Mai citesc ce scrie în acte: ${d.done} din ${d.total}. Lista se completează singură.</div>` : ''}
+    ${!focus && sureGs.length > 1 ? `<button class="btn" data-act="dup-all">${I.check}<span>Păstrez câte unul la cele sigure (${sureGs.length}): ${nr(extra, 'copie merge', 'copii merg')} în coș</span></button>` : ''}
+    ${list.map(dupGroup).join('')}
+    ${list.length ? '' : `<div class="muted">${!d ? (S.online ? 'Caut…' : 'Merge doar cu semnal: le compară Home Assistant.') : d.busy ? 'Încă nimic la fel.' : 'Niciun act pus de mai multe ori.'}</div>`}
+    ${focus && all.length > list.length ? `<a class="btn" href="#acte/dubluri">Toate actele la fel (${all.length})</a>` : ''}`;
+}
+function dupGroup(g) {
+  const its = g.ids.map(itemOf).filter(Boolean);
+  return `<div class="dupg"><div class="row" style="gap:8px;align-items:center"><b class="grow">${g.sure ? `${I.check} Sigur la fel` : 'Par la fel: uită-te tu'}</b>
+      <button class="chip" data-act="dup-not" data-id="${esc(g.ids.join('-'))}">Nu sunt la fel</button></div>
+    <div class="muted small">${esc(DUP_WHY[g.why] || '')}</div>
+    <div class="dupx">${its.map(it => dupCard(it, g)).join('')}</div></div>`;
+}
+function dupCard(it, g) {
+  const keep = String(it.id) === String(g.keep), pages = +(g.pages || {})[it.id] || 0, th = it.thumb || it.photo;
+  const what = [pages ? nr(pages, 'pagină', 'pagini') : '', it.extra?.mail ? 'din mail' : it.file ? 'PDF' : 'poze', `pus ${agoText(it.created)}`, it.extra?.review ? 'de verificat' : ''].filter(Boolean).join(' · ');
+  return `<div class="dupi${keep ? ' keep' : ''}" data-id="${esc(it.id)}">
+    <a class="dupth" href="#item/${esc(it.id)}" aria-label="Deschide ${esc(it.name)}">${th ? `<img src="photos/${esc(th)}" alt="" loading="lazy">` : itemThumb(it)}</a>
+    <div class="col" style="gap:3px;min-width:0"><a class="name" href="#item/${esc(it.id)}">${esc(it.name)}</a>
+      <span class="muted small">${esc(pathOf(it.location_id) || 'fără loc')}</span>
+      <span class="muted small">${esc(what)}</span>${keep ? '\n      <span class="small dupk">Propus să rămână</span>' : ''}
+      <button class="chip${keep ? ' on' : ''}" data-act="dup-keep" data-id="${esc(it.id)}">Păstrez acesta</button></div></div>`;
+}
+// on an act's page: the same act is in the app once more
+function dupLine(it) {
+  if (String(it.id).startsWith('tmp-')) return '';
+  loadDupes();
+  const g = dupOf(it.id); if (!g) return '';
+  const others = g.ids.filter(x => String(x) !== String(it.id)).map(itemOf).filter(Boolean), k = others.length;
+  return `<a class="sugg" href="#acte/dubluri/${esc(it.id)}" style="text-decoration:none;color:inherit"><b>${I.layers} ${g.sure ? 'Același act îl mai ai' : 'Pare că îl mai ai'} ${k === 1 ? 'o dată' : `de ${k} ori`}</b>
+    <span class="small">${esc(others.map(o => `„${shortName(o.name)}”, în ${pathOf(o.location_id) || 'fără loc'}`).join('; '))}. Alege pe care îl păstrezi.</span></a>`;
+}
+
 // ---------------- 1.7.0: the acts that come from mail by themselves ----------------
 // The app reads the person's mailbox itself (it only reads: nothing is deleted, moved or marked as read), takes the
 // acts out of it (invoices, contracts, insurance, bank, letters) and puts each one in a folder of their digital part,
@@ -2658,7 +2730,7 @@ function vItem(id) {
 function actBlock(it) {
   const filed = isDocPlace(loc(it.location_id)), d = hasTo(it) ? toLine(it, filed ? '' : 'sort') : null;
   const go = d && !filed ? `<button class="chip" data-act="pg-go" data-id="${esc(it.id)}">${it.extra?.digital ? 'Pune-l acolo' : 'L-am pus acolo'}</button>` : '';
-  return `${mailBlock(it)}${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}${trBlock(it)}
+  return `${dupLine(it)}${mailBlock(it)}${it.file ? `<a class="btn" href="photos/${esc(it.file)}" target="_blank" rel="noopener">${I.doc}<span>Deschide PDF-ul</span></a>` : ''}${trBlock(it)}
     ${(it.file || it.photo) && !String(it.id).startsWith('tmp-') ? `<button class="btn" data-act="pr-act" data-id="${esc(it.id)}">${I.print}<span>Tipărește</span></button>` : ''}
     ${d ? `<div class="pg-mis"><div class="small">${d.html}</div><div class="row pg-acts">${go}${d.btns}</div></div>` : ''}`;
 }
@@ -3877,10 +3949,12 @@ async function deletePlace(id) {
     const key = binKey();
     await api(`api/locations/${l.id}?contents=${contents}&key=${key}`, { method: 'DELETE' });
     S.placeDraft = null; S.sel = null; await loadSnapshot();
-    location.hash = par ? '#loc/' + par.id : '#places';
+    goTo(par ? '#loc/' + par.id : '#places');
     toastAction(contents === 'up' ? `Șters. Ce era în ${inIt} e acum în ${placeTitle(par)}` : 'Șters. E în coșul de gunoi', 'Anulează', () => putBack(key, '#loc/' + l.id));
   } catch (err) { toast(err.message); }
 }
+// to a screen, drawn again also when it is the one shown (setting the same address changes nothing)
+const goTo = h => { if (location.hash === h || (!location.hash && h === '#')) render(); else location.hash = h; };
 // „Anulează” after deleting a place (or a car): everything as it was, and back on its page
 async function putBack(key, to) {
   try { await api(`api/trash/${encodeURIComponent(key)}/restore`, { method: 'POST' }); await loadSnapshot(); location.hash = to; render(); toast('Pus la loc'); }
@@ -4275,7 +4349,7 @@ function render() {
   const h = location.hash; let html;
   if (h === '#phone' && !phoneTimer) phoneTimer = setInterval(() => { if (location.hash === '#phone') loadPhone(); else { clearInterval(phoneTimer); phoneTimer = null; } }, 4000);
   if (h === '#mail' && !mailTimer) { loadMail(); mailTimer = setInterval(() => { if (location.hash === '#mail') loadMail(); else { clearInterval(mailTimer); mailTimer = null; } }, 6000); }
-  if (h.startsWith('#cod/')) { const c = decodeURIComponent(h.slice(5)); history.replaceState(null, '', '#'); routeSeen = ''; openRoute('/cod/' + c); html = vHome(); }
+  if (h.startsWith('#cod/')) { const c = decodeURIComponent(h.slice(5)); history.replaceState(history.state, '', '#'); routeSeen = ''; openRoute('/cod/' + c); html = vHome(); }
   else if (h.startsWith('#loc/')) html = vLoc(decodeURIComponent(h.slice(5)));
   else if (h.startsWith('#item/')) html = vItem(decodeURIComponent(h.slice(6)));
   else if (h.startsWith('#mailul/')) html = vMailMsg(decodeURIComponent(h.slice(8)));
@@ -4302,6 +4376,7 @@ function render() {
   else if (h.startsWith('#task/')) { const [c, t] = h.slice(6).split('/'); html = vTask(decodeURIComponent(c), t === 'idee' ? 'idee' : 'problema'); }
   else if (h === '#acte' || h === '#acte/vechi') html = vDocs('');   // 1.7.5: no list of papers „to throw away” any more
   else if (h === '#acte/mail') html = vReview();
+  else if (h === '#acte/dubluri' || h.startsWith('#acte/dubluri/')) html = vDupes(decodeURIComponent(h.slice(14)));
   else if (h === '#mail') html = vMail();
   else if (h.startsWith('#pagini/')) html = vPages(decodeURIComponent(h.slice(8)));
   else if (h === '#stari') html = vStates();
@@ -4331,7 +4406,16 @@ function render() {
 }
 // a new screen slides in (only when the screen changes, not on every redraw)
 let enterT = null;
+/* 1.7.7: how many screens of the app are behind this one. Each screen remembers its number (history.state), so going
+   back finds it again; a new screen has none yet: it gets the next one */
+let navDepth = 0;
+try { if (history.state?.inv != null) navDepth = +history.state.inv || 0; else history.replaceState({ ...(history.state || {}), inv: 0 }, ''); } catch { }
 window.addEventListener('hashchange', () => {
+  try {
+    const st = history.state;
+    if (st?.inv != null) navDepth = +st.inv || 0;
+    else { navDepth += 1; history.replaceState({ ...(st || {}), inv: navDepth }, ''); }
+  } catch { }
   // Home Assistant has a newer version of the app: load it now, between two screens, not in the middle of a form
   if (S.reloadFor && !S.queue && !/^#(new|place\/|car-edit\/|anunt\/|pick$)/.test(location.hash)) {
     sessionStorage.setItem('reloadFor', S.reloadFor); location.reload(); return;
@@ -5060,10 +5144,44 @@ function toastAction(msg, label, fn, ms = 9000) {
 // ---------------- 1.5: the bin („Anulează”), stars, loans, the same thing in several places, low stock ----------------
 const binKey = () => uid().replace(/[^\w-]/g, '');
 // a thing goes into the bin for 30 days; „Anulează” brings it back at once, also without signal
-async function delItem(it, msg = 'Șters. Stă 30 de zile în coșul de gunoi.', draw) {
+async function delItem(it, msg, draw) {
   const key = binKey(), copy = JSON.parse(JSON.stringify(it));
+  // 1.7.7: its name in the message, and a word when another act with the same name stays (it may take its place in the list)
+  const twin = it.kind === 'act' && S.items.some(i => i !== it && String(i.id) !== String(it.id) && i.kind === 'act' && norm(i.name) === norm(it.name));
+  await fadeOut(it.id);
   await enqueue({ t: 'del', id: it.id, key }, draw);
-  toastAction(msg, 'Anulează', async () => { await enqueue({ t: 'undo', key, copy }); toast('Pus la loc'); });
+  toastAction((msg || `Șters: „${shortName(it.name)}”. Stă 30 de zile în coșul de gunoi.`) + (twin ? ' Mai ai un act cu același nume: pe acela nu l-am atins.' : ''),
+    'Anulează', async () => { await enqueue({ t: 'undo', key, copy }); toast('Pus la loc'); });
+}
+// several at once (acts picked in a folder, the copies of an act): one message, one „Anulează” for all
+async function delMany(items, msg) {
+  const keys = [];
+  await fadeOut(items.map(i => i.id));
+  for (const it of items) { const key = binKey(); keys.push({ key, copy: JSON.parse(JSON.stringify(it)) }); await enqueue({ t: 'del', id: it.id, key }, () => { }); }
+  render();
+  toastAction(msg, 'Anulează', async () => {
+    for (const k of keys) await enqueue({ t: 'undo', key: k.key, copy: k.copy });
+    toast(keys.length === 1 ? 'Pus la loc' : 'Puse la loc');
+  });
+}
+const shortName = n => { const t = String(n || ''); return t.length > 48 ? t.slice(0, 47).trimEnd() + '…' : t; };
+/* 1.7.7: what was deleted leaves the list before the list is drawn again, so one sees that it went: an act with the same
+   name, one place lower, would otherwise take its place, as if nothing had happened */
+function fadeOut(ids) {
+  const set = new Set([].concat(ids).map(String)), els = [];
+  document.querySelectorAll('#view a.card[href^="#item/"]').forEach(a => {
+    if (set.has(decodeURIComponent(a.getAttribute('href').slice(6)))) els.push(a.closest('.rv') || a);
+  });
+  document.querySelectorAll('#view .dupi[data-id]').forEach(d => { if (set.has(d.dataset.id)) els.push(d); });
+  if (!els.length || matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
+  els.forEach(e => e.classList.add('leaving'));
+  return new Promise(r => setTimeout(r, 260));
+}
+// 1.7.7: away from the page of what was just deleted: back where one came from, or, when that page was the first one
+// opened (a link, a notification), to its place: history.back() would leave the app
+function leaveItem(it) {
+  if (navDepth > 0) return history.back();
+  location.hash = it.location_id != null && loc(it.location_id) ? '#loc/' + it.location_id : it.kind === 'act' ? '#acte' : '#';
 }
 const BIN_TEXT = 'Stă 30 de zile în coșul de gunoi: îl poți pune la loc.';
 const daysLeft = x => Math.max(0, (S.trashDays || 30) - Math.floor((nowS() - x.at) / DAY));
@@ -5949,7 +6067,7 @@ document.addEventListener('click', async e => {
       await enqueue({ t: 'patch', id, data: { out_note: note, ...(!note && loanOf(it) ? { loan: null } : {}) } }); break; }
     case 'i-join': await joinMed(id); break;   // 1.5.6: the same medicine written twice
     case 'i-del': { const it = itemOf(id); if (!it) break;
-      if (await sure(`Ștergi „${it.name}” din inventar?`, 'Șterge', { danger: true, text: BIN_TEXT })) { await delItem(it, undefined, () => {}); history.back(); } break; }
+      if (await sure(`Ștergi „${it.name}” din inventar?`, 'Șterge', { danger: true, text: BIN_TEXT })) { await delItem(it, undefined, () => {}); leaveItem(it); } break; }
     case 'fav': { const on = !favOn(id); await enqueue({ t: 'fav', ref: id, on }); toast(on ? 'La favorite: apare sus, pe prima pagină' : 'Scos de la favorite'); break; }
     case 'tr-restore': await binRestore(id); break;
     case 'tr-purge': await binPurge(id); break;
@@ -5968,7 +6086,7 @@ document.addEventListener('click', async e => {
     case 'loan-back': { const it = itemOf(id); if (!it) break; await enqueue({ t: 'patch', id: it.id, data: { loan: null, out_note: '' } }); toast('Notat: e înapoi'); break; }
     case 'loan-return': { const it = itemOf(id), ln = loanOf(it); if (!ln) break;
       if (!await sure(`L-ai dat înapoi lui ${ln.to}? Îl scot din inventar.`, 'Da, scoate-l', { text: BIN_TEXT })) break;
-      await delItem(it, `Dat înapoi lui ${ln.to}: l-am scos din inventar`, () => {}); if (location.hash.startsWith('#item/')) history.back(); else render(); break; }
+      await delItem(it, `Dat înapoi lui ${ln.to}: l-am scos din inventar`, () => {}); if (location.hash.startsWith('#item/')) leaveItem(it); else render(); break; }
     case 'stock-dec': case 'stock-inc': { const it = itemOf(id); if (!it) break;
       await enqueue({ t: 'patch', id: it.id, data: { qty: Math.max(0, (+it.qty || 0) + (a === 'stock-inc' ? 1 : -1)) } }); break; }
     case 'all-sort': { const st = JSON.parse(localStorage.getItem('allSort') || '{"k":"added","dir":-1}');
@@ -6076,6 +6194,31 @@ document.addEventListener('click', async e => {
       const x = { ...(it.extra || {}) }; delete x.review; delete x.to;
       await enqueue({ t: 'patch', id: it.id, data: { location_id: lid, extra: x } }); toast(`Mutat în „${placeTitle(loc(lid))}”`); break; }
     case 'mr-del': { const it = itemOf(id); if (!it) break; await delItem(it, 'Șters din aplicație (în mail rămâne). Stă 30 de zile în coș.'); break; }
+    case 'dup-keep': {   // 1.7.7: this one stays, its copies go to the bin
+      const g = dupOf(id), keep = itemOf(id); if (!g || !keep) break;
+      const others = g.ids.filter(x => String(x) !== String(id)).map(itemOf).filter(Boolean); if (!others.length) break;
+      if (!g.sure && !await sure(`Păstrez „${shortName(keep.name)}” și ${others.length === 1 ? 'îl pun pe celălalt' : `le pun pe celelalte ${others.length}`} în coș?`, 'Da',
+        { text: 'Par la fel, dar nu sunt sigur: uită-te întâi la ele. În coș stau 30 de zile.' })) break;
+      await delMany(others, `Păstrat: „${shortName(keep.name)}”. ${others.length === 1 ? 'Copia e' : `Cele ${others.length} copii sunt`} în coș, 30 de zile.`);
+      break;
+    }
+    case 'dup-all': {   // the sure ones: the one proposed stays in each
+      const gs = dupGroups().filter(g => g.sure), drop = gs.flatMap(g => g.ids.filter(x => String(x) !== String(g.keep))).map(itemOf).filter(Boolean);
+      if (!drop.length) break;
+      if (!await sure(`Păstrez câte unul din ${nr(gs.length, 'act', 'acte')} sigur la fel?`, 'Da',
+        { text: `${nr(drop.length, 'copie merge', 'copii merg')} în coș, unde ${drop.length === 1 ? 'stă' : 'stau'} 30 de zile. Rămâne cel propus: cel verificat deja, altfel cel mai vechi.` })) break;
+      await delMany(drop, `Gata: ${nr(drop.length, 'copie e', 'copii sunt')} în coș, 30 de zile.`);
+      break;
+    }
+    case 'dup-not': {   // not the same: not shown together again
+      if (!S.online) { toast('Merge doar cu semnal'); break; }
+      el.disabled = true;
+      try {
+        S.dupes = { ...(await api('api/acts/dupes/not', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: id.split('-') }) })), at: Date.now() };
+        render(); toast('Bine: nu le mai arăt ca fiind la fel.');
+      } catch (e) { el.disabled = false; toast(e.message); }
+      break;
+    }
     case 'mr-all': await reviewAll(); break;
     case 'mail-add': await mailAdd(el); break;
     case 'mail-run': await mailCall(id, 'run', 'POST', null, 'Mă uit acum în căsuță.'); break;

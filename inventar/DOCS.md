@@ -410,6 +410,21 @@ cât cere legea, nu că trebuie aruncat după. Singurul memento: la un act ofici
 timp pe cel nou. „De reziliat sau prelungit până pe” îți amintește în continuare
 de termen.
 
+**Acte puse de mai multe ori.** Când același act e în aplicație de două ori
+(același PDF salvat încă o dată, același mail venit din nou), la „Acte și dosare”
+apare „Acte puse de mai multe ori”. Aplicația compară ce scrie în ele, pagină cu
+pagină, și pozele paginilor scanate, nu numele sau cine le-a trimis: două acte de
+la același expeditor, cu alte date înăuntru, rămân amândouă. „Sigur la fel”:
+același fișier, același text sau aceleași pagini scanate. „Par la fel”: același
+text, dar cu altă poză în el (o semnătură, o ștampilă), sau acte scanate pe care
+AI-ul a citit același expeditor, aceeași dată și același număr; la acestea te uiți
+tu. „Păstrez acesta” le pune pe celelalte în coș (30 de zile; „Anulează” sau
+„Pune înapoi” le aduce la loc), „Nu sunt la fel” nu le mai arată. Un act care
+are o copie spune asta și pe pagina lui. Un act nou cu același conținut ca unul pe
+care îl ai deja (din mail sau cu „PDF din mail”) nu se mai adaugă a doua oară. O
+hârtie din dosar și PDF-ul ei nu se pun niciodată împreună. Nimic nu se șterge
+singur.
+
 ### Acte din mail, adăugate singure
 
 În **Setări › Acte din mail** pui o dată adresa de mail și parola. Aplicația

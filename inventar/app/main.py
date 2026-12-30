@@ -36,6 +36,7 @@ from PIL import Image, ImageOps
 
 from . import ai as ai_mod
 from . import already as already_mod
+from . import dupes as dupes_mod
 from . import kinds as kinds_mod
 from . import mail as mail_mod
 from . import phone
@@ -119,7 +120,8 @@ async def lifespan(_app):
     tasks = [asyncio.create_task(jarvis_sync_loop()), asyncio.create_task(phone.loop()),
              asyncio.create_task(calendar_loop()), asyncio.create_task(notify_loop()), asyncio.create_task(trash_loop()),
              asyncio.create_task(tags_mod.loop(on_tag, on_action)), asyncio.create_task(app_path()),
-             asyncio.create_task(drops_loop()), asyncio.create_task(mail_loop()), asyncio.create_task(scans_resume())]
+             asyncio.create_task(drops_loop()), asyncio.create_task(mail_loop()), asyncio.create_task(scans_resume()),
+             asyncio.create_task(prints_loop())]
     med_forms_once()
     mail_requeue_once()
     changed()
@@ -537,6 +539,7 @@ def changed():
     _sync_pending.set()
     _drops_wake.set()   # 1.5.15: something left in a spot may have been put away
     _already["t"] = 0.0  # the inventory changed: match the shopping list again
+    _prints_wake.set()   # 1.7.7: a new act is read for what it holds
 
 
 # ---------------- 1.5: low stock on the shopping list ----------------
@@ -1517,6 +1520,12 @@ async def api_act_file(request: Request, data: str = Form(...), file: UploadFile
         place = mail_root(pid)
     sha = hashlib.sha256(raw).hexdigest()
     dup = same_file(sha, pid)
+    pr = None
+    if not dup and pdf:   # 1.7.7: the same act in another file (saved twice, downloaded again): the same words page by page
+        pr = await asyncio.to_thread(dupes_mod.pdf_print_bytes, raw)
+        dup = await asyncio.to_thread(same_print, pr, pid)
+        if dup:
+            db.add_mail_file(sha, dup)
     if dup:   # 1.7.0: already in the app (it came by itself from the mail, or was put in before): shown, not added again
         if scan:
             sc = db.scan_page(scan["b"], scan["i"], scan["n"], dup, place, "pdf", by=who(request))
@@ -1538,6 +1547,8 @@ async def api_act_file(request: Request, data: str = Form(...), file: UploadFile
             pages = []
     iid = db.save_item(item, by=who(request))
     db.add_mail_file(sha, iid)
+    if pr:
+        db.set_print(iid, item["file"], pr)
     for pg in pages:
         big, small = save_photo(pg, 2400)
         db.add_photo(iid, big, small)
@@ -1902,6 +1913,108 @@ def same_file(sha: str, pid: str):
         return None
     seen = {i["id"] for i in scope(pid)[1]}
     return next((i for i in ids if i in seen), None)
+
+
+# ---------------- 1.7.7: the same act put in twice, found by what it holds ----------------
+
+_prints = {"busy": False}
+_prints_wake = asyncio.Event()
+
+
+def act_src(it: dict, more: dict) -> str:
+    """What an act is read from: its PDF, else its photos (read again when they change)."""
+    if it.get("file"):
+        return it["file"]
+    return ",".join(n for n in [it.get("photo") or ""] + [p["file"] for p in more.get(it["id"], [])] if n)
+
+
+def act_print(it: dict, more: dict) -> dict:
+    src = act_src(it, more)
+    if not src:
+        return {}
+    if it.get("file"):
+        return dupes_mod.pdf_print(PHOTOS / Path(it["file"]).name)
+    return dupes_mod.photos_print([PHOTOS / Path(n).name for n in src.split(",")])
+
+
+def prints_update():
+    """Reads what each act holds, for the acts not read yet or changed since, one after another."""
+    acts = [i for i in db.items() if i.get("kind") == "act"]
+    more, have = db.photos(), db.prints()
+    todo = [i for i in acts if (have.get(i["id"]) or {}).get("src") != act_src(i, more)]
+    _prints["busy"] = bool(todo)
+    for it in todo:
+        try:
+            p = act_print(it, more)
+        except Exception as e:   # one act that cannot be read is no reason to stop
+            print("act print:", it["id"], ai_mod.one_line(e), flush=True)
+            p = {}
+        db.set_print(it["id"], act_src(it, more), p)
+    _prints["busy"] = False
+    if todo:
+        db.prints_gone()
+
+
+async def prints_loop():
+    await asyncio.sleep(float(os.environ.get("PRINTS_START", "40")))
+    while True:
+        _prints_wake.clear()
+        try:
+            await asyncio.to_thread(prints_update)
+        except Exception as e:   # never kill the loop
+            print("prints error:", ai_mod.one_line(e), flush=True)
+        try:
+            await asyncio.wait_for(_prints_wake.wait(), 1800)
+            await asyncio.sleep(3)   # several changes together
+        except asyncio.TimeoutError:
+            pass
+
+
+def same_print(p, pid: str):
+    """An act in the app only (a PDF, an act from mail) this person sees that surely holds the same: the same file,
+    the same words page by page, or the same scanned pages. None when there is none."""
+    if not p:
+        return None
+    prints = db.prints()
+    for it in scope(pid)[1]:
+        if it.get("kind") == "act" and (it.get("extra") or {}).get("digital") and dupes_mod.same(p, prints.get(it["id"])):
+            return it["id"]
+    return None
+
+
+def dupes_view(pid: str) -> dict:
+    """The acts this person sees that hold the same, for „Acte la fel”; while some acts are still being read, how many."""
+    acts = [i for i in scope(pid)[1] if i.get("kind") == "act"]
+    more, have = db.photos(), db.prints()
+    fresh = {i["id"]: have[i["id"]] for i in acts if i["id"] in have and have[i["id"]].get("src") == act_src(i, more)}
+    gs = dupes_mod.groups(acts, fresh, set(db.setting("dup_no", []) or []), PAGE_NAME)
+    for g in gs:
+        g["pages"] = {str(i): fresh[i].get("pages") or 0 for i in g["ids"]}
+    return {"groups": gs, "busy": len(fresh) < len(acts), "done": len(fresh), "total": len(acts)}
+
+
+@app.get("/api/acts/dupes")
+async def api_dupes(request: Request):
+    pid = viewer(request)
+    out = await asyncio.to_thread(dupes_view, pid)
+    if out["busy"] and not _prints["busy"]:
+        _prints_wake.set()
+    return out
+
+
+@app.post("/api/acts/dupes/not")
+async def api_dupes_not(request: Request):
+    """„Nu sunt la fel”: these acts are not shown together again (for everyone: they are different acts)."""
+    pid = viewer(request)
+    d = await request.json()
+    seen = {i["id"] for i in scope(pid)[1]}
+    ids = sorted({int(x) for x in d.get("ids") or [] if str(x).isdigit() and int(x) in seen})
+    if len(ids) < 2:
+        raise HTTPException(400, "Alege cel puțin două acte")
+    no = set(db.setting("dup_no", []) or [])
+    no.update(dupes_mod.pair(a, b) for k, a in enumerate(ids) for b in ids[k + 1:])
+    db.set_setting("dup_no", sorted(no)[-20000:])
+    return await asyncio.to_thread(dupes_view, pid)
 
 
 def mail_root(pid: str) -> int:
@@ -2542,6 +2655,15 @@ def mail_act(a: dict, row: dict, m: dict, att, doc: dict, gmail: bool):
         pdf, prev = mail_mod.mail_pdf(mail_head(m), m["text"])
         file = uuid.uuid4().hex + ".pdf"
         (PHOTOS / file).write_bytes(pdf)
+    # 1.7.7: the same act already in the app in another file (the same words page by page, the same scanned pages,
+    # the same mail come again): it is not added a second time
+    pr = dupes_mod.pdf_print(PHOTOS / file) if file else None
+    dup = same_print(pr, a["profile"])
+    if dup:
+        (PHOTOS / file).unlink(missing_ok=True)
+        if att is not None:
+            db.add_mail_file(att["sha"], dup)
+        return dup, False
     if prev is None:   # a PDF locked with a password, or damaged: a picture of the mail shows what it is
         prev = mail_mod.mail_pdf(mail_head(m), m["text"])[1]
     try:
@@ -2562,6 +2684,8 @@ def mail_act(a: dict, row: dict, m: dict, att, doc: dict, gmail: bool):
     db.add_photo(iid, big, small)
     if att is not None:
         db.add_mail_file(att["sha"], iid)
+    if pr:
+        db.set_print(iid, file, pr)
     locs, items, by_id = scope(pid)
     all_info = folders_info(locs, items, by_id)
     info = info_near(all_info, root, by_id)

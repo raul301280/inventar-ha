@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.7.7
+
+- **Acte puse de mai multe ori:** la „Acte și dosare” apare „Acte puse de mai
+  multe ori” când același act e de două ori în aplicație (același PDF salvat încă
+  o dată, același mail venit din nou). Actele se compară după ce scrie în ele,
+  pagină cu pagină, și după pozele paginilor scanate, nu după nume sau expeditor:
+  două acte de la același expeditor, cu alte date înăuntru, rămân amândouă. Le vezi
+  unul lângă altul și alegi „Păstrez acesta” (celelalte merg în coș, 30 de zile)
+  sau „Nu sunt la fel”. Cele sigure se pot curăța deodată; cele care doar par la
+  fel le verifici tu. Pagina actului spune când mai ai o copie.
+- **Fără copii noi:** un act din mail sau pus cu „PDF din mail” care are același
+  conținut cu unul pe care îl ai deja nu se mai adaugă a doua oară (și când e alt
+  fișier, de exemplu descărcat din nou).
+- **Ștersul se vede imediat:** ce ștergi iese din listă înainte ca lista să se
+  redeseneze, iar mesajul spune ce ai șters. Dacă mai ai un act cu același nume,
+  mesajul spune asta: pe acela nu l-a atins. Un act deschis direct (dintr-un link
+  sau dintr-o notificare) și șters nu mai închide aplicația: te duce în dosarul lui.
+
 ## 1.7.6
 
 - **„Deschide mailul”:** pe un act venit din mail, butonul deschide mailul din care

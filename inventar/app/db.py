@@ -153,6 +153,17 @@ CREATE TABLE IF NOT EXISTS mail_files (       -- 1.7.0: the PDFs already in the 
     item_id  INTEGER NOT NULL,
     PRIMARY KEY (sha, item_id)
 );
+CREATE TABLE IF NOT EXISTS act_prints (       -- 1.7.7: what an act holds (its words, the pictures in it), to find it put in twice
+    item_id  INTEGER PRIMARY KEY,
+    src      TEXT NOT NULL DEFAULT '',        -- the file or the photos it was read from: read again when they change
+    pages    INTEGER NOT NULL DEFAULT 0,
+    tlen     INTEGER NOT NULL DEFAULT 0,      -- how many letters of text it has
+    text     TEXT NOT NULL DEFAULT '',        -- a hash of its words ('' : no text of its own, a scan)
+    img      TEXT NOT NULL DEFAULT '',        -- a hash of the pictures in it, as they are stored
+    file     TEXT NOT NULL DEFAULT '',        -- a hash of the file
+    at       REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS act_prints_text ON act_prints(text);
 """
 
 
@@ -982,6 +993,23 @@ class DB:
     def add_mail_file(self, sha, item_id):
         with self.conn() as c:
             c.execute("INSERT OR IGNORE INTO mail_files(sha,item_id) VALUES(?,?)", (sha, item_id))
+
+    # ---------- 1.7.7: what each act holds ----------
+    def prints(self) -> dict:
+        """item_id → its print (the acts in the bin too: they are left out by whoever asks)."""
+        with self.conn() as c:
+            return {r["item_id"]: dict(r) for r in c.execute("SELECT * FROM act_prints")}
+
+    def set_print(self, iid, src, p: dict):
+        with self.conn() as c:
+            c.execute("INSERT OR REPLACE INTO act_prints(item_id,src,pages,tlen,text,img,file,at) VALUES(?,?,?,?,?,?,?,?)",
+                      (iid, src, int(p.get("pages") or 0), int(p.get("tlen") or 0), p.get("text") or "", p.get("img") or "",
+                       p.get("file") or "", time.time()))
+
+    def prints_gone(self):
+        """The prints of things deleted for good."""
+        with self.conn() as c:
+            c.execute("DELETE FROM act_prints WHERE item_id NOT IN (SELECT id FROM items)")
 
     # ---------- settings & reminders already sent ----------
     def setting(self, key, default=None):
